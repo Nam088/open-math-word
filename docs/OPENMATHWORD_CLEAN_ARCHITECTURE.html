@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clean Architecture — OpenMathWord (Pure Rust + GPUI Kit)</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --bg-elevated: #121928;
+      --bg-card: #161f31;
+      --bg-code: #0d1422;
+      --border: #26324a;
+      --text: #e6edf7;
+      --text-muted: #9aa9c3;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --yellow: #fbbf24;
+      --yellow-soft: rgba(251, 191, 36, 0.14);
+      --orange: #fb923c;
+      --orange-soft: rgba(251, 146, 60, 0.14);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.14);
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f7fb;
+      --bg-elevated: #ffffff;
+      --bg-card: #ffffff;
+      --bg-code: #f0f4fa;
+      --border: #dce4f0;
+      --text: #152033;
+      --text-muted: #586984;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.12);
+      --yellow: #b45309;
+      --yellow-soft: rgba(217, 119, 6, 0.12);
+      --orange: #c2410c;
+      --orange-soft: rgba(234, 88, 12, 0.12);
+      --purple: #6d28d9;
+      --purple-soft: rgba(109, 40, 217, 0.12);
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.65;
+      font-size: 15px;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      min-height: 100vh;
+    }
+
+    aside.sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--bg-elevated);
+      border-right: 1px solid var(--border);
+      padding: 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-tag {
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--green);
+      background: var(--green-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    .brand h1 {
+      margin: 4px 0 0;
+      font-size: 18px;
+      line-height: 1.3;
+      font-weight: 700;
+    }
+    .brand p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    nav.toc {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    nav.toc a {
+      display: block;
+      padding: 7px 12px;
+      border-radius: 8px;
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      border-left: 2px solid transparent;
+      transition: all 0.15s ease;
+    }
+    nav.toc a:hover,
+    nav.toc a.active {
+      color: var(--text);
+      background: var(--accent-soft);
+      border-left-color: var(--accent);
+    }
+    nav.toc a.sub {
+      padding-left: 24px;
+      font-size: 12.5px;
+    }
+
+    .sidebar-actions {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    button.btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    button.btn:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    main.content {
+      max-width: 1120px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 36px 40px 72px;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, var(--bg-card), var(--bg-elevated));
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 30px;
+      box-shadow: var(--shadow);
+      margin-bottom: 24px;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .hero h2 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      line-height: 1.25;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-code);
+      color: var(--text-muted);
+    }
+    .pill strong { color: var(--text); }
+
+    .callout {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      background: var(--accent-soft);
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin: 18px 0;
+      font-size: 14px;
+    }
+    .callout.tip {
+      border-left-color: var(--green);
+      background: var(--green-soft);
+    }
+    .callout-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge.forbid { background: var(--green-soft); color: var(--green); }
+    .badge.unsafe { background: var(--yellow-soft); color: var(--yellow); }
+    .badge.layer { background: var(--accent-soft); color: var(--accent); }
+    .badge.rust { background: var(--orange-soft); color: var(--orange); }
+
+    section {
+      margin-top: 38px;
+      scroll-margin-top: 24px;
+    }
+    h2.sec-title {
+      font-size: 21px;
+      margin: 0 0 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3.sub-title {
+      font-size: 16.5px;
+      margin: 22px 0 10px;
+      color: var(--accent);
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 22px;
+      margin: 12px 0;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0;
+      font-size: 13.5px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 11px 13px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--bg-elevated);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 5px;
+      word-break: break-word;
+    }
+
+    .code-wrap {
+      position: relative;
+      margin: 12px 0;
+    }
+    pre {
+      margin: 0;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text);
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-muted);
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .copy-btn:hover {
+      border-color: var(--accent);
+      color: var(--text);
+    }
+
+    .diagram-wrap {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      overflow-x: auto;
+      margin: 14px 0;
+    }
+    .diagram-wrap svg {
+      width: 100%;
+      min-width: 780px;
+      height: auto;
+      display: block;
+    }
+
+    ul, ol { padding-left: 20px; margin: 6px 0; }
+    li { margin: 5px 0; }
+
+    footer {
+      margin-top: 48px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      aside.sidebar {
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      main.content { padding: 24px 18px 48px; }
+    }
+
+    @media print {
+      aside.sidebar, .sidebar-actions, .copy-btn { display: none; }
+      .layout { grid-template-columns: 1fr; }
+      body { background: #fff; color: #111; }
+      .card, table, .hero, .diagram-wrap { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-tag">Hexagonal · Ports &amp; Adapters</span>
+        <h1>OpenMathWord</h1>
+        <p>Clean Architecture Blueprint — Pure Rust + GPUI Kit</p>
+      </div>
+
+      <nav class="toc" id="toc">
+        <a href="#sec-1">1. Quy tắc Phụ thuộc</a>
+        <a href="#sec-1-1" class="sub">1.1. Sơ đồ Crate Dependencies</a>
+        <a href="#sec-1-2" class="sub">1.2. Ma trận Ranh giới Crates</a>
+        <a href="#sec-2">2. Thiết kế Từng Tầng</a>
+        <a href="#sec-2-1" class="sub">2.1. openmath-domain</a>
+        <a href="#sec-2-2" class="sub">2.2. openmath-app (Ports)</a>
+        <a href="#sec-2-3" class="sub">2.3. Adapters &amp; UI</a>
+        <a href="#sec-3">3. Đa luồng &amp; STA COM</a>
+        <a href="#sec-4">4. Cargo Workspace &amp; Main</a>
+        <a href="#sec-5">5. Xử lý Lỗi &amp; Kiểm thử</a>
+      </nav>
+
+      <div class="sidebar-actions">
+        <button class="btn" id="themeBtn" type="button">Đổi giao diện Sáng / Tối</button>
+        <button class="btn" onclick="window.print()" type="button">In / Xuất PDF</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <header class="hero">
+        <div class="hero-top">
+          <div>
+            <h2>Kiến trúc Sạch (Clean Architecture): <code>OpenMathWord</code></h2>
+            <p style="margin:0; color:var(--text-muted);">
+              Thiết kế Hexagonal / Ports &amp; Adapters cho ứng dụng <strong>Pure Rust + GPUI Kit</strong>, ép buộc <strong>Dependency Rule</strong> ngay ở cấp <strong>Cargo Workspace Crates</strong> để trình biên dịch tự chặn phụ thuộc sai hướng và cô lập <code>unsafe</code> Win32 COM.
+            </p>
+          </div>
+          <span class="badge rust">9 Crates · Inward-Only</span>
+        </div>
+        <div class="hero-meta">
+          <span class="pill"><strong>Core:</strong> <code>openmath-domain</code> + <code>openmath-app</code></span>
+          <span class="pill"><strong>UI:</strong> <code>openmath-ui-gpui</code> (<code>gpui-kit</code>)</span>
+          <span class="pill"><strong>Unsafe Zone:</strong> Chỉ <code>openmath-adapter-office-win</code></span>
+          <span class="pill"><strong>Testability:</strong> Mock 100% không cần Word</span>
+        </div>
+      </header>
+
+      <div class="callout">
+        <span class="callout-title">Tại sao ép Clean Architecture bằng Cargo Crates?</span>
+        Nếu chỉ chia module trong 1 crate, lập trình viên vẫn có thể vô tình <code>use crate::office_win::...</code> từ Domain hoặc UI. Khi tách thành từng <strong>Workspace Crate</strong>, <code>rustc</code> sẽ báo lỗi biên dịch ngay lập tức nếu Core hoặc UI tham chiếu tới adapter hạ tầng.
+      </div>
+
+      <!-- SECTION 1 -->
+      <section id="sec-1">
+        <h2 class="sec-title">1. Quy tắc Phụ thuộc (The Dependency Rule)</h2>
+
+        <h3 class="sub-title" id="sec-1-1">1.1. Sơ đồ Phụ thuộc Giữa các Crates (Mũi tên chỉ hướng vào trong)</h3>
+        <div class="diagram-wrap">
+          <svg viewBox="0 0 960 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Biểu đồ phụ thuộc Clean Architecture OpenMathWord">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
+              </marker>
+              <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+              </marker>
+            </defs>
+
+            <!-- Composition Root -->
+            <rect x="330" y="16" width="300" height="58" rx="10" fill="#161f31" stroke="#fb923c" stroke-width="1.8"/>
+            <text x="480" y="42" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">openmath-desktop (Composition Root)</text>
+            <text x="480" y="60" text-anchor="middle" fill="#fb923c" font-size="11">main.rs: Khởi tạo &amp; tiêm Adapters vào AppServices</text>
+
+            <!-- Presentation & Adapters row -->
+            <rect x="20" y="115" width="175" height="72" rx="10" fill="#161f31" stroke="#a78bfa" stroke-width="1.6"/>
+            <text x="107" y="143" text-anchor="middle" fill="#e6edf7" font-size="12.5" font-weight="700">openmath-ui-gpui</text>
+            <text x="107" y="161" text-anchor="middle" fill="#9aa9c3" font-size="10.5">gpui-kit Views &amp; Actions</text>
+            <text x="107" y="177" text-anchor="middle" fill="#a78bfa" font-size="10">forbid(unsafe_code)</text>
+
+            <rect x="210" y="115" width="140" height="72" rx="10" fill="#161f31" stroke="#60a5fa" stroke-width="1.5"/>
+            <text x="280" y="143" text-anchor="middle" fill="#e6edf7" font-size="12" font-weight="700">adapter-omml</text>
+            <text x="280" y="161" text-anchor="middle" fill="#9aa9c3" font-size="10.5">pulldown-latex</text>
+            <text x="280" y="177" text-anchor="middle" fill="#9aa9c3" font-size="10.5">+ quick-xml</text>
+
+            <rect x="365" y="115" width="145" height="72" rx="10" fill="#161f31" stroke="#60a5fa" stroke-width="1.5"/>
+            <text x="437" y="143" text-anchor="middle" fill="#e6edf7" font-size="12" font-weight="700">adapter-preview</text>
+            <text x="437" y="161" text-anchor="middle" fill="#9aa9c3" font-size="10.5">mitex + typst</text>
+            <text x="437" y="177" text-anchor="middle" fill="#9aa9c3" font-size="10.5">+ resvg + LRU</text>
+
+            <rect x="525" y="115" width="165" height="72" rx="10" fill="#161f31" stroke="#fbbf24" stroke-width="1.6"/>
+            <text x="607" y="143" text-anchor="middle" fill="#e6edf7" font-size="12" font-weight="700">adapter-office-win</text>
+            <text x="607" y="161" text-anchor="middle" fill="#9aa9c3" font-size="10.5">windows STA COM</text>
+            <text x="607" y="177" text-anchor="middle" fill="#fbbf24" font-size="10">Isolated unsafe + RAII</text>
+
+            <rect x="705" y="115" width="115" height="72" rx="10" fill="#161f31" stroke="#60a5fa" stroke-width="1.5"/>
+            <text x="762" y="143" text-anchor="middle" fill="#e6edf7" font-size="12" font-weight="700">adapter-storage</text>
+            <text x="762" y="161" text-anchor="middle" fill="#9aa9c3" font-size="10.5">rusqlite</text>
+            <text x="762" y="177" text-anchor="middle" fill="#9aa9c3" font-size="10.5">+ atomic JSON</text>
+
+            <rect x="835" y="115" width="110" height="72" rx="10" fill="#161f31" stroke="#60a5fa" stroke-width="1.5"/>
+            <text x="890" y="143" text-anchor="middle" fill="#e6edf7" font-size="12" font-weight="700">adapter-clip</text>
+            <text x="890" y="161" text-anchor="middle" fill="#9aa9c3" font-size="10.5">Win32</text>
+            <text x="890" y="177" text-anchor="middle" fill="#9aa9c3" font-size="10.5">Clipboard</text>
+
+            <!-- Application Core -->
+            <rect x="260" y="235" width="440" height="62" rx="10" fill="#121928" stroke="#34d399" stroke-width="1.8"/>
+            <text x="480" y="261" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">openmath-app (Use Cases + Driven Port Traits)</text>
+            <text x="480" y="280" text-anchor="middle" fill="#34d399" font-size="11">Chỉ phụ thuộc openmath-domain · forbid(unsafe_code)</text>
+
+            <!-- Domain Core -->
+            <rect x="290" y="328" width="380" height="58" rx="10" fill="#121928" stroke="#34d399" stroke-width="2"/>
+            <text x="480" y="353" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">openmath-domain (AST, Entities, Errors)</text>
+            <text x="480" y="372" text-anchor="middle" fill="#34d399" font-size="11">Zero UI / OS / IO dependencies · forbid(unsafe_code)</text>
+
+            <!-- Arrows from root -->
+            <line x1="360" y1="74" x2="120" y2="112" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arr)"/>
+            <line x1="410" y1="74" x2="285" y2="112" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arr)"/>
+            <line x1="460" y1="74" x2="437" y2="112" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arr)"/>
+            <line x1="510" y1="74" x2="600" y2="112" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arr)"/>
+            <line x1="560" y1="74" x2="755" y2="112" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arr)"/>
+            <line x1="600" y1="74" x2="880" y2="112" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arr)"/>
+
+            <!-- Arrows into openmath-app -->
+            <line x1="107" y1="187" x2="290" y2="233" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-g)"/>
+            <line x1="280" y1="187" x2="360" y2="233" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-g)"/>
+            <line x1="437" y1="187" x2="455" y2="233" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-g)"/>
+            <line x1="607" y1="187" x2="565" y2="233" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-g)"/>
+            <line x1="762" y1="187" x2="640" y2="233" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-g)"/>
+            <line x1="890" y1="187" x2="690" y2="233" stroke="#34d399" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+            <!-- App into Domain -->
+            <line x1="480" y1="297" x2="480" y2="325" stroke="#34d399" stroke-width="1.8" marker-end="url(#arr-g)"/>
+          </svg>
+        </div>
+
+        <h3 class="sub-title" id="sec-1-2">1.2. Ma trận Ranh giới Crates</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Crate</th>
+              <th>Phụ thuộc nội bộ cho phép</th>
+              <th>Thư viện ngoài chính</th>
+              <th><code>unsafe_code</code></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>openmath-domain</code></td>
+              <td><em>Không có</em></td>
+              <td><code>thiserror</code>, <code>serde</code></td>
+              <td><span class="badge forbid">forbid</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-app</code></td>
+              <td><code>openmath-domain</code></td>
+              <td><code>thiserror</code></td>
+              <td><span class="badge forbid">forbid</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-adapter-omml</code></td>
+              <td><code>openmath-domain</code>, <code>openmath-app</code></td>
+              <td><code>pulldown-latex</code> / <code>math-core</code>, <code>quick-xml</code></td>
+              <td><span class="badge forbid">forbid</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-adapter-preview</code></td>
+              <td><code>openmath-domain</code>, <code>openmath-app</code></td>
+              <td><code>mitex</code>, <code>typst</code>, <code>resvg</code>, <code>lru</code></td>
+              <td><span class="badge forbid">forbid</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-adapter-office-win</code></td>
+              <td><code>openmath-domain</code>, <code>openmath-app</code></td>
+              <td><code>windows</code> (COM, Variant, Ole)</td>
+              <td><span class="badge unsafe">Cô lập + RAII</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-adapter-storage</code></td>
+              <td><code>openmath-domain</code>, <code>openmath-app</code></td>
+              <td><code>rusqlite</code> (<code>bundled</code>), <code>serde_json</code></td>
+              <td><span class="badge forbid">forbid</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-adapter-clipboard</code></td>
+              <td><code>openmath-domain</code>, <code>openmath-app</code></td>
+              <td>Win32 clipboard / <code>arboard</code></td>
+              <td><span class="badge forbid">forbid / cô lập</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-ui-gpui</code></td>
+              <td><code>openmath-domain</code>, <code>openmath-app</code></td>
+              <td><code>gpui-kit</code></td>
+              <td><span class="badge forbid">forbid</span></td>
+            </tr>
+            <tr>
+              <td><code>openmath-desktop</code></td>
+              <td>Tất cả crate trên (chỉ để lắp ghép)</td>
+              <td><code>gpui-kit</code></td>
+              <td><span class="badge forbid">forbid</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- SECTION 2 -->
+      <section id="sec-2">
+        <h2 class="sec-title">2. Thiết kế Chi tiết Từng Tầng</h2>
+
+        <div class="grid-2">
+          <div class="card" id="sec-2-1">
+            <span class="badge layer">Tầng 1 · Domain</span>
+            <h3 style="margin:10px 0 8px;"><code>openmath-domain</code></h3>
+            <ul>
+              <li><code>LatexSource</code>: Newtype chuẩn hóa newline và giữ thông tin con trỏ.</li>
+              <li><code>MathNode</code> AST (phục vụ WYSIWYG v1.5 &amp; OMML): <code>Row</code>, <code>Text</code> (UTF-8 tiếng Việt), <code>Number</code>, <code>Symbol</code>, <code>Fraction</code>, <code>Radical</code>, <code>Script</code>, <code>Nary</code>, <code>Matrix</code>, <code>Delimiter</code>.</li>
+              <li><code>OmmlPayload</code>, <code>InsertMode</code> (<code>Inline</code> | <code>Display</code>), <code>OfficeTarget</code> (<code>Word</code> | <code>PowerPoint</code>), <code>DomainError</code>.</li>
+            </ul>
+          </div>
+
+          <div class="card" id="sec-2-3">
+            <span class="badge layer">Tầng 3 &amp; 4 · Adapters &amp; UI</span>
+            <h3 style="margin:10px 0 8px;">Infrastructure &amp; Presentation</h3>
+            <ul>
+              <li><strong><code>adapter-omml</code></strong>: <code>pulldown-latex</code> → <code>quick-xml::Writer</code> tạo <code>&lt;m:oMath&gt;</code> trong <code>&lt; 1ms</code>.</li>
+              <li><strong><code>adapter-preview</code></strong>: <code>mitex</code> + <code>typst</code> + <code>resvg</code> kèm <strong>LRU Cache 128 mục</strong> theo <code>(hash, scale, dark_mode)</code>.</li>
+              <li><strong><code>adapter-office-win</code></strong>: STA COM thread + RAII <code>ComGuard</code> / <code>ScreenUpdatingGuard</code>.</li>
+              <li><strong><code>ui-gpui</code></strong>: Quản lý state qua <code>gpui::Entity</code>, gọi Use Case trên <code>cx.background_executor()</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3 class="sub-title" id="sec-2-2">2.2. Tầng 2: Hợp đồng Port Traits (<code>openmath-app/src/ports.rs</code>)</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy-target="ports-code" type="button">Copy Rust Ports</button>
+          <pre id="ports-code">pub trait MathParserPort: Send + Sync {
+    fn parse_latex(&amp;self, src: &amp;LatexSource) -&gt; Result&lt;Vec&lt;MathNode&gt;, AppError&gt;;
+    fn to_latex(&amp;self, nodes: &amp;[MathNode]) -&gt; Result&lt;LatexSource, AppError&gt;;
+}
+
+pub trait OmmlCodecPort: Send + Sync {
+    fn latex_to_omml(&amp;self, src: &amp;LatexSource, mode: InsertMode) -&gt; Result&lt;OmmlPayload, AppError&gt;;
+    fn latex_to_mathml(&amp;self, src: &amp;LatexSource) -&gt; Result&lt;String, AppError&gt;;
+    fn omml_to_latex(&amp;self, word_open_xml: &amp;str) -&gt; Result&lt;LatexSource, AppError&gt;;
+}
+
+pub trait PreviewRendererPort: Send + Sync {
+    fn render_preview(&amp;self, src: &amp;LatexSource, scale_factor: f32, dark_mode: bool)
+        -&gt; Result&lt;RenderedPreview, AppError&gt;;
+}
+
+pub trait OfficeBridgePort: Send + Sync {
+    fn get_context(&amp;self, target: OfficeTarget) -&gt; Result&lt;OfficeContext, AppError&gt;;
+    fn insert_omml(&amp;self, target: OfficeTarget, omml: &amp;OmmlPayload, mode: InsertMode) -&gt; Result&lt;u64, AppError&gt;;
+    fn read_selected_omml(&amp;self, target: OfficeTarget) -&gt; Result&lt;Option&lt;String&gt;, AppError&gt;;
+    fn update_selected_omml(&amp;self, target: OfficeTarget, omml: &amp;OmmlPayload) -&gt; Result&lt;(), AppError&gt;;
+    fn batch_convert_latex(&amp;self, inline_delim: (&amp;str, &amp;str), display_delim: (&amp;str, &amp;str))
+        -&gt; Result&lt;BatchReport, AppError&gt;;
+}
+
+pub trait HistoryRepositoryPort: Send + Sync {
+    fn record(&amp;self, entry: &amp;HistoryEntry) -&gt; Result&lt;(), AppError&gt;;
+    fn list_recent(&amp;self, limit: usize) -&gt; Result&lt;Vec&lt;HistoryEntry&gt;, AppError&gt;;
+}</pre>
+        </div>
+      </section>
+
+      <!-- SECTION 3 -->
+      <section id="sec-3">
+        <h2 class="sec-title">3. Mô hình Đa luồng &amp; Cô lập STA COM</h2>
+        <div class="diagram-wrap">
+          <svg viewBox="0 0 940 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luồng xử lý đa luồng và STA COM Thread">
+            <defs>
+              <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
+              </marker>
+              <marker id="arr2-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb923c" />
+              </marker>
+              <marker id="arr2-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+              </marker>
+            </defs>
+
+            <rect x="20" y="75" width="215" height="92" rx="10" fill="#161f31" stroke="#fb923c" stroke-width="1.8"/>
+            <text x="127" y="105" text-anchor="middle" fill="#e6edf7" font-size="13" font-weight="700">GPUI Main UI Thread</text>
+            <text x="127" y="124" text-anchor="middle" fill="#9aa9c3" font-size="11">60fps GPU Render + IME</text>
+            <text x="127" y="142" text-anchor="middle" fill="#fb923c" font-size="10.5">Never blocks on I/O or COM</text>
+
+            <rect x="305" y="20" width="245" height="82" rx="10" fill="#161f31" stroke="#34d399" stroke-width="1.6"/>
+            <text x="427" y="48" text-anchor="middle" fill="#e6edf7" font-size="13" font-weight="700">GPUI Background Executor</text>
+            <text x="427" y="67" text-anchor="middle" fill="#9aa9c3" font-size="11">Debounce 40ms + AtomicU64 gen</text>
+            <text x="427" y="84" text-anchor="middle" fill="#34d399" font-size="10.5">Preview · OMML · SQLite</text>
+
+            <rect x="305" y="145" width="245" height="82" rx="10" fill="#161f31" stroke="#fbbf24" stroke-width="1.6"/>
+            <text x="427" y="173" text-anchor="middle" fill="#e6edf7" font-size="13" font-weight="700">Dedicated STA COM Thread</text>
+            <text x="427" y="192" text-anchor="middle" fill="#9aa9c3" font-size="11">CoInitializeEx(APARTMENTTHREADED)</text>
+            <text x="427" y="209" text-anchor="middle" fill="#fbbf24" font-size="10.5">Bounded mpsc(16) + oneshot reply</text>
+
+            <rect x="645" y="145" width="265" height="82" rx="10" fill="#121928" stroke="#60a5fa" stroke-width="1.6"/>
+            <text x="777" y="173" text-anchor="middle" fill="#e6edf7" font-size="13" font-weight="700">WINWORD.EXE / POWERPNT.EXE</text>
+            <text x="777" y="192" text-anchor="middle" fill="#9aa9c3" font-size="11">GetActiveObject + IDispatch (RAII)</text>
+            <text x="777" y="209" text-anchor="middle" fill="#60a5fa" font-size="10.5">ScreenUpdatingGuard + InsertXML</text>
+
+            <line x1="238" y1="95" x2="302" y2="62" stroke="#34d399" stroke-width="1.6" marker-end="url(#arr2-g)" marker-start="url(#arr2-g)"/>
+            <line x1="427" y1="104" x2="427" y2="142" stroke="#fb923c" stroke-width="1.6" marker-end="url(#arr2-o)" marker-start="url(#arr2-o)"/>
+            <line x1="552" y1="186" x2="642" y2="186" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#arr2)" marker-start="url(#arr2)"/>
+          </svg>
+        </div>
+
+        <div class="card">
+          <ul>
+            <li><strong>Generation Counter (<code>AtomicU64</code>)</strong>: Mỗi phím gõ tăng <code>render_gen</code>; kết quả render cũ hơn bị hủy trước khi vẽ lên UI.</li>
+            <li><strong>Bounded Channel (<code>sync_channel(16)</code>) + Timeout</strong>: Ngăn xếp hàng trăm lệnh nếu Word đang kẹt hộp thoại modal.</li>
+            <li><strong>Graceful Shutdown</strong>: Khi đóng cửa sổ GPUI, <code>main.rs</code> gọi <code>office_bridge.shutdown()</code> để STA thread thoát vòng lặp và gọi <code>CoUninitialize()</code>.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- SECTION 4 -->
+      <section id="sec-4">
+        <h2 class="sec-title">4. Cargo Workspace &amp; Composition Root</h2>
+
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy-target="ws-code" type="button">Copy Cargo.toml</button>
+          <pre id="ws-code">[workspace]
+resolver = "2"
+members = [
+  "crates/openmath-domain",
+  "crates/openmath-app",
+  "crates/openmath-adapter-omml",
+  "crates/openmath-adapter-preview",
+  "crates/openmath-adapter-office-win",
+  "crates/openmath-adapter-storage",
+  "crates/openmath-adapter-clipboard",
+  "crates/openmath-ui-gpui",
+  "crates/openmath-desktop",
+]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"
+unwrap_used = "deny"
+expect_used = "deny"</pre>
+        </div>
+
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy-target="main-code" type="button">Copy main.rs</button>
+          <pre id="main-code">// crates/openmath-desktop/src/main.rs — Composition Root
+fn main() {
+    let omml_codec = Arc::new(QuickXmlOmmlCodec::new());
+    let preview = Arc::new(TypstPreviewRenderer::new(128));
+    let office_bridge = Arc::new(WindowsOfficeBridge::spawn_sta());
+    let storage = Arc::new(SqliteStorage::open_default());
+    let clipboard = Arc::new(WinClipboard::new());
+
+    let services = Arc::new(AppServices::new(
+        omml_codec,
+        preview,
+        office_bridge.clone(),
+        storage,
+        clipboard,
+    ));
+
+    openmath_ui_gpui::run_app(services);
+    office_bridge.shutdown();
+}</pre>
+        </div>
+      </section>
+
+      <!-- SECTION 5 -->
+      <section id="sec-5">
+        <h2 class="sec-title">5. Xử lý Lỗi &amp; Chiến lược Kiểm thử</h2>
+        <div class="grid-2">
+          <div class="card">
+            <strong>Error Boundary (Không rò rỉ COM HRESULT)</strong>
+            <ul>
+              <li><code>MK_E_UNAVAILABLE</code> → <code>AppError::OfficeNotRunning</code> (hiện thông báo mở Word thân thiện).</li>
+              <li><code>RPC_E_CALL_REJECTED</code> → Tự retry ngắn 2 lần cách 50ms (Word đang bận), sau đó báo lỗi dễ hiểu bằng tiếng Việt.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <strong>Kim tự tháp Kiểm thử (Testing Pyramid)</strong>
+            <ul>
+              <li><strong>Unit Tests (<code>domain</code> + <code>app</code>)</strong>: Dùng <code>FakeOfficeBridge</code> + <code>InMemoryStorage</code> chạy trong &lt; 5ms trên CI không cần cài Word.</li>
+              <li><strong>Golden Snapshot (<code>adapter-omml</code>)</strong>: 50+ test cases <code>.tex</code> ↔ XML <code>&lt;m:oMath&gt;</code> chuẩn.</li>
+              <li><strong>Live Word Tests (<code>#[ignore]</code>)</strong>: Chạy trên máy có Word để xác nhận <code>InsertXML</code> và không leak <code>WINWORD.EXE</code>.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <span>OpenMathWord Clean Architecture · Pure Rust + GPUI Kit</span>
+        <span>9 Workspace Crates · Strict Dependency Rule</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+      });
+
+      document.querySelectorAll(".copy-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const id = btn.getAttribute("data-copy-target");
+          const el = document.getElementById(id);
+          if (!el || !navigator.clipboard) return;
+          const orig = btn.textContent;
+          navigator.clipboard.writeText(el.textContent).then(function () {
+            btn.textContent = "Đã copy!";
+            setTimeout(function () { btn.textContent = orig; }, 1400);
+          });
+        });
+      });
+
+      const links = Array.from(document.querySelectorAll("#toc a"));
+      const targets = links.map(function (a) {
+        return document.querySelector(a.getAttribute("href"));
+      });
+      function updateActive() {
+        let current = 0;
+        const y = window.scrollY + 120;
+        targets.forEach(function (sec, idx) {
+          if (sec && sec.offsetTop <= y) current = idx;
+        });
+        links.forEach(function (a, idx) {
+          a.classList.toggle("active", idx === current);
+        });
+      }
+      window.addEventListener("scroll", updateActive, { passive: true });
+      updateActive();
+    })();
+  </script>
+</body>
+</html>

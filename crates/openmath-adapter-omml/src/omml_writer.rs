@@ -1,0 +1,498 @@
+use std::io::Cursor;
+
+use openmath_app::AppError;
+use openmath_domain::{
+    DelimiterKind, InsertMode, LatexSource, MathNode, MatrixKind, NaryOperator, OmmlPayload,
+    TextStyle,
+};
+use quick_xml::Writer;
+use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+
+use crate::mathml_writer::ast_to_mathml;
+use crate::parser::parse_latex_ast;
+use openmath_app::OmmlCodecPort;
+
+const OMML_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const PKG_NS: &str = "http://schemas.microsoft.com/office/2006/xmlPackage";
+
+/// Pure Rust OMML + `WordOpenXML` codec backed by `quick-xml`.
+#[derive(Debug, Default)]
+pub struct QuickXmlOmmlCodec;
+
+impl QuickXmlOmmlCodec {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl OmmlCodecPort for QuickXmlOmmlCodec {
+    fn latex_to_omml(
+        &self,
+        src: &LatexSource,
+        mode: InsertMode,
+        font_size_pt: f64,
+    ) -> Result<OmmlPayload, AppError> {
+        let ast = parse_latex_ast(src.as_str())?;
+        let omath_fragment = serialize_omath_fragment(&ast, mode, font_size_pt)?;
+        let word_open_xml = wrap_word_open_xml(&omath_fragment, mode);
+        Ok(OmmlPayload {
+            omath_fragment,
+            word_open_xml,
+        })
+    }
+
+    fn latex_to_mathml(&self, src: &LatexSource) -> Result<String, AppError> {
+        let ast = parse_latex_ast(src.as_str())?;
+        ast_to_mathml(&ast)
+    }
+}
+
+pub(crate) fn serialize_omath_fragment(
+    node: &MathNode,
+    mode: InsertMode,
+    font_size_pt: f64,
+) -> Result<String, AppError> {
+    let mut writer = Writer::new(Cursor::new(Vec::new()));
+    let half_points = to_half_points(font_size_pt);
+
+    if mode == InsertMode::Display {
+        let mut para = BytesStart::new("m:oMathPara");
+        para.push_attribute(("xmlns:m", OMML_NS));
+        para.push_attribute(("xmlns:w", WORD_NS));
+        write_start(&mut writer, para)?;
+
+        write_empty_with_attr(&mut writer, "m:oMathParaPr", "m:jc", "center")?;
+        write_omath_element(&mut writer, node, half_points, false)?;
+
+        write_end(&mut writer, "m:oMathPara")?;
+    } else {
+        write_omath_element(&mut writer, node, half_points, true)?;
+    }
+
+    let bytes = writer.into_inner().into_inner();
+    String::from_utf8(bytes).map_err(|e| AppError::ConversionFailed(e.to_string()))
+}
+
+fn wrap_word_open_xml(omath_fragment: &str, mode: InsertMode) -> String {
+    let para_props = match mode {
+        InsertMode::Display => "<w:pPr><w:jc w:val=\"center\"/></w:pPr>",
+        InsertMode::Inline => "",
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <pkg:package xmlns:pkg=\"{PKG_NS}\">\
+           <pkg:part pkg:name=\"/_rels/.rels\" pkg:contentType=\"application/vnd.openxmlformats-package.relationships+xml\">\
+             <pkg:xmlData>\
+               <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+                 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
+               </Relationships>\
+             </pkg:xmlData>\
+           </pkg:part>\
+           <pkg:part pkg:name=\"/word/document.xml\" pkg:contentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\">\
+             <pkg:xmlData>\
+               <w:document xmlns:w=\"{WORD_NS}\" xmlns:m=\"{OMML_NS}\">\
+                 <w:body>\
+                   <w:p>{para_props}{omath_fragment}</w:p>\
+                 </w:body>\
+               </w:document>\
+             </pkg:xmlData>\
+           </pkg:part>\
+         </pkg:package>"
+    )
+}
+
+fn write_omath_element(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    node: &MathNode,
+    half_pts: u32,
+    include_ns: bool,
+) -> Result<(), AppError> {
+    let mut start = BytesStart::new("m:oMath");
+    if include_ns {
+        start.push_attribute(("xmlns:m", OMML_NS));
+        start.push_attribute(("xmlns:w", WORD_NS));
+    }
+    write_start(w, start)?;
+    write_node(w, node, half_pts)?;
+    write_end(w, "m:oMath")
+}
+
+fn write_node(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    node: &MathNode,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    match node {
+        MathNode::Row(items) => {
+            for item in items {
+                write_node(w, item, half_pts)?;
+            }
+            Ok(())
+        }
+        MathNode::Identifier(text) => write_math_run(w, text, half_pts, false),
+        MathNode::Number(num) | MathNode::Operator(num) => write_math_run(w, num, half_pts, true),
+        MathNode::Text { content, style } => write_plain_text_run(w, content, *style, half_pts),
+        MathNode::Chemistry(expr) => write_plain_text_run(w, expr, TextStyle::Normal, half_pts),
+        MathNode::Fraction {
+            numerator,
+            denominator,
+            show_bar,
+        } => {
+            write_tag(w, "m:f", |w| {
+                if !show_bar {
+                    write_empty_with_attr(w, "m:fPr", "m:type", "noBar")?;
+                }
+                write_tag(w, "m:num", |w| write_node(w, numerator, half_pts))?;
+                write_tag(w, "m:den", |w| write_node(w, denominator, half_pts))
+            })
+        }
+        MathNode::Radical { index, radicand } => write_tag(w, "m:rad", |w| {
+            if index.is_none() {
+                write_empty_with_attr(w, "m:radPr", "m:degHide", "1")?;
+            }
+            write_tag(w, "m:deg", |w| {
+                if let Some(deg) = index {
+                    write_node(w, deg, half_pts)?;
+                }
+                Ok(())
+            })?;
+            write_tag(w, "m:e", |w| write_node(w, radicand, half_pts))
+        }),
+        MathNode::Script {
+            base,
+            subscript,
+            superscript,
+        } => write_script(
+            w,
+            base,
+            subscript.as_deref(),
+            superscript.as_deref(),
+            half_pts,
+        ),
+        MathNode::Nary {
+            operator,
+            lower,
+            upper,
+            body,
+        } => write_nary(
+            w,
+            *operator,
+            lower.as_deref(),
+            upper.as_deref(),
+            body,
+            half_pts,
+        ),
+        MathNode::Matrix { kind, rows } => write_matrix(w, *kind, rows, half_pts),
+        MathNode::Delimiter { left, right, body } => write_tag(w, "m:d", |w| {
+            write_tag(w, "m:dPr", |w| {
+                write_val_tag(w, "m:begChr", delim_str(*left))?;
+                write_val_tag(w, "m:endChr", delim_str(*right))
+            })?;
+            write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+        }),
+        MathNode::Accent { symbol, base } => write_tag(w, "m:acc", |w| {
+            write_tag(w, "m:accPr", |w| write_val_tag(w, "m:chr", symbol))?;
+            write_tag(w, "m:e", |w| write_node(w, base, half_pts))
+        }),
+    }
+}
+
+fn write_script(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    base: &MathNode,
+    sub: Option<&MathNode>,
+    sup: Option<&MathNode>,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    match (sub, sup) {
+        (Some(s), Some(p)) => write_tag(w, "m:sSubSup", |w| {
+            write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
+            write_tag(w, "m:sub", |w| write_node(w, s, half_pts))?;
+            write_tag(w, "m:sup", |w| write_node(w, p, half_pts))
+        }),
+        (Some(s), None) => write_tag(w, "m:sSub", |w| {
+            write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
+            write_tag(w, "m:sub", |w| write_node(w, s, half_pts))
+        }),
+        (None, Some(p)) => write_tag(w, "m:sSup", |w| {
+            write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
+            write_tag(w, "m:sup", |w| write_node(w, p, half_pts))
+        }),
+        (None, None) => write_node(w, base, half_pts),
+    }
+}
+
+fn write_nary(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    operator: NaryOperator,
+    lower: Option<&MathNode>,
+    upper: Option<&MathNode>,
+    body: &MathNode,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    let ch = match operator {
+        NaryOperator::Integral => "∫",
+        NaryOperator::DoubleIntegral => "∬",
+        NaryOperator::ContourIntegral => "∮",
+        NaryOperator::Sum => "∑",
+        NaryOperator::Product => "∏",
+        NaryOperator::Coproduct => "∐",
+        NaryOperator::Union => "⋃",
+        NaryOperator::Intersection => "⋂",
+    };
+    write_tag(w, "m:nary", |w| {
+        write_tag(w, "m:naryPr", |w| {
+            write_val_tag(w, "m:chr", ch)?;
+            if lower.is_none() {
+                write_val_tag(w, "m:subHide", "1")?;
+            }
+            if upper.is_none() {
+                write_val_tag(w, "m:supHide", "1")?;
+            }
+            Ok(())
+        })?;
+        write_tag(w, "m:sub", |w| {
+            if let Some(l) = lower {
+                write_node(w, l, half_pts)?;
+            }
+            Ok(())
+        })?;
+        write_tag(w, "m:sup", |w| {
+            if let Some(u) = upper {
+                write_node(w, u, half_pts)?;
+            }
+            Ok(())
+        })?;
+        write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+    })
+}
+
+fn write_matrix(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    kind: MatrixKind,
+    rows: &[Vec<MathNode>],
+    half_pts: u32,
+) -> Result<(), AppError> {
+    let (beg, end) = match kind {
+        MatrixKind::Plain => ("", ""),
+        MatrixKind::Parentheses => ("(", ")"),
+        MatrixKind::Brackets => ("[", "]"),
+        MatrixKind::Braces => ("{", "}"),
+        MatrixKind::VerticalBars => ("|", "|"),
+        MatrixKind::DoubleVerticalBars => ("‖", "‖"),
+        MatrixKind::Cases => ("{", ""),
+    };
+
+    let inner = |w: &mut Writer<Cursor<Vec<u8>>>| {
+        write_tag(w, "m:m", |w| {
+            for row in rows {
+                write_tag(w, "m:mr", |w| {
+                    for cell in row {
+                        write_tag(w, "m:e", |w| write_node(w, cell, half_pts))?;
+                    }
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+    };
+
+    if beg.is_empty() && end.is_empty() {
+        inner(w)
+    } else {
+        write_tag(w, "m:d", |w| {
+            write_tag(w, "m:dPr", |w| {
+                write_val_tag(w, "m:begChr", beg)?;
+                write_val_tag(w, "m:endChr", end)
+            })?;
+            write_tag(w, "m:e", inner)
+        })
+    }
+}
+
+fn write_math_run(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    text: &str,
+    half_pts: u32,
+    normal_style: bool,
+) -> Result<(), AppError> {
+    write_tag(w, "m:r", |w| {
+        if normal_style {
+            write_empty_with_attr(w, "m:rPr", "m:sty", "p")?;
+        }
+        write_word_run_props(w, half_pts, false)?;
+        write_text_tag(w, "m:t", text)
+    })
+}
+
+fn write_plain_text_run(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    text: &str,
+    style: TextStyle,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    let is_bold = matches!(style, TextStyle::Bold | TextStyle::BoldItalic);
+    write_tag(w, "m:r", |w| {
+        write_tag(w, "m:rPr", |w| {
+            write_val_tag(w, "m:nor", "1")?;
+            write_val_tag(w, "m:sty", "p")
+        })?;
+        write_word_run_props(w, half_pts, is_bold)?;
+        write_text_tag(w, "m:t", text)
+    })
+}
+
+fn write_word_run_props(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    half_pts: u32,
+    bold: bool,
+) -> Result<(), AppError> {
+    let sz = half_pts.to_string();
+    write_tag(w, "w:rPr", |w| {
+        let mut rfonts = BytesStart::new("w:rFonts");
+        rfonts.push_attribute(("w:ascii", "Cambria Math"));
+        rfonts.push_attribute(("w:hAnsi", "Cambria Math"));
+        w.write_event(Event::Empty(rfonts)).map_err(|e| xml_err(&e))?;
+        if bold {
+            w.write_event(Event::Empty(BytesStart::new("w:b")))
+                .map_err(|e| xml_err(&e))?;
+        }
+        let mut sz_el = BytesStart::new("w:sz");
+        sz_el.push_attribute(("w:val", sz.as_str()));
+        w.write_event(Event::Empty(sz_el)).map_err(|e| xml_err(&e))
+    })
+}
+
+const fn delim_str(kind: DelimiterKind) -> &'static str {
+    match kind {
+        DelimiterKind::ParenOpen => "(",
+        DelimiterKind::ParenClose => ")",
+        DelimiterKind::BracketOpen => "[",
+        DelimiterKind::BracketClose => "]",
+        DelimiterKind::BraceOpen => "{",
+        DelimiterKind::BraceClose => "}",
+        DelimiterKind::Pipe => "|",
+        DelimiterKind::DoublePipe => "‖",
+        DelimiterKind::AngleOpen => "⟨",
+        DelimiterKind::AngleClose => "⟩",
+        DelimiterKind::Empty => "",
+    }
+}
+
+fn to_half_points(font_size_pt: f64) -> u32 {
+    let clamped = if font_size_pt.is_finite() {
+        font_size_pt.clamp(4.0, 200.0)
+    } else {
+        12.0
+    };
+    let doubled = (clamped * 2.0).round();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        doubled as u32
+    }
+}
+
+fn write_tag<F>(w: &mut Writer<Cursor<Vec<u8>>>, name: &str, inner: F) -> Result<(), AppError>
+where
+    F: FnOnce(&mut Writer<Cursor<Vec<u8>>>) -> Result<(), AppError>,
+{
+    write_start(w, BytesStart::new(name))?;
+    inner(w)?;
+    write_end(w, name)
+}
+
+fn write_text_tag(w: &mut Writer<Cursor<Vec<u8>>>, name: &str, text: &str) -> Result<(), AppError> {
+    let mut start = BytesStart::new(name);
+    if text.starts_with(' ') || text.ends_with(' ') {
+        start.push_attribute(("xml:space", "preserve"));
+    }
+    write_start(w, start)?;
+    w.write_event(Event::Text(BytesText::new(text)))
+        .map_err(|e| xml_err(&e))?;
+    write_end(w, name)
+}
+
+fn write_val_tag(w: &mut Writer<Cursor<Vec<u8>>>, name: &str, val: &str) -> Result<(), AppError> {
+    let mut el = BytesStart::new(name);
+    el.push_attribute(("m:val", val));
+    w.write_event(Event::Empty(el)).map_err(|e| xml_err(&e))
+}
+
+fn write_empty_with_attr(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    outer: &str,
+    inner_tag: &str,
+    val: &str,
+) -> Result<(), AppError> {
+    write_tag(w, outer, |w| write_val_tag(w, inner_tag, val))
+}
+
+fn write_start(w: &mut Writer<Cursor<Vec<u8>>>, el: BytesStart<'_>) -> Result<(), AppError> {
+    w.write_event(Event::Start(el)).map_err(|e| xml_err(&e))
+}
+
+fn write_end(w: &mut Writer<Cursor<Vec<u8>>>, name: &str) -> Result<(), AppError> {
+    w.write_event(Event::End(BytesEnd::new(name)))
+        .map_err(|e| xml_err(&e))
+}
+
+fn xml_err(err: &std::io::Error) -> AppError {
+    AppError::ConversionFailed(err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn convert(latex: &str, mode: InsertMode) -> Result<OmmlPayload, AppError> {
+        let src = LatexSource::parse(latex)?;
+        QuickXmlOmmlCodec::new().latex_to_omml(&src, mode, 13.0)
+    }
+
+    #[test]
+    fn converts_nested_fraction_and_radical() -> Result<(), AppError> {
+        let res = convert("\\frac{\\sqrt[3]{x^2 + 1}}{a_{n} - b}", InsertMode::Inline)?;
+        assert!(res.omath_fragment.contains("<m:f>"));
+        assert!(res.omath_fragment.contains("<m:rad>"));
+        assert!(res.omath_fragment.contains("<m:sSup>"));
+        assert!(res.omath_fragment.contains("<m:sSub>"));
+        assert!(res.omath_fragment.contains("w:val=\"26\""));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_display_integral_with_limits() -> Result<(), AppError> {
+        let res = convert("\\int_{0}^{\\infty} e^{-x^2} dx", InsertMode::Display)?;
+        assert!(res.omath_fragment.contains("<m:oMathPara"));
+        assert!(res.omath_fragment.contains("<m:nary>"));
+        assert!(res.omath_fragment.contains("∫"));
+        assert!(res.omath_fragment.contains("∞"));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_vietnamese_text_and_cases() -> Result<(), AppError> {
+        let res = convert(
+            "f(x) = \\begin{cases} x^2 & \\text{nếu } x \\ge 0 \\\\ -x & \\text{nếu } x < 0 \\end{cases}",
+            InsertMode::Display,
+        )?;
+        assert!(res.omath_fragment.contains("<m:m>"));
+        assert!(res.omath_fragment.contains("nếu "));
+        assert!(res.omath_fragment.contains("m:nor"));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_matrix_delimiters_and_chemistry() -> Result<(), AppError> {
+        let mat = convert("\\begin{pmatrix} \\alpha & \\beta \\\\ 0 & 1 \\end{pmatrix}", InsertMode::Inline)?;
+        assert!(mat.omath_fragment.contains("<m:d>"));
+        assert!(mat.omath_fragment.contains("α"));
+        assert!(mat.omath_fragment.contains("β"));
+
+        let chem = convert("\\ce{2H2 + O2 -> 2H2O}", InsertMode::Inline)?;
+        assert!(chem.omath_fragment.contains("2H2 + O2 -&gt; 2H2O"));
+        Ok(())
+    }
+}

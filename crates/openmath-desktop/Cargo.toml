@@ -1,0 +1,17 @@
+[package]
+name = "openmath-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+openmath-domain = { workspace = true }
+openmath-app = { workspace = true }
+openmath-adapter-omml = { workspace = true }
+openmath-adapter-office-win = { workspace = true }
+openmath-adapter-storage = { workspace = true }
+openmath-adapter-clipboard = { workspace = true }
+openmath-ui-gpui = { workspace = true }

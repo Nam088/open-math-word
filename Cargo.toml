@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/openmath-domain",
+  "crates/openmath-app",
+  "crates/openmath-adapter-omml",
+  "crates/openmath-adapter-office-win",
+  "crates/openmath-adapter-storage",
+  "crates/openmath-adapter-clipboard",
+  "crates/openmath-ui-gpui",
+  "crates/openmath-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+
+[workspace.dependencies]
+openmath-domain = { path = "crates/openmath-domain" }
+openmath-app = { path = "crates/openmath-app" }
+openmath-adapter-omml = { path = "crates/openmath-adapter-omml" }
+openmath-adapter-office-win = { path = "crates/openmath-adapter-office-win" }
+openmath-adapter-storage = { path = "crates/openmath-adapter-storage" }
+openmath-adapter-clipboard = { path = "crates/openmath-adapter-clipboard" }
+openmath-ui-gpui = { path = "crates/openmath-ui-gpui" }
+
+gpui-kit = "0.13.0"
+quick-xml = "0.37"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+arboard = "3"
+windows = "0.61"

@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRD / SRS — OpenMathWord (Pure Rust + GPUI Kit)</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --bg-elevated: #121928;
+      --bg-card: #161f31;
+      --bg-code: #0d1422;
+      --border: #26324a;
+      --text: #e6edf7;
+      --text-muted: #9aa9c3;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --yellow: #fbbf24;
+      --yellow-soft: rgba(251, 191, 36, 0.14);
+      --orange: #fb923c;
+      --orange-soft: rgba(251, 146, 60, 0.14);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.14);
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f7fb;
+      --bg-elevated: #ffffff;
+      --bg-card: #ffffff;
+      --bg-code: #f0f4fa;
+      --border: #dce4f0;
+      --text: #152033;
+      --text-muted: #586984;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.12);
+      --yellow: #b45309;
+      --yellow-soft: rgba(217, 119, 6, 0.12);
+      --orange: #c2410c;
+      --orange-soft: rgba(234, 88, 12, 0.12);
+      --purple: #6d28d9;
+      --purple-soft: rgba(109, 40, 217, 0.12);
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.65;
+      font-size: 15px;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      min-height: 100vh;
+    }
+
+    aside.sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--bg-elevated);
+      border-right: 1px solid var(--border);
+      padding: 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-tag {
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--orange);
+      background: var(--orange-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    .brand h1 {
+      margin: 4px 0 0;
+      font-size: 18px;
+      line-height: 1.3;
+      font-weight: 700;
+    }
+    .brand p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    nav.toc {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    nav.toc a {
+      display: block;
+      padding: 7px 12px;
+      border-radius: 8px;
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      border-left: 2px solid transparent;
+      transition: all 0.15s ease;
+    }
+    nav.toc a:hover,
+    nav.toc a.active {
+      color: var(--text);
+      background: var(--accent-soft);
+      border-left-color: var(--accent);
+    }
+    nav.toc a.sub {
+      padding-left: 24px;
+      font-size: 12.5px;
+    }
+
+    .sidebar-actions {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    button.btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    button.btn:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    main.content {
+      max-width: 1120px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 36px 40px 72px;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, var(--bg-card), var(--bg-elevated));
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 30px;
+      box-shadow: var(--shadow);
+      margin-bottom: 24px;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .hero h2 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      line-height: 1.25;
+    }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-code);
+      color: var(--text-muted);
+    }
+    .pill strong { color: var(--text); }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin: 18px 0 26px;
+    }
+    .kpi {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px 18px;
+    }
+    .kpi-label {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .kpi-val {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--green);
+    }
+    .kpi-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .callout {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      background: var(--accent-soft);
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin: 18px 0;
+      font-size: 14px;
+    }
+    .callout.warn {
+      border-left-color: var(--yellow);
+      background: var(--yellow-soft);
+    }
+    .callout-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge.mvp { background: var(--green-soft); color: var(--green); }
+    .badge.v15 { background: var(--accent-soft); color: var(--accent); }
+    .badge.v20 { background: var(--purple-soft); color: var(--purple); }
+    .badge.ac { background: var(--yellow-soft); color: var(--yellow); }
+    .badge.rust { background: var(--orange-soft); color: var(--orange); }
+
+    section {
+      margin-top: 38px;
+      scroll-margin-top: 24px;
+    }
+    h2.sec-title {
+      font-size: 21px;
+      margin: 0 0 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3.sub-title {
+      font-size: 16.5px;
+      margin: 22px 0 10px;
+      color: var(--accent);
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 22px;
+      margin: 12px 0;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+
+    .fr-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 22px;
+      margin: 14px 0;
+    }
+    .fr-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .fr-title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .fr-id {
+      font-family: var(--font-mono);
+      color: var(--orange);
+      margin-right: 6px;
+    }
+
+    .ac-box {
+      margin-top: 12px;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0;
+      font-size: 13.5px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 11px 13px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--bg-elevated);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 5px;
+      word-break: break-word;
+    }
+
+    .code-wrap {
+      position: relative;
+      margin: 12px 0;
+    }
+    pre {
+      margin: 0;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text);
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-muted);
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .copy-btn:hover {
+      border-color: var(--accent);
+      color: var(--text);
+    }
+
+    .diagram-wrap {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      overflow-x: auto;
+      margin: 14px 0;
+    }
+    .diagram-wrap svg {
+      width: 100%;
+      min-width: 760px;
+      height: auto;
+      display: block;
+    }
+
+    ul, ol { padding-left: 20px; margin: 6px 0; }
+    li { margin: 5px 0; }
+
+    .checklist {
+      list-style: none;
+      padding-left: 0;
+    }
+    .checklist li {
+      padding: 8px 12px;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin: 8px 0;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .check-box {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      border: 1.5px solid var(--green);
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    footer {
+      margin-top: 48px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      aside.sidebar {
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      main.content { padding: 24px 18px 48px; }
+    }
+
+    @media print {
+      aside.sidebar, .sidebar-actions, .copy-btn { display: none; }
+      .layout { grid-template-columns: 1fr; }
+      body { background: #fff; color: #111; }
+      .card, .fr-card, table, .hero, .diagram-wrap { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-tag">Pure Rust · GPUI Kit</span>
+        <h1>OpenMathWord</h1>
+        <p>PRD / SRS — Bản miễn phí thuần Rust + GPU UI chèn công thức bản địa vào Word</p>
+      </div>
+
+      <nav class="toc" id="toc">
+        <a href="#sec-1">1. Tầm nhìn &amp; Nguyên tắc</a>
+        <a href="#sec-2">2. Đối tượng &amp; Use Cases</a>
+        <a href="#sec-3">3. Lộ trình Phiên bản</a>
+        <a href="#sec-4">4. Yêu cầu Chức năng (FR-01..10)</a>
+        <a href="#fr-01" class="sub">FR-01 · GPUI Editor &amp; Preview</a>
+        <a href="#fr-02" class="sub">FR-02 · OMML Thuần Rust</a>
+        <a href="#fr-03" class="sub">FR-03 · Cầu nối COM Windows</a>
+        <a href="#fr-04" class="sub">FR-04 · Sửa 2 chiều Round-trip</a>
+        <a href="#fr-05" class="sub">FR-05 · Tích hợp PowerPoint</a>
+        <a href="#fr-06" class="sub">FR-06 · Batch Convert Word</a>
+        <a href="#fr-07" class="sub">FR-07 · Mẫu, SQLite, Phím tắt</a>
+        <a href="#fr-08" class="sub">FR-08 · Word Ribbon Add-in</a>
+        <a href="#fr-09" class="sub">FR-09 · Đóng gói &amp; Update</a>
+        <a href="#fr-10" class="sub">FR-10 · Xuất đa định dạng</a>
+        <a href="#sec-5">5. Yêu cầu Phi chức năng</a>
+        <a href="#sec-6">6. Kiến trúc Rust &amp; GPUI Kit</a>
+        <a href="#sec-6-5" class="sub">6.5. Lưu ý GPUI trên Windows</a>
+        <a href="#sec-7">7. Kiểm thử &amp; Definition of Done</a>
+      </nav>
+
+      <div class="sidebar-actions">
+        <button class="btn" id="themeBtn" type="button">Đổi giao diện Sáng / Tối</button>
+        <button class="btn" onclick="window.print()" type="button">In / Xuất PDF</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <header class="hero">
+        <div class="hero-top">
+          <div>
+            <h2>Đặc tả Yêu cầu (PRD / SRS): <code>OpenMathWord</code></h2>
+            <p style="margin:0; color:var(--text-muted);">
+              Bản thiết kế xây dựng trình soạn thảo công thức Toán/Lý/Hóa <strong>100% thuần Rust + GPUI Kit</strong> (DirectX/DirectWrite GPU rendering), <strong>miễn phí, mã nguồn mở, không Electron/WebView2/PowerShell</strong>, chèn công thức bản địa (<strong>OMML</strong>) vào Microsoft Word &amp; PowerPoint.
+            </p>
+          </div>
+          <span class="badge rust">Rust 1.97+ · gpui-kit 0.13</span>
+        </div>
+        <div class="hero-meta">
+          <span class="pill"><strong>UI Engine:</strong> <code>gpui-kit</code> (Win32 + DirectX)</span>
+          <span class="pill"><strong>OMML:</strong> <code>pulldown-latex</code> + <code>quick-xml</code></span>
+          <span class="pill"><strong>Office COM:</strong> Crate <code>windows</code> (STA Thread)</span>
+          <span class="pill"><strong>License:</strong> MIT / Apache-2.0</span>
+        </div>
+      </header>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Cold Start</div>
+          <div class="kpi-val">&lt; 250 ms</div>
+          <div class="kpi-sub">Native GPU render, không khởi động Chromium</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">RAM lúc nghỉ</div>
+          <div class="kpi-val">&lt; 50 MB</div>
+          <div class="kpi-sub">Nhẹ gấp 4–5 lần Electron</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Độ trễ chèn Word</div>
+          <div class="kpi-val">&le; 100 ms</div>
+          <div class="kpi-sub">Direct COM trên STA thread chuyên biệt</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Dung lượng Portable</div>
+          <div class="kpi-val">~10–20 MB</div>
+          <div class="kpi-sub">1 file .exe duy nhất, không cần Admin</div>
+        </div>
+      </div>
+
+      <div class="callout">
+        <span class="callout-title">Cam kết Clean-Room</span>
+        Mọi thành phần đều thuần mã nguồn mở (<code>MIT</code>, <code>Apache-2.0</code>, font <code>SIL OFL</code>) và chuẩn XML công khai của Office (OMML / MathML). Không sao chép bất kỳ mã nguồn, font thương mại hay tài nguyên nào từ phần mềm khác.
+      </div>
+
+      <!-- SECTION 1 -->
+      <section id="sec-1">
+        <h2 class="sec-title">1. Tầm nhìn, Mục tiêu &amp; Nguyên tắc Thiết kế</h2>
+        <div class="card">
+          <p style="margin-top:0;">
+            Tạo ra trình soạn thảo công thức thay thế miễn phí cho MathType/AxMath trên Windows với tốc độ của ứng dụng C++/Rust bản địa: bật tức thì, gõ LaTeX hoặc chọn mẫu trực quan, xem preview GPU 60fps và bấm 1 phím tắt để chèn thẳng thành <strong>Word Native Equation (<code>OMath</code>)</strong> đúng cỡ chữ tại vị trí con trỏ.
+          </p>
+          <div class="grid-2" style="margin-top:14px;">
+            <div style="background:var(--bg-code); padding:14px; border-radius:10px; border:1px solid var(--border);">
+              <strong>1. 100% Miễn phí &amp; Mã nguồn Mở</strong>
+              <p style="margin:4px 0 0; color:var(--text-muted); font-size:13.5px;">Giấy phép MIT hoặc Apache-2.0. Không khóa tính năng, không quảng cáo, không giới hạn số lượng công thức.</p>
+            </div>
+            <div style="background:var(--bg-code); padding:14px; border-radius:10px; border:1px solid var(--border);">
+              <strong>2. 100% Native Rust + GPUI Kit</strong>
+              <p style="margin:4px 0 0; color:var(--text-muted); font-size:13.5px;">Dựng bằng <code>gpui-kit</code> (Zed <code>gpui</code> + Longbridge <code>gpui-component</code>), không WebView2, không Node.js, không PowerShell.</p>
+            </div>
+            <div style="background:var(--bg-code); padding:14px; border-radius:10px; border:1px solid var(--border);">
+              <strong>3. 100% Offline-First &amp; Không Telemetry</strong>
+              <p style="margin:4px 0 0; color:var(--text-muted); font-size:13.5px;">Không thu thập <code>machineId</code>/HWID, không gọi API kích hoạt, không mở cổng mạng.</p>
+            </div>
+            <div style="background:var(--bg-code); padding:14px; border-radius:10px; border:1px solid var(--border);">
+              <strong>4. Không Admin &amp; Chuẩn Tiếng Việt</strong>
+              <p style="margin:4px 0 0; color:var(--text-muted); font-size:13.5px;">Chạy từ 1 file portable hoặc cài vào <code>%LOCALAPPDATA%</code>; hỗ trợ bộ gõ Telex/VNI Unicode trong <code>\text{...}</code>.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2 -->
+      <section id="sec-2">
+        <h2 class="sec-title">2. Đối tượng Người dùng &amp; Use Cases Chính</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Nhóm người dùng</th>
+              <th>Nhu cầu thực tế</th>
+              <th>Giá trị cốt lõi cần đạt</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Giáo viên / Giảng viên</strong></td>
+              <td>Soạn đề thi, giáo án Word nhiều công thức/trang; mở app nhiều lần/ngày cần bật lên ngay.</td>
+              <td>Mở app &lt; 250ms, chèn vào Word &le; 100ms, Batch Convert <code>$...$</code> ↔ Word Equation, đồng bộ cỡ chữ/màu.</td>
+            </tr>
+            <tr>
+              <td><strong>Sinh viên / Nghiên cứu sinh</strong></td>
+              <td>Viết khóa luận, luận văn trên Word; copy công thức LaTeX từ tài liệu hoặc AI dán vào Word.</td>
+              <td>Dán LaTeX thấy preview GPU tức thì, chèn thành <code>OMath</code> để giảng viên mở máy nào cũng sửa được.</td>
+            </tr>
+            <tr>
+              <td><strong>Người làm Slide PowerPoint</strong></td>
+              <td>Chèn công thức rõ nét vào slide, phóng to không vỡ hình.</td>
+              <td>Chèn OMML vào TextBox hoặc xuất SVG/PNG DPI cao (qua <code>typst</code> + <code>resvg</code>).</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- SECTION 3 -->
+      <section id="sec-3">
+        <h2 class="sec-title">3. Lộ trình Phiên bản (Phased Roadmap)</h2>
+        <div class="grid-3">
+          <div class="card">
+            <span class="badge mvp">MVP v1.0</span>
+            <h3 style="margin:10px 0 6px; font-size:16px;">Siêu nhẹ, dùng ngay với Word</h3>
+            <ul style="font-size:13.5px; color:var(--text-muted);">
+              <li>GPUI Kit UI: LaTeX editor + thanh Symbol Palette bấm chèn template.</li>
+              <li><strong>Live GPU Preview thuần Rust</strong>: <code>mitex</code> + <code>typst</code> + <code>resvg</code>.</li>
+              <li>Engine <code>LaTeX → MathML → OMML</code> thuần Rust (<code>pulldown-latex</code> + <code>quick-xml</code>).</li>
+              <li>Crate <code>windows</code> STA COM chèn Inline/Display + khớp cỡ chữ Word.</li>
+              <li>1 file portable <code>.exe</code>, hỗ trợ tiếng Việt <code>\text{...}</code>.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <span class="badge v15">v1.5</span>
+            <h3 style="margin:10px 0 6px; font-size:16px;">WYSIWYG AST &amp; Batch Word</h3>
+            <ul style="font-size:13.5px; color:var(--text-muted);">
+              <li><strong>WYSIWYG Editor thuần GPUI</strong> bằng custom <code>gpui::Element</code> trên Math AST đồng bộ 2 chiều với LaTeX.</li>
+              <li>Đọc <code>OMath</code> đang chọn trong Word để sửa lại (Round-trip).</li>
+              <li>Batch Convert <code>$...$</code> ↔ OMML + đổi cỡ chữ/màu (Undo 1 bước).</li>
+              <li>Tích hợp PowerPoint + Lịch sử/Mẫu SQLite (<code>rusqlite</code>).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <span class="badge v20">v2.0</span>
+            <h3 style="margin:10px 0 6px; font-size:16px;">Ribbon Add-in &amp; Hệ sinh thái</h3>
+            <ul style="font-size:13.5px; color:var(--text-muted);">
+              <li>Word COM Add-in (<code>HKCU</code>) qua Named Pipe (<code>\\.\pipe\openmathword</code>) thêm tab Ribbon + double-click.</li>
+              <li>Hóa học (<code>\ce{...}</code>) &amp; xuất SVG/PNG/PDF HiDPI.</li>
+              <li>Kiểm tra cập nhật opt-in từ GitHub Releases xác thực <code>SHA-512</code>.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4 -->
+      <section id="sec-4">
+        <h2 class="sec-title">4. Yêu cầu Chức năng Chi tiết (FR-01 → FR-10)</h2>
+
+        <div class="fr-card" id="fr-01">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-01</span>Trình soạn thảo GPUI Native &amp; Live Preview GPU</div>
+            <span class="badge mvp">MVP v1.0 (LaTeX + Preview) · v1.5 (WYSIWYG AST)</span>
+          </div>
+          <p style="margin:0;"><strong>MVP v1.0:</strong> Vùng nhập LaTeX nhanh (kèm autocomplete lệnh <code>\frac</code>, <code>\sqrt</code>, <code>\int</code>, <code>\sum</code>, <code>\begin{cases}</code>), Symbol Palette phân nhóm theo tab và khung Preview thời gian thực dựng bằng <code>mitex</code> + <code>typst</code> + <code>resvg</code>. <strong>v1.5:</strong> Bổ sung chế độ WYSIWYG trực quan vẽ cây AST toán (<code>Row</code>, <code>Frac</code>, <code>Sqrt</code>, <code>SupSub</code>, <code>Matrix</code>, <code>Delim</code>, <code>Text</code>) bằng custom <code>gpui::Element</code>.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Cập nhật Preview dưới <strong>16ms</strong> (60fps) khi gõ phím.</li>
+              <li>Hỗ trợ Undo/Redo và nhảy qua các ô <code>{}</code> bằng <code>Tab</code> / mũi tên.</li>
+              <li>Gõ tiếng Việt Unicode (Telex/VNI qua Windows IME) trong <code>\text{...}</code> không mất dấu, không lặp ký tự.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-02">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-02</span>Bộ Chuyển đổi Thuần Rust LaTeX ↔ MathML ↔ OMML (<code>crates/omml</code>)</div>
+            <span class="badge mvp">MVP v1.0 (xuôi) · v1.5 (ngược)</span>
+          </div>
+          <p style="margin:0;">Dùng <code>pulldown-latex</code> (hoặc <code>math-core</code>) + <code>quick-xml</code> để sinh trực tiếp cây <strong>OMML</strong> (<code>&lt;m:oMath&gt;</code>, <code>&lt;m:oMathPara&gt;</code>, <code>&lt;m:f&gt;</code>, <code>&lt;m:rad&gt;</code>, <code>&lt;m:sSup&gt;</code>, <code>&lt;m:nary&gt;</code>, <code>&lt;m:m&gt;</code>...) trong <code>&lt; 1ms</code> mà không cần file <code>MML2OMML.XSL</code> của Office.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Pass bộ unit test <strong>&ge; 50 biểu thức chuẩn</strong> (phân số lồng, căn bậc n, ma trận, <code>cases</code>, tích phân cận, vector, ngoặc co giãn, Hóa học <code>\ce</code>, tiếng Việt).</li>
+              <li>XML đầu ra bọc trong <code>WordOpenXML</code> hợp lệ, Word nạp qua <code>Selection.InsertXML(...)</code> không lỗi schema.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-03">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-03</span>Cầu nối Windows Office COM Thuần Rust (<code>crates/office-win</code>)</div>
+            <span class="badge mvp">MVP v1.0</span>
+          </div>
+          <p style="margin:0;">Dùng trực tiếp crate <code>windows</code> gọi COM Automation trên <strong>1 luồng STA riêng biệt</strong> (<code>CoInitializeEx(COINIT_APARTMENTTHREADED)</code>), giao tiếp bất đồng bộ với GPUI UI thread qua channel. Đọc <code>Selection.Range.Font.Size</code>, tắt <code>ScreenUpdating</code> khi chèn, hỗ trợ <strong>Inline</strong> &amp; <strong>Display</strong>.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Độ trễ chèn vào Word đang mở: <strong>&le; 100ms</strong>.</li>
+              <li>Tự động khớp cỡ chữ tại con trỏ và giải phóng COM pointer (RAII) sạch sẽ, không làm kẹt <code>WINWORD.EXE</code> khi thoát Word.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-04">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-04</span>Chỉnh sửa Hai chiều (Round-trip Editing)</div>
+            <span class="badge v15">v1.5</span>
+          </div>
+          <p style="margin:0;">Đọc <code>Selection.OMaths(1).Range.WordOpenXML</code> từ Word, parse ngược qua <code>crates/omml</code> để nạp vào GPUI editor, sửa xong cập nhật lại đúng công thức đó.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Bảo toàn vị trí và định dạng văn bản xung quanh trong Word sau khi cập nhật.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-05">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-05</span>Tích hợp Microsoft PowerPoint</div>
+            <span class="badge v15">v1.5</span>
+          </div>
+          <p style="margin:0;">Chèn OMML vào <code>TextRange</code> đang chọn trong <code>PowerPoint.Application</code> (Office 2016+/365) hoặc chèn ảnh SVG/PNG HiDPI căn giữa slide.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Khớp cỡ chữ của TextBox đang chọn; nếu không chọn TextBox thì đặt công thức ở chính giữa slide.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-06">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-06</span>Chuyển đổi &amp; Định dạng Hàng loạt trong Word (Batch Operations)</div>
+            <span class="badge v15">v1.5</span>
+          </div>
+          <p style="margin:0;">Quét toàn tài liệu hoặc vùng chọn: chuyển <code>$...$</code> / <code>$$...$$</code> ↔ <code>OMath</code>; đổi cỡ chữ và màu sắc đồng loạt tất cả công thức.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Hiển thị preview số lượng công thức trước khi chạy và gộp vào <strong>1 bước Undo</strong> (<code>UndoRecord.StartCustomRecord</code>); có heuristic bỏ qua số tiền (như <code>$50</code>).</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-07">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-07</span>Thư viện Mẫu, Lịch sử &amp; Phím tắt Tùy chỉnh (<code>crates/storage</code>)</div>
+            <span class="badge mvp">MVP v1.0 (cơ bản) · v1.5 (SQLite)</span>
+          </div>
+          <p style="margin:0;">Lưu lịch sử và snippet cá nhân bằng <code>rusqlite</code> (SQLite nhúng) hoặc JSON trong <code>%APPDATA%\OpenMathWord</code>; gán phím tắt qua <code>gpui::Action</code> Keymap.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Lưu 100% cục bộ, có Export / Import JSON để sao lưu sang máy khác.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-08">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-08</span>Word Ribbon Add-in Gọn nhẹ</div>
+            <span class="badge v20">v2.0</span>
+          </div>
+          <p style="margin:0;">COM Add-in đăng ký dưới <code>HKCU\Software\Microsoft\Office\Word\Addins</code> giao tiếp với app GPUI qua Windows Named Pipe (<code>\\.\pipe\openmathword</code>) để thêm tab Ribbon "OpenMath" &amp; bắt double-click.</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Bật/tắt Add-in ngay trong Cài đặt app không cần Admin; không làm chậm khởi động Word quá <code>200ms</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-09">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-09</span>Đóng gói &amp; Cập nhật Minh bạch</div>
+            <span class="badge mvp">MVP v1.0 (Portable) · v2.0 (Updater)</span>
+          </div>
+          <p style="margin:0;">Phát hành trên GitHub Releases dạng <strong>1 file Portable <code>.exe</code> / <code>.zip</code></strong> và bộ cài NSIS per-user (<code>%LOCALAPPDATA%</code>).</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Kiểm tra cập nhật là opt-in, luôn xác minh <code>SHA-512</code> trước khi thay thế binary.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="fr-card" id="fr-10">
+          <div class="fr-head">
+            <div class="fr-title"><span class="fr-id">FR-10</span>Xuất Đa định dạng ra Clipboard / File</div>
+            <span class="badge mvp">MVP v1.0 (LaTeX/MathML/SVG) · v2.0 (PNG/PDF)</span>
+          </div>
+          <p style="margin:0;">Copy hoặc lưu thành file: LaTeX, MathML Core, OMML XML, SVG (qua <code>typst</code>) và PNG HiDPI (qua <code>resvg</code>, nền trong suốt/trắng, DPI 150/300/600).</p>
+          <div class="ac-box">
+            <span class="badge ac">Acceptance Criteria</span>
+            <ul>
+              <li>Dán mượt sang Word, PowerPoint, Google Docs, Notion, Obsidian, Canva.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 5 -->
+      <section id="sec-5">
+        <h2 class="sec-title">5. Yêu cầu Phi chức năng (Non-Functional Requirements)</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Nhóm</th>
+              <th>Yêu cầu cụ thể</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Hiệu năng (Native GPU)</strong></td>
+              <td>Cold start: <strong>&lt; 250ms</strong>. RAM nghỉ: <strong>&lt; 50 MB</strong> (lúc render: &lt; 100 MB). Portable/Installer: <strong>~10–20 MB</strong>. Chèn Word: <strong>&le; 100ms</strong>.</td>
+            </tr>
+            <tr>
+              <td><strong>Bảo mật &amp; An toàn bộ nhớ</strong></td>
+              <td><code>#[forbid(unsafe_code)]</code> cho tất cả crate logic (<code>omml</code>, <code>preview</code>, <code>storage</code>); chỉ cô lập <code>unsafe</code> FFI/COM tối thiểu trong <code>crates/office-win</code> với RAII wrapper. <strong>Cấm tuyệt đối</strong> gọi shell (<code>cmd.exe</code> / <code>powershell.exe</code>). Không telemetry, không <code>machineId</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Ký số &amp; Tin cậy</strong></td>
+              <td>Build trên GitHub Actions kèm <code>SHA256SUMS.txt</code> &amp; Artifact Attestations. Khuyến nghị ký số Authenticode miễn phí cho Open Source qua <strong>SignPath.io</strong> để vượt SmartScreen &amp; Word Trust Center.</td>
+            </tr>
+            <tr>
+              <td><strong>Pháp lý &amp; Clean-Room</strong></td>
+              <td>Chỉ nhúng font giấy phép <code>SIL OFL</code> / <code>MIT</code> (<em>New Computer Modern Math</em>, <em>STIX Two Math</em>, <em>Latin Modern Math</em>) hoặc dùng <em>Cambria Math</em> hệ thống. Kiểm tra license tự động bằng <code>cargo-deny</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Tương thích</strong></td>
+              <td>Windows 10 (1903+) &amp; Windows 11 (x64, ARM64); Microsoft Office 2016, 2019, 2021, 2024 và Microsoft 365 (32-bit &amp; 64-bit).</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- SECTION 6 -->
+      <section id="sec-6">
+        <h2 class="sec-title">6. Kiến trúc &amp; Tech Stack Rust + GPUI Kit</h2>
+
+        <h3 class="sub-title">6.1. Bộ Crate Cốt lõi Đề xuất</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Lớp</th>
+              <th>Crate đề xuất</th>
+              <th>Vai trò</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>UI Framework</strong></td>
+              <td><code>gpui-kit</code> (<code>0.13.x</code>, kèm <code>gpui</code> &amp; <code>gpui-component</code>)</td>
+              <td>Cửa sổ Win32, DirectX/DirectWrite GPU rendering, Input, Tabs, Buttons, Modal, Theme, Keybindings.</td>
+            </tr>
+            <tr>
+              <td><strong>LaTeX → MathML / AST</strong></td>
+              <td><code>pulldown-latex</code> (hoặc <code>math-core</code>)</td>
+              <td>Pull-parser LaTeX tốc độ cao, tách luồng sự kiện (<code>Event</code>) để sinh MathML Core &amp; OMML.</td>
+            </tr>
+            <tr>
+              <td><strong>XML / OMML Serializer</strong></td>
+              <td><code>quick-xml</code></td>
+              <td>Đọc/ghi XML <code>&lt;m:oMath&gt;</code> &amp; <code>WordOpenXML</code> cực nhanh, không cấp phát thừa.</td>
+            </tr>
+            <tr>
+              <td><strong>GPU Math Preview</strong></td>
+              <td><code>mitex</code> + <code>typst</code> / <code>typst-svg</code> + <code>resvg</code></td>
+              <td>Biên dịch LaTeX sang bố cục Typst, xuất SVG / PNG HiDPI để hiển thị mượt trên GPUI.</td>
+            </tr>
+            <tr>
+              <td><strong>Office COM Bridge</strong></td>
+              <td><code>windows</code> (Microsoft official crate)</td>
+              <td><code>CoInitializeEx(COINIT_APARTMENTTHREADED)</code>, <code>GetActiveObject</code>, <code>IDispatch</code> gọi Word &amp; PowerPoint.</td>
+            </tr>
+            <tr>
+              <td><strong>Lưu trữ cục bộ</strong></td>
+              <td><code>rusqlite</code> (<code>bundled</code>) + <code>serde_json</code></td>
+              <td>Lưu lịch sử, mẫu cá nhân, cấu hình phím tắt trong <code>%APPDATA%\OpenMathWord</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3 class="sub-title">6.2. Sơ đồ Kiến trúc Luồng Dữ liệu</h3>
+        <div class="diagram-wrap">
+          <svg viewBox="0 0 940 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kiến trúc OpenMathWord Rust + GPUI Kit">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
+              </marker>
+              <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+              </marker>
+              <marker id="arr-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#fb923c" />
+              </marker>
+            </defs>
+
+            <rect x="20" y="35" width="250" height="90" rx="10" fill="#161f31" stroke="#fb923c" stroke-width="1.8"/>
+            <text x="145" y="64" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">GPUI Kit UI Thread</text>
+            <text x="145" y="84" text-anchor="middle" fill="#9aa9c3" font-size="11.5">Win32 + DirectX / DirectWrite</text>
+            <text x="145" y="102" text-anchor="middle" fill="#fb923c" font-size="11">Editor · Palette · Keybindings</text>
+
+            <rect x="340" y="35" width="240" height="90" rx="10" fill="#161f31" stroke="#34d399" stroke-width="1.6"/>
+            <text x="460" y="64" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">Preview Engine</text>
+            <text x="460" y="84" text-anchor="middle" fill="#9aa9c3" font-size="11.5">mitex + typst + resvg</text>
+            <text x="460" y="102" text-anchor="middle" fill="#34d399" font-size="11">HiDPI SVG / Bitmap (&lt; 16ms)</text>
+
+            <rect x="20" y="190" width="250" height="90" rx="10" fill="#161f31" stroke="#60a5fa" stroke-width="1.6"/>
+            <text x="145" y="219" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">Local Storage (crates/storage)</text>
+            <text x="145" y="239" text-anchor="middle" fill="#9aa9c3" font-size="11.5">rusqlite + serde_json</text>
+            <text x="145" y="257" text-anchor="middle" fill="#60a5fa" font-size="11">Lịch sử &amp; Mẫu cục bộ</text>
+
+            <rect x="340" y="190" width="240" height="90" rx="10" fill="#161f31" stroke="#34d399" stroke-width="1.6"/>
+            <text x="460" y="219" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">OMML Converter</text>
+            <text x="460" y="239" text-anchor="middle" fill="#9aa9c3" font-size="11.5">pulldown-latex + quick-xml</text>
+            <text x="460" y="257" text-anchor="middle" fill="#34d399" font-size="11">WordOpenXML &lt;m:oMath&gt; (&lt; 1ms)</text>
+
+            <rect x="650" y="35" width="265" height="90" rx="10" fill="#161f31" stroke="#fb923c" stroke-width="1.6"/>
+            <text x="782" y="64" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">Dedicated STA COM Thread</text>
+            <text x="782" y="84" text-anchor="middle" fill="#9aa9c3" font-size="11.5">windows crate · IDispatch RAII</text>
+            <text x="782" y="102" text-anchor="middle" fill="#fb923c" font-size="11">COINIT_APARTMENTTHREADED</text>
+
+            <rect x="650" y="190" width="265" height="90" rx="10" fill="#121928" stroke="#60a5fa" stroke-width="1.6"/>
+            <text x="782" y="219" text-anchor="middle" fill="#e6edf7" font-size="13.5" font-weight="700">Microsoft Word &amp; PowerPoint</text>
+            <text x="782" y="239" text-anchor="middle" fill="#9aa9c3" font-size="11.5">Selection.InsertXML (Native OMath)</text>
+            <text x="782" y="257" text-anchor="middle" fill="#a78bfa" font-size="11">+ Ribbon Add-in (Named Pipe, v2.0)</text>
+
+            <line x1="272" y1="80" x2="336" y2="80" stroke="#34d399" stroke-width="1.6" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+            <line x1="145" y1="127" x2="145" y2="186" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#arr)" marker-start="url(#arr)"/>
+            <line x1="250" y1="127" x2="340" y2="215" stroke="#34d399" stroke-width="1.6" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+            <path d="M 270 55 C 430 8, 520 8, 646 55" fill="none" stroke="#fb923c" stroke-width="1.6" marker-end="url(#arr-o)" marker-start="url(#arr-o)"/>
+            <line x1="782" y1="127" x2="782" y2="186" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#arr)" marker-start="url(#arr)"/>
+          </svg>
+        </div>
+
+        <h3 class="sub-title">6.3. Mẫu <code>Cargo.toml</code> &amp; Giao thức Nội bộ (<code>UI Thread ↔ STA COM Thread</code>)</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy-target="cargo-code" type="button">Copy Cargo.toml</button>
+          <pre id="cargo-code"># apps/desktop/Cargo.toml (tham khảo khởi tạo workspace)
+[package]
+name = "open-math-word"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui-kit = "0.13.0"
+pulldown-latex = "0.6"
+quick-xml = "0.37"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+]</pre>
+        </div>
+
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy-target="proto-code" type="button">Copy Rust Protocol</button>
+          <pre id="proto-code">// crates/office-win/src/protocol.rs — Giao tiếp an toàn giữa GPUI UI Thread và STA COM Thread
+pub enum OfficeHost {
+    Word,
+    PowerPoint,
+}
+
+pub enum OfficeCommand {
+    GetContext { host: OfficeHost },
+    InsertOmml { host: OfficeHost, word_open_xml: String, display: bool },
+    ReadSelectedOmml { host: OfficeHost },
+    UpdateSelectedOmml { host: OfficeHost, word_open_xml: String },
+}
+
+pub enum OfficeReply {
+    Context { running: bool, font_size_pt: f64, selection_has_omath: bool },
+    Inserted { elapsed_ms: u64 },
+    SelectedOmml { word_open_xml: Option&lt;String&gt; },
+    Error(String),
+}</pre>
+        </div>
+
+        <h3 class="sub-title">6.4. Cấu trúc Thư mục Cargo Workspace</h3>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy-target="tree-code" type="button">Copy Tree</button>
+          <pre id="tree-code">open-math-word/
+├── Cargo.toml                   # Cargo workspace root + pinned dependencies
+├── Cargo.lock                   # BẮT BUỘC commit để khóa snapshot gpui-kit
+├── crates/
+│   ├── app/                     # Binary chính GPUI Kit (UI, Editor, Symbol Palette, Preview)
+│   ├── omml/                    # Thuần Rust: LaTeX &lt;-&gt; MathML Core &lt;-&gt; OMML + 50+ unit tests
+│   ├── preview/                 # Thuần Rust: mitex + typst + resvg render HiDPI cho GPUI
+│   ├── office-win/              # Windows crate: Dedicated STA COM Thread + safe IDispatch wrapper
+│   └── storage/                 # rusqlite + JSON export/import templates &amp; history
+├── packages/
+│   └── word-addin/              # (v2.0) Word Ribbon COM Add-in (HKCU + Named Pipe)
+├── tests/
+│   └── fixtures/                # Bộ mẫu test Toán, Lý, Hóa, Tiếng Việt
+└── .github/workflows/           # CI: cargo test, clippy, cargo-deny, build release + SHA-256</pre>
+        </div>
+
+        <h3 class="sub-title" id="sec-6-5">6.5. Lưu ý Kỹ thuật Quan trọng khi dùng GPUI Kit trên Windows</h3>
+        <div class="callout warn">
+          <span class="callout-title">3 điểm cần lưu tâm ngay từ ngày đầu</span>
+          <ol style="margin-bottom:0;">
+            <li><strong>Khóa chặt phiên bản bằng <code>Cargo.lock</code></strong>: Hệ sinh thái <code>gpui</code> / <code>gpui-kit</code> đang pre-1.0 và biến đổi nhanh theo Zed; luôn dùng <code>gpui-kit</code> làm umbrella crate duy nhất để không lệch snapshot.</li>
+            <li><strong>Cô lập COM trên STA Thread riêng</strong>: COM của Office bắt buộc chạy trong Single-Threaded Apartment (<code>COINIT_APARTMENTTHREADED</code>). Tuyệt đối không gọi COM trực tiếp trên GPUI UI thread.</li>
+            <li><strong>Kiểm thử sớm Windows IME Tiếng Việt</strong>: Vì GPUI tự quản lý text input trên Win32/DirectWrite, hãy test sớm bộ gõ Telex/VNI (Unikey &amp; Windows IME) trong ô nhập LaTeX ngay ở MVP v1.0.</li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- SECTION 7 -->
+      <section id="sec-7">
+        <h2 class="sec-title">7. Kế hoạch Kiểm thử &amp; Tiêu chí Nghiệm thu (Definition of Done)</h2>
+        <ul class="checklist">
+          <li><span class="check-box">&#10003;</span><div><strong>Unit Test OMML &amp; Preview (<code>cargo test</code>):</strong> Tối thiểu <strong>50 biểu thức chuẩn</strong> (phân số lồng, ma trận, <code>cases</code>, tích phân cận, giới hạn, tập hợp, Hóa học, tiếng Việt <code>\text{...}</code>) xuất OMML hợp lệ và render preview không panic.</div></li>
+          <li><span class="check-box">&#10003;</span><div><strong>Integration Test Office thật:</strong> Chèn thành công cả Inline và Display trên Word 2016, 2019/2021 và Microsoft 365 (32-bit &amp; 64-bit).</div></li>
+          <li><span class="check-box">&#10003;</span><div><strong>Tính di động file <code>.docx</code>:</strong> Mở file đã chèn công thức trên một máy sạch (chưa cài app) — Word vẫn hiển thị sắc nét và cho phép sửa trực tiếp công thức đó.</div></li>
+          <li><span class="check-box">&#10003;</span><div><strong>IME Tiếng Việt &amp; COM Memory Check:</strong> Gõ tiếng Việt Telex/VNI không lỗi dấu; chèn liên tiếp 100 công thức không rò rỉ RAM/COM và <code>WINWORD.EXE</code> tắt hoàn toàn khi đóng Word.</div></li>
+          <li><span class="check-box">&#10003;</span><div><strong>Chất lượng code &amp; Cài đặt:</strong> <code>cargo clippy --all-targets -- -D warnings</code> + <code>cargo deny check</code> pass; chạy portable / cài &amp; gỡ sạch trên tài khoản Windows Standard User.</div></li>
+        </ul>
+      </section>
+
+      <footer>
+        <span>OpenMathWord PRD / SRS · 100% Pure Rust + GPUI Kit · MIT / Apache-2.0</span>
+        <span>Khuyến nghị khởi đầu: MVP v1.0 (gpui-kit + mitex/typst/resvg + pulldown-latex/quick-xml + windows STA COM)</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      document.getElementById("themeBtn").addEventListener("click", function () {
+        root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+      });
+
+      document.querySelectorAll(".copy-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const id = btn.getAttribute("data-copy-target");
+          const el = document.getElementById(id);
+          if (!el || !navigator.clipboard) return;
+          const orig = btn.textContent;
+          navigator.clipboard.writeText(el.textContent).then(function () {
+            btn.textContent = "Đã copy!";
+            setTimeout(function () { btn.textContent = orig; }, 1400);
+          });
+        });
+      });
+
+      const links = Array.from(document.querySelectorAll("#toc a"));
+      const targets = links.map(function (a) {
+        return document.querySelector(a.getAttribute("href"));
+      });
+      function updateActive() {
+        let current = 0;
+        const y = window.scrollY + 120;
+        targets.forEach(function (sec, idx) {
+          if (sec && sec.offsetTop <= y) current = idx;
+        });
+        links.forEach(function (a, idx) {
+          a.classList.toggle("active", idx === current);
+        });
+      }
+      window.addEventListener("scroll", updateActive, { passive: true });
+      updateActive();
+    })();
+  </script>
+</body>
+</html>
