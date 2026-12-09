@@ -1,5 +1,5 @@
-use std::sync::mpsc::{self, SyncSender};
 use std::sync::Mutex;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -47,10 +47,10 @@ impl WindowsOfficeBridge {
 
     /// Gracefully shuts down the STA worker thread and uninitializes COM.
     pub fn shutdown(&self) {
-        let _ = self.sender.try_send(StaCommand::Shutdown);
         if let Ok(mut guard) = self.handle.lock()
             && let Some(handle) = guard.take()
         {
+            let _ = self.sender.send(StaCommand::Shutdown);
             let _ = handle.join();
         }
     }
@@ -67,9 +67,9 @@ impl OfficeBridgePort for WindowsOfficeBridge {
         let (tx, rx) = mpsc::channel();
         self.sender
             .try_send(StaCommand::GetContext { target, reply: tx })
-            .map_err(|_| AppError::OfficeBusy)?;
+            .map_err(|err| map_send_error(&err))?;
         rx.recv_timeout(REQUEST_TIMEOUT)
-            .map_err(|_| AppError::OfficeBusy)?
+            .map_err(map_recv_error)?
     }
 
     fn insert_omml(
@@ -86,9 +86,27 @@ impl OfficeBridgePort for WindowsOfficeBridge {
                 mode,
                 reply: tx,
             })
-            .map_err(|_| AppError::OfficeBusy)?;
+            .map_err(|err| map_send_error(&err))?;
         rx.recv_timeout(REQUEST_TIMEOUT)
-            .map_err(|_| AppError::OfficeBusy)?
+            .map_err(map_recv_error)?
+    }
+}
+
+fn map_send_error<T>(err: &TrySendError<T>) -> AppError {
+    match err {
+        TrySendError::Full(_) => AppError::OfficeBusy,
+        TrySendError::Disconnected(_) => {
+            AppError::OfficeComError("Luồng STA COM không còn hoạt động".to_string())
+        }
+    }
+}
+
+fn map_recv_error(err: RecvTimeoutError) -> AppError {
+    match err {
+        RecvTimeoutError::Timeout => AppError::OfficeBusy,
+        RecvTimeoutError::Disconnected => {
+            AppError::OfficeComError("Luồng STA COM đã ngắt kết nối".to_string())
+        }
     }
 }
 

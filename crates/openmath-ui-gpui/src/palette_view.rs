@@ -1,7 +1,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    App, Context, IntoElement, ParentElement as _, Styled as _, Window, div,
+    Context, ElementId, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
 };
 use openmath_app::symbols_for_category;
 use openmath_domain::SymbolCategory;
@@ -16,7 +16,7 @@ const CATEGORIES: [SymbolCategory; 6] = [
 ];
 
 /// Renders category tabs and clickable template buttons for the Symbol Palette.
-pub(crate) fn render_symbol_palette<T: gpui_kit::Render>(
+pub(crate) fn render_symbol_palette<T: Render>(
     active: SymbolCategory,
     on_select_category: impl Fn(&mut T, SymbolCategory, &mut Window, &mut Context<T>) + Copy + 'static,
     on_insert_template: impl Fn(&mut T, &'static str, &mut Window, &mut Context<T>) + Copy + 'static,
@@ -47,7 +47,11 @@ pub(crate) fn render_symbol_palette<T: gpui_kit::Render>(
                         .on_click(cx.listener(move |this, _, window, cx| {
                             on_select_category(this, cat, window, cx);
                         }));
-                    if is_active { btn.primary() } else { btn.ghost() }
+                    if is_active {
+                        btn.primary()
+                    } else {
+                        btn.ghost()
+                    }
                 })),
         )
         .child(
@@ -57,7 +61,7 @@ pub(crate) fn render_symbol_palette<T: gpui_kit::Render>(
                 .gap_1()
                 .children(symbols.into_iter().map(|item| {
                     let template = item.template;
-                    Button::new(("sym", item.id))
+                    Button::new((ElementId::from("sym"), item.id))
                         .small()
                         .outline()
                         .label(item.display)

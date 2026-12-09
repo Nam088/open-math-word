@@ -7,5 +7,7 @@
 #[cfg(windows)]
 mod com_dispatch;
 mod sta_worker;
+#[cfg(windows)]
+mod win_clipboard;
 
 pub use sta_worker::WindowsOfficeBridge;

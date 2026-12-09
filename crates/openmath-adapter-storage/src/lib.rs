@@ -1,6 +1,7 @@
 //! Local atomic JSON persistence adapter for equation history and snippets.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -16,7 +17,7 @@ struct PersistedStore {
     snippets: Vec<Snippet>,
 }
 
-/// Thread-safe local JSON storage with atomic temp-file replacement.
+/// Thread-safe local JSON storage with cross-platform atomic temp-file replacement.
 pub struct JsonFileStorage {
     path: PathBuf,
     lock: Mutex<()>,
@@ -50,22 +51,53 @@ impl JsonFileStorage {
         if !self.path.exists() {
             return Ok(PersistedStore::default());
         }
-        let raw = fs::read_to_string(&self.path).map_err(|e| io_err(&e))?;
+
+        let raw = match fs::read_to_string(&self.path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Ok(PersistedStore::default());
+            }
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+                quarantine_corrupt_file(&self.path);
+                return Ok(PersistedStore::default());
+            }
+            Err(err) => return Err(io_err(&err)),
+        };
+
         if raw.trim().is_empty() {
             return Ok(PersistedStore::default());
         }
-        serde_json::from_str(&raw).map_err(|e| AppError::StorageError(e.to_string()))
+
+        if let Ok(store) = serde_json::from_str(&raw) {
+            Ok(store)
+        } else {
+            quarantine_corrupt_file(&self.path);
+            Ok(PersistedStore::default())
+        }
     }
 
     fn write_store(&self, store: &PersistedStore) -> Result<(), AppError> {
-        if let Some(parent) = self.path.parent() {
+        if let Some(parent) = self.path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent).map_err(|e| io_err(&e))?;
         }
         let json = serde_json::to_string_pretty(store)
             .map_err(|e| AppError::StorageError(e.to_string()))?;
-        let tmp_path = temp_sibling(&self.path);
-        fs::write(&tmp_path, json.as_bytes()).map_err(|e| io_err(&e))?;
-        fs::rename(&tmp_path, &self.path).map_err(|e| io_err(&e))?;
+        let tmp_path = sibling_with_suffix(&self.path, ".tmp");
+
+        let write_result = (|| -> io::Result<()> {
+            let mut file = File::create(&tmp_path)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(io_err(&err));
+        }
+
+        replace_file_atomically(&tmp_path, &self.path).map_err(|e| io_err(&e))?;
         Ok(())
     }
 }
@@ -128,6 +160,58 @@ impl SnippetRepositoryPort for JsonFileStorage {
     }
 }
 
+fn replace_file_atomically(tmp: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        replace_with_backup_swap(tmp, dst)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(tmp, dst)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn replace_with_backup_swap(tmp: &Path, dst: &Path) -> io::Result<()> {
+    if !dst.exists() {
+        return fs::rename(tmp, dst);
+    }
+
+    let backup = sibling_with_suffix(dst, ".bak");
+    if backup.exists() {
+        let _ = fs::remove_file(&backup);
+    }
+
+    match fs::rename(dst, &backup) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return fs::rename(tmp, dst);
+        }
+        Err(err) => {
+            let _ = fs::remove_file(tmp);
+            return Err(err);
+        }
+    }
+
+    if let Err(err) = fs::rename(tmp, dst) {
+        // Restore the original file if promoting the temp file fails.
+        let _ = fs::rename(&backup, dst);
+        let _ = fs::remove_file(tmp);
+        return Err(err);
+    }
+
+    let _ = fs::remove_file(&backup);
+    Ok(())
+}
+
+fn quarantine_corrupt_file(path: &Path) {
+    let corrupt_path = sibling_with_suffix(path, ".corrupt");
+    if corrupt_path.exists() {
+        let _ = fs::remove_file(&corrupt_path);
+    }
+    let _ = fs::rename(path, &corrupt_path);
+}
+
 fn resolve_base_dir(
     os: &str,
     appdata: Option<PathBuf>,
@@ -144,13 +228,13 @@ fn resolve_base_dir(
     }
 }
 
-fn temp_sibling(path: &Path) -> PathBuf {
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    PathBuf::from(tmp)
+fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
 }
 
-fn io_err(err: &std::io::Error) -> AppError {
+fn io_err(err: &io::Error) -> AppError {
     AppError::StorageError(err.to_string())
 }
 
@@ -160,13 +244,21 @@ mod tests {
 
     use super::*;
 
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "openmathword_storage_{}_{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
     #[test]
     fn stores_deduplicated_history_and_snippets_atomically() -> Result<(), AppError> {
-        let dir = std::env::temp_dir().join(format!("openmathword_test_{}", std::process::id()));
+        let dir = test_dir("dedup");
         let store_file = dir.join("store.json");
-        let _ = fs::remove_dir_all(&dir);
 
-        let storage = JsonFileStorage::new(store_file);
+        let storage = JsonFileStorage::new(store_file.clone());
         storage.record(&HistoryEntry {
             id: "1".into(),
             latex: "x^2".into(),
@@ -193,6 +285,74 @@ mod tests {
         assert_eq!(storage.list_all()?.len(), 1);
         storage.delete("s1")?;
         assert_eq!(storage.list_all()?, Vec::new());
+
+        // No leftover temp or backup files after atomic replacement.
+        assert!(!sibling_with_suffix(&store_file, ".tmp").exists());
+        assert!(!sibling_with_suffix(&store_file, ".bak").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn replaces_existing_file_and_rolls_back_on_swap_failure() -> Result<(), AppError> {
+        let dir = test_dir("swap_rollback");
+        fs::create_dir_all(&dir).map_err(|e| io_err(&e))?;
+
+        let dst = dir.join("store.json");
+        let tmp = sibling_with_suffix(&dst, ".tmp");
+        let bak = sibling_with_suffix(&dst, ".bak");
+
+        fs::write(&dst, b"original-content").map_err(|e| io_err(&e))?;
+        fs::write(&tmp, b"updated-content").map_err(|e| io_err(&e))?;
+
+        replace_with_backup_swap(&tmp, &dst).map_err(|e| io_err(&e))?;
+        let after_swap = fs::read_to_string(&dst).map_err(|e| io_err(&e))?;
+        assert_eq!(after_swap, "updated-content");
+        assert!(!tmp.exists());
+        assert!(!bak.exists());
+
+        // Now simulate Step 2 failure (missing tmp): dst must be rolled back intact.
+        let missing_tmp = dir.join("does_not_exist.tmp");
+        let err = replace_with_backup_swap(&missing_tmp, &dst);
+        assert!(err.is_err());
+        let after_rollback = fs::read_to_string(&dst).map_err(|e| io_err(&e))?;
+        assert_eq!(after_rollback, "updated-content");
+        assert!(!bak.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn recovers_from_corrupt_json_by_quarantining_file() -> Result<(), AppError> {
+        let dir = test_dir("corrupt_json");
+        fs::create_dir_all(&dir).map_err(|e| io_err(&e))?;
+
+        let store_file = dir.join("store.json");
+        let corrupt_file = sibling_with_suffix(&store_file, ".corrupt");
+        fs::write(&store_file, b"{corrupt json ::: [").map_err(|e| io_err(&e))?;
+
+        let storage = JsonFileStorage::new(store_file.clone());
+        let history = storage.list_recent(10)?;
+        assert_eq!(history, Vec::new());
+        assert!(!store_file.exists());
+        assert!(corrupt_file.exists());
+
+        // Subsequent writes recover cleanly and create a valid store.json.
+        storage.save(&Snippet {
+            id: "recovered".into(),
+            title: "Phục hồi".into(),
+            latex: "a^2 + b^2 = c^2".into(),
+            shortcut: None,
+        })?;
+        assert!(store_file.exists());
+        assert_eq!(storage.list_all()?.len(), 1);
+
+        // Corrupting again when store.json.corrupt already exists also recovers cleanly.
+        fs::write(&store_file, [0xFF, 0xFE, 0x00, 0x80]).map_err(|e| io_err(&e))?;
+        assert_eq!(storage.list_all()?, Vec::new());
+        assert!(corrupt_file.exists());
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

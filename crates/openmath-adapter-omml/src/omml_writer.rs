@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use openmath_app::AppError;
+use openmath_app::{AppError, OmmlCodecPort};
 use openmath_domain::{
     DelimiterKind, InsertMode, LatexSource, MathNode, MatrixKind, NaryOperator, OmmlPayload,
     TextStyle,
@@ -8,9 +8,9 @@ use openmath_domain::{
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
+use crate::chemistry::{ChemToken, parse_chemistry};
 use crate::mathml_writer::ast_to_mathml;
 use crate::parser::parse_latex_ast;
-use openmath_app::OmmlCodecPort;
 
 const OMML_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -136,20 +136,18 @@ fn write_node(
         MathNode::Identifier(text) => write_math_run(w, text, half_pts, false),
         MathNode::Number(num) | MathNode::Operator(num) => write_math_run(w, num, half_pts, true),
         MathNode::Text { content, style } => write_plain_text_run(w, content, *style, half_pts),
-        MathNode::Chemistry(expr) => write_plain_text_run(w, expr, TextStyle::Normal, half_pts),
+        MathNode::Chemistry(expr) => write_chemistry(w, expr, half_pts),
         MathNode::Fraction {
             numerator,
             denominator,
             show_bar,
-        } => {
-            write_tag(w, "m:f", |w| {
-                if !show_bar {
-                    write_empty_with_attr(w, "m:fPr", "m:type", "noBar")?;
-                }
-                write_tag(w, "m:num", |w| write_node(w, numerator, half_pts))?;
-                write_tag(w, "m:den", |w| write_node(w, denominator, half_pts))
-            })
-        }
+        } => write_tag(w, "m:f", |w| {
+            if !show_bar {
+                write_empty_with_attr(w, "m:fPr", "m:type", "noBar")?;
+            }
+            write_tag(w, "m:num", |w| write_node(w, numerator, half_pts))?;
+            write_tag(w, "m:den", |w| write_node(w, denominator, half_pts))
+        }),
         MathNode::Radical { index, radicand } => write_tag(w, "m:rad", |w| {
             if index.is_none() {
                 write_empty_with_attr(w, "m:radPr", "m:degHide", "1")?;
@@ -194,11 +192,113 @@ fn write_node(
             })?;
             write_tag(w, "m:e", |w| write_node(w, body, half_pts))
         }),
-        MathNode::Accent { symbol, base } => write_tag(w, "m:acc", |w| {
+        MathNode::Accent { symbol, base } => write_accent(w, symbol, base, half_pts),
+    }
+}
+
+fn write_accent(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    symbol: &str,
+    base: &MathNode,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    match symbol {
+        "\u{0332}" => write_tag(w, "m:bar", |w| {
+            write_empty_with_attr(w, "m:barPr", "m:pos", "bot")?;
+            write_tag(w, "m:e", |w| write_node(w, base, half_pts))
+        }),
+        "\u{0305}" => write_tag(w, "m:bar", |w| {
+            write_empty_with_attr(w, "m:barPr", "m:pos", "top")?;
+            write_tag(w, "m:e", |w| write_node(w, base, half_pts))
+        }),
+        _ => write_tag(w, "m:acc", |w| {
             write_tag(w, "m:accPr", |w| write_val_tag(w, "m:chr", symbol))?;
             write_tag(w, "m:e", |w| write_node(w, base, half_pts))
         }),
     }
+}
+
+fn write_chemistry(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    expr: &str,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    let tokens = parse_chemistry(expr);
+    write_chem_tokens(w, &tokens, half_pts)
+}
+
+fn write_chem_tokens(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    tokens: &[ChemToken],
+    half_pts: u32,
+) -> Result<(), AppError> {
+    for token in tokens {
+        write_chem_token(w, token, half_pts)?;
+    }
+    Ok(())
+}
+
+fn write_chem_token(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    token: &ChemToken,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    match token {
+        ChemToken::Number(s) | ChemToken::Text(s) => {
+            if !s.is_empty() {
+                write_plain_text_run(w, s, TextStyle::Normal, half_pts)?;
+            }
+            Ok(())
+        }
+        ChemToken::Space => write_plain_text_run(w, " ", TextStyle::Normal, half_pts),
+        ChemToken::Operator(op) => write_math_run(w, op, half_pts, true),
+        ChemToken::Group { open, close, inner } => {
+            let mut open_buf = [0u8; 4];
+            let mut close_buf = [0u8; 4];
+            write_math_run(w, open.encode_utf8(&mut open_buf), half_pts, true)?;
+            write_chem_tokens(w, inner, half_pts)?;
+            write_math_run(w, close.encode_utf8(&mut close_buf), half_pts, true)
+        }
+        ChemToken::Script {
+            base,
+            subscript,
+            superscript,
+        } => match (subscript.as_deref(), superscript.as_deref()) {
+            (Some(sub), Some(sup)) => write_tag(w, "m:sSubSup", |w| {
+                write_tag(w, "m:e", |w| write_chem_token(w, base, half_pts))?;
+                write_tag(w, "m:sub", |w| {
+                    write_plain_text_run(w, sub, TextStyle::Normal, half_pts)
+                })?;
+                write_tag(w, "m:sup", |w| {
+                    write_plain_text_run(w, sup, TextStyle::Normal, half_pts)
+                })
+            }),
+            (Some(sub), None) => write_tag(w, "m:sSub", |w| {
+                write_tag(w, "m:e", |w| write_chem_token(w, base, half_pts))?;
+                write_tag(w, "m:sub", |w| {
+                    write_plain_text_run(w, sub, TextStyle::Normal, half_pts)
+                })
+            }),
+            (None, Some(sup)) => write_tag(w, "m:sSup", |w| {
+                write_tag(w, "m:e", |w| write_chem_token(w, base, half_pts))?;
+                write_tag(w, "m:sup", |w| {
+                    write_plain_text_run(w, sup, TextStyle::Normal, half_pts)
+                })
+            }),
+            (None, None) => write_chem_token(w, base, half_pts),
+        },
+    }
+}
+
+fn is_limit_operator(base: &MathNode) -> bool {
+    matches!(
+        base,
+        MathNode::Text { content, .. }
+            if matches!(
+                content.as_str(),
+                "lim" | "limsup" | "liminf" | "max" | "min" | "sup" | "inf" | "argmax" | "argmin"
+            )
+    )
 }
 
 fn write_script(
@@ -208,6 +308,29 @@ fn write_script(
     sup: Option<&MathNode>,
     half_pts: u32,
 ) -> Result<(), AppError> {
+    if is_limit_operator(base) {
+        return match (sub, sup) {
+            (Some(s), Some(p)) => write_tag(w, "m:limUpp", |w| {
+                write_tag(w, "m:e", |w| {
+                    write_tag(w, "m:limLow", |w| {
+                        write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
+                        write_tag(w, "m:lim", |w| write_node(w, s, half_pts))
+                    })
+                })?;
+                write_tag(w, "m:lim", |w| write_node(w, p, half_pts))
+            }),
+            (Some(s), None) => write_tag(w, "m:limLow", |w| {
+                write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
+                write_tag(w, "m:lim", |w| write_node(w, s, half_pts))
+            }),
+            (None, Some(p)) => write_tag(w, "m:limUpp", |w| {
+                write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
+                write_tag(w, "m:lim", |w| write_node(w, p, half_pts))
+            }),
+            (None, None) => write_node(w, base, half_pts),
+        };
+    }
+
     match (sub, sup) {
         (Some(s), Some(p)) => write_tag(w, "m:sSubSup", |w| {
             write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
@@ -356,7 +479,8 @@ fn write_word_run_props(
         let mut rfonts = BytesStart::new("w:rFonts");
         rfonts.push_attribute(("w:ascii", "Cambria Math"));
         rfonts.push_attribute(("w:hAnsi", "Cambria Math"));
-        w.write_event(Event::Empty(rfonts)).map_err(|e| xml_err(&e))?;
+        w.write_event(Event::Empty(rfonts))
+            .map_err(|e| xml_err(&e))?;
         if bold {
             w.write_event(Event::Empty(BytesStart::new("w:b")))
                 .map_err(|e| xml_err(&e))?;
@@ -471,6 +595,7 @@ mod tests {
         assert!(res.omath_fragment.contains("<m:nary>"));
         assert!(res.omath_fragment.contains("∫"));
         assert!(res.omath_fragment.contains("∞"));
+        assert!(!res.omath_fragment.contains("<m:e></m:e>"));
         Ok(())
     }
 
@@ -488,13 +613,60 @@ mod tests {
 
     #[test]
     fn converts_matrix_delimiters_and_chemistry() -> Result<(), AppError> {
-        let mat = convert("\\begin{pmatrix} \\alpha & \\beta \\\\ 0 & 1 \\end{pmatrix}", InsertMode::Inline)?;
+        let mat = convert(
+            "\\begin{pmatrix} \\alpha & \\beta \\\\ 0 & 1 \\end{pmatrix}",
+            InsertMode::Inline,
+        )?;
         assert!(mat.omath_fragment.contains("<m:d>"));
         assert!(mat.omath_fragment.contains("α"));
         assert!(mat.omath_fragment.contains("β"));
 
         let chem = convert("\\ce{2H2 + O2 -> 2H2O}", InsertMode::Inline)?;
-        assert!(chem.omath_fragment.contains("2H2 + O2 -&gt; 2H2O"));
+        assert!(chem.omath_fragment.contains("<m:sSub>"));
+        assert!(chem.omath_fragment.contains("<m:t>H</m:t>"));
+        assert!(chem.omath_fragment.contains("<m:t>→</m:t>"));
+        assert!(chem.omath_fragment.contains("m:nor"));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_ionic_and_equilibrium_chemistry() -> Result<(), AppError> {
+        let ionic = convert("\\ce{Fe^{2+} + 2OH- -> Fe(OH)2}", InsertMode::Inline)?;
+        assert!(ionic.omath_fragment.contains("<m:sSup>"));
+        assert!(ionic.omath_fragment.contains("<m:t>Fe</m:t>"));
+        assert!(ionic.omath_fragment.contains("<m:t>2+</m:t>"));
+        assert!(ionic.omath_fragment.contains("<m:sSub>"));
+        assert!(ionic.omath_fragment.contains("<m:t>→</m:t>"));
+
+        let eq = convert("\\ce{A <=> B}", InsertMode::Inline)?;
+        assert!(eq.omath_fragment.contains("<m:t>⇌</m:t>"));
+
+        let gas_and_precip = convert("\\ce{CaCO3 -> CaO + CO2 ^}", InsertMode::Inline)?;
+        assert!(gas_and_precip.omath_fragment.contains("<m:t>↑</m:t>"));
+        let precip = convert("\\ce{Ag+ + Cl- -> AgCl v}", InsertMode::Inline)?;
+        assert!(precip.omath_fragment.contains("<m:t>↓</m:t>"));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_limit_underline_and_aligned() -> Result<(), AppError> {
+        let lim = convert(
+            "\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1",
+            InsertMode::Display,
+        )?;
+        assert!(lim.omath_fragment.contains("<m:limLow>"));
+        assert!(lim.omath_fragment.contains("<m:t>lim</m:t>"));
+        assert!(lim.omath_fragment.contains("<m:t>→</m:t>"));
+
+        let under = convert("\\underline{x + y}", InsertMode::Inline)?;
+        assert!(under.omath_fragment.contains("<m:bar>"));
+        assert!(under.omath_fragment.contains("m:val=\"bot\""));
+
+        let aligned = convert(
+            "\\begin{aligned} x + y &= 1 \\\\ x - y &= 0 \\end{aligned}",
+            InsertMode::Display,
+        )?;
+        assert!(aligned.omath_fragment.contains("<m:m>"));
         Ok(())
     }
 }

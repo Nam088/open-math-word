@@ -9,4 +9,5 @@ workspace = true
 
 [dependencies]
 openmath-domain = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }

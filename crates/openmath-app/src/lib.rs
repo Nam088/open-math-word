@@ -7,7 +7,7 @@ mod error;
 mod ports;
 mod services;
 
-pub use catalog::{all_symbols, symbols_for_category};
+pub use catalog::{all_symbols, search_symbols, symbols_for_category};
 pub use error::AppError;
 pub use ports::{
     ClipboardPort, HistoryRepositoryPort, OfficeBridgePort, OmmlCodecPort, PreviewRendererPort,

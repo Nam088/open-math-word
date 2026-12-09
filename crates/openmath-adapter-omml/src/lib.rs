@@ -1,5 +1,6 @@
 //! Pure Rust LaTeX -> AST -> OMML / `MathML` / Live Preview adapter.
 
+mod chemistry;
 mod mathml_writer;
 mod omml_writer;
 mod parser;

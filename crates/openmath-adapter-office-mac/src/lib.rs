@@ -2,6 +2,8 @@
 //!
 //! Uses only safe Rust standard-library process invocations (`#![forbid(unsafe_code)]`).
 
+#![forbid(unsafe_code)]
+
 mod script;
 
 use openmath_app::{AppError, OfficeBridgePort};
@@ -20,11 +22,43 @@ impl MacOsOfficeBridge {
 }
 
 #[cfg(target_os = "macos")]
+struct ClipboardRestoreGuard {
+    previous: Option<String>,
+    wait_before_restore: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl ClipboardRestoreGuard {
+    fn capture() -> Self {
+        Self {
+            previous: read_clipboard_best_effort(),
+            wait_before_restore: false,
+        }
+    }
+
+    fn mark_paste_succeeded(&mut self) {
+        self.wait_before_restore = true;
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for ClipboardRestoreGuard {
+    fn drop(&mut self) {
+        if self.wait_before_restore {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        if let Some(prev) = self.previous.take() {
+            let _ = write_clipboard(&prev);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 impl OfficeBridgePort for MacOsOfficeBridge {
     fn get_context(&self, target: OfficeTarget) -> Result<OfficeContext, AppError> {
         let apple_script = script::build_context_script(target);
         let stdout = run_osascript(&apple_script)?;
-        Ok(script::parse_context_output(&stdout))
+        Ok(script::parse_context_output(&stdout, target))
     }
 
     fn insert_omml(
@@ -34,23 +68,33 @@ impl OfficeBridgePort for MacOsOfficeBridge {
         mode: InsertMode,
     ) -> Result<u64, AppError> {
         let start = std::time::Instant::now();
-        let context = self.get_context(target)?;
-        if !context.running {
-            return Err(AppError::OfficeNotRunning);
+        let stdout = run_osascript(&script::build_context_script(target))?;
+        let (status, _context) = script::parse_context_probe(&stdout, target);
+        match status {
+            script::ContextStatus::NotRunning => return Err(AppError::OfficeNotRunning),
+            script::ContextStatus::NoOpenDocument => {
+                return Err(AppError::OfficeComError(format!(
+                    "{} đang mở nhưng chưa có tài liệu nào. Hãy mở một tài liệu hoặc bài trình chiếu rồi thử lại.",
+                    script::office_app_name(target)
+                )));
+            }
+            script::ContextStatus::Running => {}
         }
 
-        let previous_clipboard = read_clipboard_best_effort();
         let mathml = script::prepare_mathml_for_macos(payload, mode);
+        if mathml.is_empty() {
+            return Err(AppError::ConversionFailed(
+                "Dữ liệu MathML/OMML trống, không thể chèn vào Microsoft Office".to_string(),
+            ));
+        }
+
+        let mut clipboard_guard = ClipboardRestoreGuard::capture();
         write_clipboard(&mathml)?;
 
-        let paste_result = run_osascript(&script::build_paste_script(target));
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        let _ = run_osascript(&script::build_paste_script(target))?;
+        clipboard_guard.mark_paste_succeeded();
+        drop(clipboard_guard);
 
-        if let Some(prev) = previous_clipboard {
-            let _ = write_clipboard(&prev);
-        }
-
-        paste_result?;
         Ok(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX))
     }
 }

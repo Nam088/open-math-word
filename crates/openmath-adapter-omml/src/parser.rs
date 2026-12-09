@@ -24,7 +24,7 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn new(src: &'a str) -> Self {
+    const fn new(src: &'a str) -> Self {
         Self { src, pos: 0 }
     }
 
@@ -64,7 +64,7 @@ impl<'a> Parser<'a> {
             {
                 break;
             }
-            let atom = self.parse_atom_with_scripts()?;
+            let atom = self.parse_atom_with_scripts(stop)?;
             items.push(atom);
         }
         Ok(items)
@@ -84,9 +84,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_atom_with_scripts(&mut self) -> Result<MathNode, DomainError> {
+    fn parse_atom_with_scripts(&mut self, stop: StopCondition) -> Result<MathNode, DomainError> {
         let base = self.parse_atom()?;
-        self.skip_ws();
+        self.skip_limits_modifiers();
 
         let mut subscript: Option<Box<MathNode>> = None;
         let mut superscript: Option<Box<MathNode>> = None;
@@ -95,11 +95,11 @@ impl<'a> Parser<'a> {
             if ch == '_' && subscript.is_none() {
                 self.advance_char();
                 subscript = Some(Box::new(self.parse_script_arg()?));
-                self.skip_ws();
+                self.skip_limits_modifiers();
             } else if ch == '^' && superscript.is_none() {
                 self.advance_char();
                 superscript = Some(Box::new(self.parse_script_arg()?));
-                self.skip_ws();
+                self.skip_limits_modifiers();
             } else {
                 break;
             }
@@ -109,14 +109,15 @@ impl<'a> Parser<'a> {
             operator,
             lower,
             upper,
-            body,
+            ..
         } = base
         {
+            let body = self.parse_nary_body(stop)?;
             return Ok(MathNode::Nary {
                 operator,
                 lower: subscript.or(lower),
                 upper: superscript.or(upper),
-                body,
+                body: Box::new(body),
             });
         }
 
@@ -129,6 +130,82 @@ impl<'a> Parser<'a> {
         }
 
         Ok(base)
+    }
+
+    fn skip_limits_modifiers(&mut self) {
+        loop {
+            self.skip_ws();
+            let rest = self.rest();
+            let mut matched = false;
+            for kw in ["\\limits", "\\nolimits"] {
+                if let Some(after) = rest.strip_prefix(kw)
+                    && !after.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                {
+                    self.pos += kw.len();
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                break;
+            }
+        }
+    }
+
+    fn parse_nary_body(&mut self, stop: StopCondition) -> Result<MathNode, DomainError> {
+        let mut body_nodes = Vec::new();
+        let mut paren_depth: usize = 0;
+
+        loop {
+            self.skip_ws();
+            if self.at_stop(stop) {
+                break;
+            }
+            if stop == StopCondition::EndEnvironment
+                && (self.rest().starts_with("\\\\") || self.rest().starts_with('&'))
+            {
+                break;
+            }
+            if paren_depth == 0 && self.at_nary_body_boundary(!body_nodes.is_empty()) {
+                break;
+            }
+
+            let atom = self.parse_atom_with_scripts(stop)?;
+            if let MathNode::Operator(op) = &atom {
+                match op.as_str() {
+                    "(" | "[" => paren_depth += 1,
+                    ")" | "]" => paren_depth = paren_depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            body_nodes.push(atom);
+        }
+
+        Ok(collapse_row(body_nodes))
+    }
+
+    fn at_nary_body_boundary(&self, has_body: bool) -> bool {
+        let rest = self.rest();
+        let Some(ch) = rest.chars().next() else {
+            return true;
+        };
+
+        if matches!(ch, ')' | ']' | '=' | '<' | '>' | ',' | ';') {
+            return true;
+        }
+        if has_body && matches!(ch, '+' | '-') {
+            return true;
+        }
+
+        if let Some(cmd) = peek_command_name(rest) {
+            if is_relation_command(cmd) {
+                return true;
+            }
+            if has_body && matches!(cmd, "pm" | "mp") {
+                return true;
+            }
+        }
+        false
     }
 
     fn parse_script_arg(&mut self) -> Result<MathNode, DomainError> {
@@ -279,18 +356,21 @@ impl<'a> Parser<'a> {
             "frac" | "dfrac" | "tfrac" => self.parse_fraction(true),
             "binom" => self.parse_binom(),
             "sqrt" => self.parse_radical(),
-            "text" | "textrm" | "mbox" => self.parse_styled_text(TextStyle::Normal),
+            "text" | "textrm" | "mbox" | "mathrm" => self.parse_styled_text(TextStyle::Normal),
+            "operatorname" => self.parse_operator_name(),
             "textbf" | "mathbf" => self.parse_styled_text(TextStyle::Bold),
             "textit" => self.parse_styled_text(TextStyle::Italic),
+            "mathbb" => self.parse_mathbb(),
             "ce" => Ok(MathNode::Chemistry(self.read_raw_brace_text()?)),
-            "vec" | "hat" | "bar" | "tilde" | "dot" | "ddot" | "overline" => {
-                self.parse_accent(name)
-            }
+            "vec" | "overrightarrow" | "hat" | "widehat" | "bar" | "tilde" | "widetilde"
+            | "dot" | "ddot" | "overline" | "underline" => self.parse_accent(name),
             "left" => self.parse_delimited_group(cmd_pos),
             "begin" => self.parse_environment(cmd_pos),
+            "limits" | "nolimits" => Ok(MathNode::Row(Vec::new())),
             "int" | "iint" | "oint" | "sum" | "prod" | "coprod" | "bigcup" | "bigcap" => {
                 Ok(build_nary_node(name))
             }
+            "iiint" => Ok(MathNode::Operator("∭".to_string())),
             _ => Ok(map_symbol_command(name)),
         }
     }
@@ -332,14 +412,34 @@ impl<'a> Parser<'a> {
         Ok(MathNode::Text { content, style })
     }
 
+    fn parse_operator_name(&mut self) -> Result<MathNode, DomainError> {
+        self.skip_ws();
+        if self.peek_char() == Some('*') {
+            self.advance_char();
+        }
+        let content = self.read_raw_brace_text()?;
+        Ok(MathNode::Text {
+            content,
+            style: TextStyle::Normal,
+        })
+    }
+
+    fn parse_mathbb(&mut self) -> Result<MathNode, DomainError> {
+        let content = self.read_raw_brace_text()?;
+        let mapped: String = content.chars().map(to_blackboard_bold).collect();
+        Ok(MathNode::Identifier(mapped))
+    }
+
     fn parse_accent(&mut self, name: &str) -> Result<MathNode, DomainError> {
         let base = self.parse_script_arg()?;
         let symbol = match name {
-            "vec" => "\u{20D7}",
-            "hat" => "\u{0302}",
-            "tilde" => "\u{0303}",
+            "vec" | "overrightarrow" => "\u{20D7}",
+            "hat" | "widehat" => "\u{0302}",
+            "tilde" | "widetilde" => "\u{0303}",
             "dot" => "\u{0307}",
             "ddot" => "\u{0308}",
+            "overline" => "\u{0305}",
+            "underline" => "\u{0332}",
             _ => "\u{0304}",
         };
         Ok(MathNode::Accent {
@@ -406,14 +506,18 @@ impl<'a> Parser<'a> {
     fn parse_environment(&mut self, start_pos: usize) -> Result<MathNode, DomainError> {
         let env_name = self.read_raw_brace_text()?;
         let kind = match env_name.as_str() {
-            "matrix" => MatrixKind::Plain,
+            "matrix" | "aligned" | "align" | "align*" | "gathered" => MatrixKind::Plain,
             "pmatrix" => MatrixKind::Parentheses,
             "bmatrix" => MatrixKind::Brackets,
             "Bmatrix" => MatrixKind::Braces,
             "vmatrix" => MatrixKind::VerticalBars,
             "Vmatrix" => MatrixKind::DoubleVerticalBars,
             "cases" => MatrixKind::Cases,
-            other => return Err(DomainError::UnsupportedConstruct(format!("\\begin{{{other}}}"))),
+            other => {
+                return Err(DomainError::UnsupportedConstruct(format!(
+                    "\\begin{{{other}}}"
+                )));
+            }
         };
 
         let mut rows = Vec::new();
@@ -428,16 +532,14 @@ impl<'a> Parser<'a> {
                 self.pos += 2;
                 rows.push(current_row);
                 current_row = Vec::new();
+                self.skip_ws();
+                if self.rest().starts_with("\\end{") {
+                    self.consume_end_environment(&env_name, start_pos)?;
+                    break;
+                }
             } else if self.rest().starts_with("\\end{") {
                 rows.push(current_row);
-                self.pos += "\\end".len();
-                let closing_tag = self.read_raw_brace_text()?;
-                if closing_tag != env_name {
-                    return Err(DomainError::SyntaxError {
-                        position: start_pos,
-                        message: format!("Môi trường '\\begin{{{env_name}}}' đóng bằng '\\end{{{closing_tag}}}'"),
-                    });
-                }
+                self.consume_end_environment(&env_name, start_pos)?;
                 break;
             } else {
                 return Err(DomainError::SyntaxError {
@@ -448,6 +550,104 @@ impl<'a> Parser<'a> {
         }
 
         Ok(MathNode::Matrix { kind, rows })
+    }
+
+    fn consume_end_environment(
+        &mut self,
+        expected_env: &str,
+        start_pos: usize,
+    ) -> Result<(), DomainError> {
+        self.pos += "\\end".len();
+        let closing_tag = self.read_raw_brace_text()?;
+        if closing_tag != expected_env {
+            return Err(DomainError::SyntaxError {
+                position: start_pos,
+                message: format!(
+                    "Môi trường '\\begin{{{expected_env}}}' đóng bằng '\\end{{{closing_tag}}}'"
+                ),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn peek_command_name(rest: &str) -> Option<&str> {
+    let after_slash = rest.strip_prefix('\\')?;
+    let end = after_slash
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(after_slash.len());
+    if end == 0 {
+        None
+    } else {
+        Some(&after_slash[..end])
+    }
+}
+
+fn is_relation_command(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "le" | "leq"
+            | "ge"
+            | "geq"
+            | "ne"
+            | "neq"
+            | "approx"
+            | "equiv"
+            | "sim"
+            | "cong"
+            | "propto"
+            | "to"
+            | "rightarrow"
+            | "leftarrow"
+            | "leftrightarrow"
+            | "Rightarrow"
+            | "Leftarrow"
+            | "Leftrightarrow"
+            | "iff"
+            | "implies"
+            | "impliedby"
+            | "mapsto"
+            | "in"
+            | "notin"
+            | "subset"
+            | "subseteq"
+            | "supset"
+            | "supseteq"
+            | "therefore"
+            | "because"
+    )
+}
+
+const fn to_blackboard_bold(ch: char) -> char {
+    match ch {
+        'R' => 'ℝ',
+        'N' => 'ℕ',
+        'Z' => 'ℤ',
+        'Q' => 'ℚ',
+        'C' => 'ℂ',
+        'H' => 'ℍ',
+        'P' => 'ℙ',
+        'A' => '𝔸',
+        'B' => '𝔹',
+        'D' => '𝔻',
+        'E' => '𝔼',
+        'F' => '𝔽',
+        'G' => '𝔾',
+        'I' => '𝕀',
+        'J' => '𝕁',
+        'K' => '𝕂',
+        'L' => '𝕃',
+        'M' => '𝕄',
+        'O' => '𝕆',
+        'S' => '𝕊',
+        'T' => '𝕋',
+        'U' => '𝕌',
+        'V' => '𝕍',
+        'W' => '𝕎',
+        'X' => '𝕏',
+        'Y' => '𝕐',
+        '1' => '𝟙',
+        other => other,
     }
 }
 
@@ -531,36 +731,235 @@ fn map_symbol_command(name: &str) -> MathNode {
         "approx" => op("≈"),
         "equiv" => op("≡"),
         "sim" => op("∼"),
+        "cong" => op("≅"),
+        "propto" => op("∝"),
         "to" | "rightarrow" => op("→"),
         "leftarrow" => op("←"),
         "leftrightarrow" => op("↔"),
         "Rightarrow" => op("⇒"),
         "Leftarrow" => op("⇐"),
         "Leftrightarrow" => op("⇔"),
+        "iff" => op("⟺"),
+        "implies" => op("⟹"),
+        "impliedby" => op("⟸"),
         "mapsto" => op("↦"),
         "in" => op("∈"),
         "notin" => op("∉"),
         "subset" => op("⊂"),
         "subseteq" => op("⊆"),
+        "supset" => op("⊃"),
+        "supseteq" => op("⊇"),
         "cup" => op("∪"),
         "cap" => op("∩"),
+        "setminus" => op("∖"),
         "emptyset" | "varnothing" => id("∅"),
         "forall" => op("∀"),
         "exists" => op("∃"),
+        "therefore" => op("∴"),
+        "because" => op("∵"),
         "partial" => op("∂"),
         "nabla" => op("∇"),
         "infty" => id("∞"),
+        "hbar" => id("ℏ"),
+        "ell" => id("ℓ"),
+        "degree" => op("°"),
+        "circ" => op("∘"),
+        "triangle" => op("△"),
         "angle" => op("∠"),
         "perp" => op("⊥"),
         "parallel" => op("∥"),
         "ldots" | "dots" => op("…"),
         "cdots" => op("⋯"),
+        "vdots" => op("⋮"),
+        "ddots" => op("⋱"),
+        "quad" => op("\u{2001}"),
+        "qquad" => op("\u{2001}\u{2001}"),
         // Standard functions
-        "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "ln" | "log" | "exp" | "lim"
-        | "max" | "min" | "sup" | "inf" | "det" | "gcd" => MathNode::Text {
+        "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan"
+        | "sinh" | "cosh" | "tanh" | "ln" | "log" | "exp" | "lim" | "limsup" | "liminf"
+        | "max" | "min" | "sup" | "inf" | "det" | "gcd" | "argmax" | "argmin" => MathNode::Text {
             content: name.to_string(),
             style: TextStyle::Normal,
         },
         _ => MathNode::Identifier(format!("\\{name}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_aligned_align_and_gathered_environments() -> Result<(), DomainError> {
+        for env in ["aligned", "align", "align*", "gathered"] {
+            let latex = format!("\\begin{{{env}}} a &= b \\\\ c &= d \\end{{{env}}}");
+            let ast = parse_latex_ast(&latex)?;
+            match ast {
+                MathNode::Matrix { kind, rows } => {
+                    assert_eq!(kind, MatrixKind::Plain);
+                    assert_eq!(rows.len(), 2);
+                    assert_eq!(rows[0].len(), 2);
+                }
+                other => panic!("expected Matrix for {env}, got {other:?}"),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parses_blackboard_bold_and_text_commands() -> Result<(), DomainError> {
+        assert_eq!(
+            parse_latex_ast("\\mathbb{R}")?,
+            MathNode::Identifier("ℝ".to_string())
+        );
+        assert_eq!(
+            parse_latex_ast("\\mathbb{NZQC}")?,
+            MathNode::Identifier("ℕℤℚℂ".to_string())
+        );
+        assert_eq!(
+            parse_latex_ast("\\mathrm{d}x")?,
+            MathNode::Row(vec![
+                MathNode::Text {
+                    content: "d".to_string(),
+                    style: TextStyle::Normal,
+                },
+                MathNode::Identifier("x".to_string()),
+            ])
+        );
+        assert_eq!(
+            parse_latex_ast("\\operatorname*{argmax}_{x}")?,
+            MathNode::Script {
+                base: Box::new(MathNode::Text {
+                    content: "argmax".to_string(),
+                    style: TextStyle::Normal,
+                }),
+                subscript: Some(Box::new(MathNode::Identifier("x".to_string()))),
+                superscript: None,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parses_limits_modifier_and_nary_body() -> Result<(), DomainError> {
+        let ast = parse_latex_ast("\\sum\\limits_{i=1}^{n} i^2 = S")?;
+        let MathNode::Row(items) = ast else {
+            panic!("expected top-level Row");
+        };
+        assert_eq!(items.len(), 3);
+        match &items[0] {
+            MathNode::Nary {
+                operator,
+                lower,
+                upper,
+                body,
+            } => {
+                assert_eq!(*operator, NaryOperator::Sum);
+                assert!(lower.is_some());
+                assert!(upper.is_some());
+                assert_eq!(
+                    **body,
+                    MathNode::Script {
+                        base: Box::new(MathNode::Identifier("i".to_string())),
+                        subscript: None,
+                        superscript: Some(Box::new(MathNode::Number("2".to_string()))),
+                    }
+                );
+            }
+            other => panic!("expected Nary, got {other:?}"),
+        }
+        assert_eq!(items[1], MathNode::Operator("=".to_string()));
+        assert_eq!(items[2], MathNode::Identifier("S".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn parses_new_symbols_and_accents() -> Result<(), DomainError> {
+        let expected_ops = [
+            ("\\iiint", "∭"),
+            ("\\iff", "⟺"),
+            ("\\implies", "⟹"),
+            ("\\impliedby", "⟸"),
+            ("\\degree", "°"),
+            ("\\circ", "∘"),
+            ("\\triangle", "△"),
+            ("\\cong", "≅"),
+            ("\\propto", "∝"),
+            ("\\supset", "⊃"),
+            ("\\supseteq", "⊇"),
+            ("\\setminus", "∖"),
+            ("\\therefore", "∴"),
+            ("\\because", "∵"),
+            ("\\vdots", "⋮"),
+            ("\\ddots", "⋱"),
+            ("\\quad", "\u{2001}"),
+            ("\\qquad", "\u{2001}\u{2001}"),
+        ];
+        for (latex, sym) in expected_ops {
+            assert_eq!(parse_latex_ast(latex)?, MathNode::Operator(sym.to_string()));
+        }
+
+        assert_eq!(
+            parse_latex_ast("\\hbar")?,
+            MathNode::Identifier("ℏ".to_string())
+        );
+        assert_eq!(
+            parse_latex_ast("\\ell")?,
+            MathNode::Identifier("ℓ".to_string())
+        );
+        assert_eq!(
+            parse_latex_ast("\\underline{x}")?,
+            MathNode::Accent {
+                symbol: "\u{0332}".to_string(),
+                base: Box::new(MathNode::Identifier("x".to_string())),
+            }
+        );
+        assert_eq!(
+            parse_latex_ast("\\widehat{x}")?,
+            MathNode::Accent {
+                symbol: "\u{0302}".to_string(),
+                base: Box::new(MathNode::Identifier("x".to_string())),
+            }
+        );
+        assert_eq!(
+            parse_latex_ast("\\widetilde{y}")?,
+            MathNode::Accent {
+                symbol: "\u{0303}".to_string(),
+                base: Box::new(MathNode::Identifier("y".to_string())),
+            }
+        );
+        assert_eq!(
+            parse_latex_ast("\\overrightarrow{AB}")?,
+            MathNode::Accent {
+                symbol: "\u{20D7}".to_string(),
+                base: Box::new(MathNode::Row(vec![
+                    MathNode::Identifier("A".to_string()),
+                    MathNode::Identifier("B".to_string()),
+                ])),
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn nary_body_respects_parentheses_and_additive_boundaries() -> Result<(), DomainError> {
+        let wrapped = parse_latex_ast("(\\sum\\nolimits_{i=1}^{n} a_i)^2")?;
+        let MathNode::Row(items) = wrapped else {
+            panic!("expected Row");
+        };
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0], MathNode::Operator("(".to_string()));
+        assert!(matches!(items[1], MathNode::Nary { .. }));
+        assert!(matches!(items[2], MathNode::Script { .. }));
+
+        let with_sum = parse_latex_ast("\\int_0^1 (x + 1) dx + C")?;
+        let MathNode::Row(sum_items) = with_sum else {
+            panic!("expected Row");
+        };
+        assert_eq!(sum_items.len(), 3);
+        assert!(matches!(sum_items[0], MathNode::Nary { .. }));
+        assert_eq!(sum_items[1], MathNode::Operator("+".to_string()));
+        assert_eq!(sum_items[2], MathNode::Identifier("C".to_string()));
+        Ok(())
     }
 }

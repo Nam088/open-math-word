@@ -1,14 +1,18 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use openmath_domain::{
-    CopyFormat, HistoryEntry, InsertMode, LatexSource, OfficeTarget, RenderedPreview, Snippet,
+    CopyFormat, HistoryEntry, InsertMode, LatexSource, OfficeContext, OfficeTarget,
+    RenderedPreview, Snippet,
 };
 
 use crate::{
     AppError, ClipboardPort, HistoryRepositoryPort, OfficeBridgePort, OmmlCodecPort,
     PreviewRendererPort, SnippetRepositoryPort,
 };
+
+static NEXT_ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Result returned to the UI after inserting an equation into Microsoft Office.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +55,13 @@ impl AppServices {
     pub fn build_live_preview(&self, raw_latex: &str) -> Result<RenderedPreview, AppError> {
         let src = LatexSource::parse(raw_latex)?;
         self.preview_renderer.render_preview(&src)
+    }
+
+    /// Queries the target Microsoft Office host status and active cursor font size.
+    pub fn check_office_status(&self, target: OfficeTarget) -> Result<OfficeContext, AppError> {
+        let mut context = self.office_bridge.get_context(target)?;
+        context.font_size_pt = sanitize_font_size(context.font_size_pt);
+        Ok(context)
     }
 
     /// Reads cursor font size from Office, converts LaTeX to OMML, inserts it, and records history.
@@ -111,6 +122,23 @@ impl AppServices {
         self.history_repo.list_recent(limit)
     }
 
+    /// Searches equation history case-insensitively by LaTeX text, returning at most `limit` items.
+    pub fn search_history(&self, query: &str, limit: usize) -> Result<Vec<HistoryEntry>, AppError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return self.history_repo.list_recent(limit);
+        }
+        let entries = self.history_repo.list_recent(usize::MAX)?;
+        Ok(entries
+            .into_iter()
+            .filter(|entry| entry.latex.to_lowercase().contains(&needle))
+            .take(limit)
+            .collect())
+    }
+
     pub fn list_snippets(&self) -> Result<Vec<Snippet>, AppError> {
         self.snippet_repo.list_all()
     }
@@ -123,8 +151,9 @@ impl AppServices {
         } else {
             clean_title
         };
+        let seq = NEXT_ID_SEQ.fetch_add(1, Ordering::Relaxed);
         let snippet = Snippet {
-            id: format!("snip_{}", unix_timestamp_secs()),
+            id: format!("snip_{}_{seq}", unix_timestamp_secs()),
             title: final_title.to_string(),
             latex: src.as_str().to_string(),
             shortcut: None,
@@ -132,6 +161,120 @@ impl AppServices {
         self.snippet_repo.save(&snippet)?;
         Ok(snippet)
     }
+
+    /// Deletes a saved snippet by its identifier.
+    pub fn delete_snippet(&self, id: &str) -> Result<(), AppError> {
+        self.snippet_repo.delete(id)
+    }
+
+    /// Exports all saved snippets as a pretty-printed JSON array string.
+    pub fn export_snippets_json(&self) -> Result<String, AppError> {
+        let snippets = self.snippet_repo.list_all()?;
+        serde_json::to_string_pretty(&snippets)
+            .map_err(|e| AppError::StorageError(format!("Không thể xuất JSON mẫu công thức: {e}")))
+    }
+
+    /// Validates and imports snippets from a JSON array string, returning the count imported.
+    ///
+    /// Every snippet's LaTeX source is validated via [`LatexSource::parse`] before any item is
+    /// saved, so invalid input leaves the repository untouched.
+    pub fn import_snippets_json(&self, raw_json: &str) -> Result<usize, AppError> {
+        let imported: Vec<Snippet> = serde_json::from_str(raw_json).map_err(|e| {
+            AppError::StorageError(format!("Dữ liệu JSON mẫu công thức không hợp lệ: {e}"))
+        })?;
+
+        let now = unix_timestamp_secs();
+        let mut validated = Vec::with_capacity(imported.len());
+        for item in imported {
+            let src = LatexSource::parse(&item.latex)?;
+            let trimmed_id = item.id.trim();
+            let id = if trimmed_id.is_empty() {
+                let seq = NEXT_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+                format!("snip_imp_{now}_{seq}")
+            } else {
+                trimmed_id.to_string()
+            };
+            let trimmed_title = item.title.trim();
+            let title = if trimmed_title.is_empty() {
+                "Mẫu công thức".to_string()
+            } else {
+                trimmed_title.to_string()
+            };
+            let shortcut = item
+                .shortcut
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            validated.push(Snippet {
+                id,
+                title,
+                latex: src.as_str().to_string(),
+                shortcut,
+            });
+        }
+
+        for snippet in &validated {
+            self.snippet_repo.save(snippet)?;
+        }
+        Ok(validated.len())
+    }
+
+    /// Seeds useful Vietnamese Math, Physics, and Chemistry starter snippets if none exist yet.
+    ///
+    /// Returns the number of snippets added (`0` if the repository is already non-empty).
+    pub fn seed_starter_snippets_if_empty(&self) -> Result<usize, AppError> {
+        if !self.snippet_repo.list_all()?.is_empty() {
+            return Ok(0);
+        }
+
+        let starters = starter_snippets();
+        for snippet in &starters {
+            self.snippet_repo.save(snippet)?;
+        }
+        Ok(starters.len())
+    }
+}
+
+fn starter_snippets() -> Vec<Snippet> {
+    vec![
+        Snippet {
+            id: "starter_quadratic".to_string(),
+            title: "Công thức nghiệm bậc hai".to_string(),
+            latex: "x = \\frac{-b \\pm \\sqrt{b^{2} - 4ac}}{2a}".to_string(),
+            shortcut: None,
+        },
+        Snippet {
+            id: "starter_integral".to_string(),
+            title: "Tích phân Newton-Leibniz".to_string(),
+            latex: "\\int_{a}^{b} f(x)\\,dx = \\left. F(x) \\right|_{a}^{b}".to_string(),
+            shortcut: None,
+        },
+        Snippet {
+            id: "starter_linear_system".to_string(),
+            title: "Hệ phương trình tuyến tính".to_string(),
+            latex: "\\begin{cases} a_{1}x + b_{1}y = c_{1} \\\\ a_{2}x + b_{2}y = c_{2} \\end{cases}"
+                .to_string(),
+            shortcut: None,
+        },
+        Snippet {
+            id: "starter_matrix_2x2".to_string(),
+            title: "Ma trận vuông 2×2".to_string(),
+            latex: "A = \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}".to_string(),
+            shortcut: None,
+        },
+        Snippet {
+            id: "starter_physics_harmonic".to_string(),
+            title: "Dao động điều hòa (Vật lý)".to_string(),
+            latex: "x = A \\cos(\\omega t + \\varphi)".to_string(),
+            shortcut: None,
+        },
+        Snippet {
+            id: "starter_chemistry_equilibrium".to_string(),
+            title: "Cân bằng hóa học (Hóa học)".to_string(),
+            latex: "\\ce{N2 + 3H2 <=> 2NH3}".to_string(),
+            shortcut: None,
+        },
+    ]
 }
 
 fn sanitize_font_size(pt: f64) -> f64 {
@@ -152,7 +295,7 @@ fn unix_timestamp_secs() -> u64 {
 mod tests {
     use std::sync::Mutex;
 
-    use openmath_domain::{OfficeContext, OmmlPayload};
+    use openmath_domain::{DomainError, OfficeContext, OmmlPayload};
 
     use super::*;
 
@@ -263,6 +406,7 @@ mod tests {
             let Ok(mut guard) = self.0.lock() else {
                 return Err(AppError::StorageError("lock".into()));
             };
+            guard.retain(|existing| existing.id != snippet.id);
             guard.push(snippet.clone());
             Ok(())
         }
@@ -346,6 +490,109 @@ mod tests {
             return Err(AppError::ClipboardError("lock".into()));
         };
         assert_eq!(guard.as_deref(), Some(copied.as_str()));
+        Ok(())
+    }
+
+    #[test]
+    fn checks_office_status_and_sanitizes_invalid_font_size() -> Result<(), AppError> {
+        let bridge = Arc::new(FakeOfficeBridge {
+            context: OfficeContext {
+                running: true,
+                font_size_pt: 0.0,
+                selection_has_omath: true,
+            },
+            inserted: Mutex::new(Vec::new()),
+        });
+        let (services, _) = make_services(bridge);
+
+        let status = services.check_office_status(OfficeTarget::PowerPoint)?;
+        assert!(status.running);
+        assert!(status.selection_has_omath);
+        assert!((status.font_size_pt - 12.0).abs() < f64::EPSILON);
+        Ok(())
+    }
+
+    #[test]
+    fn searches_history_case_insensitively_with_limit() -> Result<(), AppError> {
+        let bridge = Arc::new(FakeOfficeBridge::running(13.0));
+        let (services, _) = make_services(bridge);
+
+        services.insert_into_office("\\frac{1}{2}", OfficeTarget::Word, InsertMode::Inline)?;
+        services.insert_into_office("\\int_0^1 x\\,dx", OfficeTarget::Word, InsertMode::Display)?;
+        services.insert_into_office("\\frac{a+b}{c}", OfficeTarget::Word, InsertMode::Inline)?;
+
+        let fracs = services.search_history("FRAC", 10)?;
+        assert_eq!(fracs.len(), 2);
+        assert_eq!(fracs[0].latex, "\\frac{a+b}{c}");
+        assert_eq!(fracs[1].latex, "\\frac{1}{2}");
+
+        let limited = services.search_history("frac", 1)?;
+        assert_eq!(limited.len(), 1);
+        assert_eq!(limited[0].latex, "\\frac{a+b}{c}");
+
+        let empty_query = services.search_history("   ", 2)?;
+        assert_eq!(empty_query.len(), 2);
+
+        let zero_limit = services.search_history("frac", 0)?;
+        assert_eq!(zero_limit, Vec::new());
+        Ok(())
+    }
+
+    #[test]
+    fn exports_and_imports_snippets_json_with_validation() -> Result<(), AppError> {
+        let bridge = Arc::new(FakeOfficeBridge::running(12.0));
+        let (services, _) = make_services(bridge.clone());
+
+        let saved = services.save_snippet("Hàm mũ", "e^{i\\pi} + 1 = 0")?;
+        let json = services.export_snippets_json()?;
+        assert!(json.contains("Hàm mũ"));
+
+        // Import into a fresh service instance.
+        let (other_services, _) = make_services(bridge);
+        let imported_count = other_services.import_snippets_json(&json)?;
+        assert_eq!(imported_count, 1);
+
+        let imported = other_services.list_snippets()?;
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].id, saved.id);
+        assert_eq!(imported[0].latex, "e^{i\\pi} + 1 = 0");
+
+        // Deleting removes it cleanly.
+        other_services.delete_snippet(&saved.id)?;
+        assert_eq!(other_services.list_snippets()?, Vec::new());
+
+        // Invalid LaTeX in JSON fails atomically without saving any earlier item.
+        let bad_payload = r#"[
+            {"id": "ok_1", "title": "Hợp lệ", "latex": "x^2", "shortcut": null},
+            {"id": "bad_2", "title": "Trống", "latex": "   \r\n  ", "shortcut": null}
+        ]"#;
+        let err = other_services.import_snippets_json(bad_payload);
+        assert_eq!(err, Err(AppError::Domain(DomainError::EmptyEquation)));
+        assert_eq!(other_services.list_snippets()?, Vec::new());
+
+        // Malformed JSON returns StorageError.
+        let parse_err = other_services.import_snippets_json("{not valid json");
+        assert!(matches!(parse_err, Err(AppError::StorageError(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn seeds_starter_snippets_only_when_empty() -> Result<(), AppError> {
+        let bridge = Arc::new(FakeOfficeBridge::running(12.0));
+        let (services, _) = make_services(bridge);
+
+        let seeded = services.seed_starter_snippets_if_empty()?;
+        assert!((4..=6).contains(&seeded));
+        let list = services.list_snippets()?;
+        assert_eq!(list.len(), seeded);
+        for item in &list {
+            assert!(LatexSource::parse(&item.latex).is_ok());
+        }
+
+        // Calling a second time does not duplicate or overwrite existing snippets.
+        let second = services.seed_starter_snippets_if_empty()?;
+        assert_eq!(second, 0);
+        assert_eq!(services.list_snippets()?.len(), seeded);
         Ok(())
     }
 }
