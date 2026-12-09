@@ -5,6 +5,7 @@ members = [
   "crates/openmath-app",
   "crates/openmath-adapter-omml",
   "crates/openmath-adapter-office-win",
+  "crates/openmath-adapter-office-mac",
   "crates/openmath-adapter-storage",
   "crates/openmath-adapter-clipboard",
   "crates/openmath-ui-gpui",
@@ -32,6 +33,7 @@ openmath-domain = { path = "crates/openmath-domain" }
 openmath-app = { path = "crates/openmath-app" }
 openmath-adapter-omml = { path = "crates/openmath-adapter-omml" }
 openmath-adapter-office-win = { path = "crates/openmath-adapter-office-win" }
+openmath-adapter-office-mac = { path = "crates/openmath-adapter-office-mac" }
 openmath-adapter-storage = { path = "crates/openmath-adapter-storage" }
 openmath-adapter-clipboard = { path = "crates/openmath-adapter-clipboard" }
 openmath-ui-gpui = { path = "crates/openmath-ui-gpui" }

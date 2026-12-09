@@ -172,6 +172,7 @@ mod tests {
             Ok(OmmlPayload {
                 omath_fragment: frag.clone(),
                 word_open_xml: format!("<pkg:package>{frag}</pkg:package>"),
+                mathml: format!("<math>{}</math>", src.as_str()),
             })
         }
 

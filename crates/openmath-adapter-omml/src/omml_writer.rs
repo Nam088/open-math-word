@@ -37,9 +37,11 @@ impl OmmlCodecPort for QuickXmlOmmlCodec {
         let ast = parse_latex_ast(src.as_str())?;
         let omath_fragment = serialize_omath_fragment(&ast, mode, font_size_pt)?;
         let word_open_xml = wrap_word_open_xml(&omath_fragment, mode);
+        let mathml = ast_to_mathml(&ast)?;
         Ok(OmmlPayload {
             omath_fragment,
             word_open_xml,
+            mathml,
         })
     }
 

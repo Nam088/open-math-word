@@ -4896,6 +4896,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "openmath-adapter-office-mac"
+version = "0.1.0"
+dependencies = [
+ "openmath-app",
+ "openmath-domain",
+]
+
+[[package]]
 name = "openmath-adapter-office-win"
 version = "0.1.0"
 dependencies = [
@@ -4936,6 +4944,7 @@ name = "openmath-desktop"
 version = "0.1.0"
 dependencies = [
  "openmath-adapter-clipboard",
+ "openmath-adapter-office-mac",
  "openmath-adapter-office-win",
  "openmath-adapter-omml",
  "openmath-adapter-storage",

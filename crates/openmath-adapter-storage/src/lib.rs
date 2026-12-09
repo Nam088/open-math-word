@@ -23,11 +23,18 @@ pub struct JsonFileStorage {
 }
 
 impl JsonFileStorage {
-    /// Opens or initializes storage at `%APPDATA%\OpenMathWord\store.json` (or temp fallback).
+    /// Opens or initializes storage in the OS-appropriate application data directory
+    /// (`%APPDATA%\OpenMathWord\store.json` on Windows, `~/Library/Application Support/OpenMathWord/store.json`
+    /// on `macOS`, and `$XDG_DATA_HOME/OpenMathWord/store.json` on Linux).
     #[must_use]
     pub fn open_default() -> Self {
-        let base = std::env::var_os("APPDATA")
-            .map_or_else(std::env::temp_dir, PathBuf::from);
+        let base = resolve_base_dir(
+            std::env::consts::OS,
+            std::env::var_os("APPDATA").map(PathBuf::from),
+            std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+            std::env::var_os("HOME").map(PathBuf::from),
+            std::env::temp_dir(),
+        );
         Self::new(base.join("OpenMathWord").join("store.json"))
     }
 
@@ -121,6 +128,22 @@ impl SnippetRepositoryPort for JsonFileStorage {
     }
 }
 
+fn resolve_base_dir(
+    os: &str,
+    appdata: Option<PathBuf>,
+    xdg_data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    temp_dir: PathBuf,
+) -> PathBuf {
+    match os {
+        "windows" => appdata.unwrap_or(temp_dir),
+        "macos" => home.map_or(temp_dir, |h| h.join("Library").join("Application Support")),
+        _ => xdg_data_home
+            .or_else(|| home.map(|h| h.join(".local").join("share")))
+            .unwrap_or(temp_dir),
+    }
+}
+
 fn temp_sibling(path: &Path) -> PathBuf {
     let mut tmp = path.as_os_str().to_os_string();
     tmp.push(".tmp");
@@ -173,5 +196,61 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())
+    }
+
+    #[test]
+    fn resolves_platform_data_directories() {
+        let tmp = PathBuf::from("/tmp");
+
+        assert_eq!(
+            resolve_base_dir(
+                "windows",
+                Some(PathBuf::from(r"C:\Users\nam\AppData\Roaming")),
+                None,
+                None,
+                tmp.clone(),
+            ),
+            PathBuf::from(r"C:\Users\nam\AppData\Roaming")
+        );
+
+        assert_eq!(
+            resolve_base_dir(
+                "macos",
+                None,
+                None,
+                Some(PathBuf::from("/Users/nam")),
+                tmp.clone(),
+            ),
+            PathBuf::from("/Users/nam")
+                .join("Library")
+                .join("Application Support")
+        );
+
+        assert_eq!(
+            resolve_base_dir(
+                "linux",
+                None,
+                Some(PathBuf::from("/home/nam/.xdg")),
+                Some(PathBuf::from("/home/nam")),
+                tmp.clone(),
+            ),
+            PathBuf::from("/home/nam/.xdg")
+        );
+
+        assert_eq!(
+            resolve_base_dir(
+                "linux",
+                None,
+                None,
+                Some(PathBuf::from("/home/nam")),
+                tmp.clone(),
+            ),
+            PathBuf::from("/home/nam").join(".local").join("share")
+        );
+
+        assert_eq!(
+            resolve_base_dir("macos", None, None, None, tmp.clone()),
+            tmp
+        );
     }
 }

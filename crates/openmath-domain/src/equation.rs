@@ -24,13 +24,15 @@ pub enum CopyFormat {
     Omml,
 }
 
-/// Validated Office Math Markup Language (OMML) payload ready for insertion.
+/// Validated Office Math Markup Language (OMML) and `MathML` payload ready for insertion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OmmlPayload {
     /// Raw `<m:oMath>` or `<m:oMathPara>` fragment.
     pub omath_fragment: String,
-    /// Minimal `WordOpenXML` package envelope accepted by `Selection.InsertXML`.
+    /// Minimal `WordOpenXML` package envelope accepted by `Selection.InsertXML` on Windows.
     pub word_open_xml: String,
+    /// Standard `MathML` Core markup for macOS Word paste and cross-platform Office consumers.
+    pub mathml: String,
 }
 
 /// Context read from an active Office selection prior to insertion.

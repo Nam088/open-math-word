@@ -11,7 +11,12 @@ workspace = true
 openmath-domain = { workspace = true }
 openmath-app = { workspace = true }
 openmath-adapter-omml = { workspace = true }
-openmath-adapter-office-win = { workspace = true }
 openmath-adapter-storage = { workspace = true }
 openmath-adapter-clipboard = { workspace = true }
 openmath-ui-gpui = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+openmath-adapter-office-win = { workspace = true }
+
+[target.'cfg(not(windows))'.dependencies]
+openmath-adapter-office-mac = { workspace = true }
