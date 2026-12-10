@@ -267,11 +267,11 @@ fn render_compact_header(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(transparent_black())
-        .text_size(px(11.0))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(design.text2)
         .cursor_pointer()
         .hover(move |s| s.bg(hover).border_color(hover_border))
@@ -288,28 +288,24 @@ fn render_compact_header(
         .h(px(40.0))
         .flex_shrink_0()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .pl(px(12.0))
         .pr(px(8.0))
         .border_b_1()
         .border_color(design.stroke)
         .child(
             h_flex()
-                .w(px(20.0))
-                .h(px(20.0))
+                .size(px(20.0))
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .rounded(px(5.0))
-                .bg(design.accent)
-                .text_color(design.on_accent)
-                .child(equation_mark().size(px(14.0)).text_color(design.on_accent)),
+                .child(equation_mark().size(px(18.0)).text_color(design.text)),
         )
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_size(px(13.0))
                 .text_color(design.text)
                 .whitespace_nowrap()
@@ -323,10 +319,10 @@ fn render_compact_header(
                 .min_w_0()
                 .flex_shrink_0()
                 .h(px(24.0))
-                .px(px(6.0))
-                .gap(px(5.0))
+                .px(px(8.0))
+                .gap(px(4.0))
                 .items_center()
-                .rounded(px(4.0))
+                .rounded(px(6.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -358,23 +354,29 @@ fn render_compact_header(
         )
         .child(div().flex_1())
         .child(
-            compact_icon_button("narrow-theme-cycle", theme_icon, theme_label, 28.0, design)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.cycle_theme(window, cx);
-                })),
-        )
-        .child(lang_btn)
-        .child(
-            compact_icon_button(
-                "narrow-open-shortcuts",
-                IconName::Keyboard,
-                m.chrome.narrow_shortcuts_tooltip.as_str(),
-                28.0,
-                design,
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.open_dialog(ActiveDialog::Shortcuts, window, cx);
-            })),
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    compact_icon_button("narrow-theme-cycle", theme_icon, theme_label, 28.0, design)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.cycle_theme(window, cx);
+                        })),
+                )
+                .child(lang_btn)
+                .child(
+                    compact_icon_button(
+                        "narrow-open-shortcuts",
+                        IconName::Keyboard,
+                        m.chrome.narrow_shortcuts_tooltip.as_str(),
+                        28.0,
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_dialog(ActiveDialog::Shortcuts, window, cx);
+                    })),
+                ),
         )
 }
 
@@ -415,17 +417,17 @@ fn render_display_mode_bar(
                         .role(Role::Button)
                         .aria_label(label)
                         .flex_1()
-                        .h(px(26.0))
-                        .px(px(10.0))
+                        .h(px(28.0))
+                        .px(px(12.0))
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.0))
-                        .text_size(px(12.0))
+                        .rounded(px(6.0))
+                        .text_size(px(13.0))
                         .whitespace_nowrap()
                         .cursor_pointer()
                         .when(selected, |seg| {
                             seg.bg(design.surface)
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(if design.is_hc {
                                     design.accent_text
                                 } else {
@@ -434,8 +436,8 @@ fn render_display_mode_bar(
                                 .when(design.is_hc, |s| {
                                     s.border_1().border_color(design.accent_line)
                                 })
-                                .when(!design.is_hc, |s| {
-                                    s.shadow(vec![design.drop_shadow(1.0, 3.0)])
+                                .when(!design.is_dark, |s| {
+                                    s.shadow(vec![design.drop_shadow(1.0, 2.0)])
                                 })
                         })
                         .when(!selected, |seg| {
@@ -504,7 +506,7 @@ fn render_compact_tab_strip(
         .relative()
         .w_full()
         .flex_shrink_0()
-        .mt(px(6.0))
+        .mt(px(8.0))
         .px(px(4.0))
         .border_b_1()
         .border_color(design.stroke)
@@ -524,14 +526,14 @@ fn render_compact_tab_strip(
                         .relative()
                         .flex_shrink_0()
                         .h(px(32.0))
-                        .px(px(10.0))
+                        .px(px(12.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .whitespace_nowrap()
                         .text_size(px(13.0))
                         .font_weight(if selected {
-                            FontWeight::SEMIBOLD
+                            FontWeight::MEDIUM
                         } else {
                             FontWeight::NORMAL
                         })
@@ -547,12 +549,16 @@ fn render_compact_tab_strip(
                             tab_el.child(
                                 div()
                                     .absolute()
-                                    .left(px(10.0))
-                                    .right(px(10.0))
+                                    .left(px(12.0))
+                                    .right(px(12.0))
                                     .bottom_0()
                                     .h(px(2.0))
                                     .rounded(px(1.0))
-                                    .bg(design.accent_text),
+                                    .bg(if design.is_hc {
+                                        design.accent_text
+                                    } else {
+                                        design.text
+                                    }),
                             )
                         })
                 })),
@@ -608,7 +614,7 @@ fn render_quick_symbol_grid(
                       cx: &mut Context<EquationWorkspace>| {
         h_flex()
             .w_full()
-            .gap(px(2.0))
+            .gap(px(4.0))
             .children(slice.iter().enumerate().map(|(i, &(display, template))| {
                 let display_str = display.to_owned();
                 let template_str = template.to_owned();
@@ -629,7 +635,7 @@ fn render_quick_symbol_grid(
                     .h(px(32.0))
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.0))
+                    .rounded(px(6.0))
                     .border_1()
                     .border_color(transparent_black())
                     .font_family(MATH_FONT)
@@ -653,7 +659,7 @@ fn render_quick_symbol_grid(
         .flex_shrink_0()
         .px(px(12.0))
         .py(px(8.0))
-        .gap(px(2.0))
+        .gap(px(4.0))
         .child(top_row)
         .child(bottom_row)
         .into_any_element()
@@ -667,7 +673,7 @@ fn render_narrow_tools_grid(design: &Design, cx: &mut Context<EquationWorkspace>
     let stroke = design.stroke;
     let surface = design.surface;
     let text = design.text;
-    let accent_text = design.accent_text;
+    let text2 = design.text2;
     let tool_btn = move |id: &'static str, icon: IconName, label: &'static str| {
         h_flex()
             .id(id)
@@ -677,10 +683,10 @@ fn render_narrow_tools_grid(design: &Design, cx: &mut Context<EquationWorkspace>
             .min_w_0()
             .h(px(32.0))
             .px(px(8.0))
-            .gap(px(6.0))
+            .gap(px(8.0))
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .border_1()
             .border_color(stroke)
             .bg(surface)
@@ -688,7 +694,7 @@ fn render_narrow_tools_grid(design: &Design, cx: &mut Context<EquationWorkspace>
             .text_color(text)
             .cursor_pointer()
             .hover(move |s| s.bg(hover).border_color(hover_border))
-            .child(Icon::new(icon).with_size(px(14.0)).text_color(accent_text))
+            .child(Icon::new(icon).with_size(px(14.0)).text_color(text2))
             .child(div().truncate().child(label))
     };
 
@@ -826,7 +832,7 @@ fn render_compact_canvas(
         .mx(px(12.0))
         .h(px(144.0))
         .flex()
-        .rounded(px(8.0))
+        .rounded(px(12.0))
         .border_1()
         .border_color(if is_empty {
             design.stroke2
@@ -859,8 +865,8 @@ fn render_compact_canvas(
                 ),
         );
 
-    if !design.is_hc {
-        stage = stage.shadow(vec![design.drop_shadow(1.0, 4.0)]);
+    if !design.is_dark {
+        stage = stage.shadow(vec![design.drop_shadow(1.0, 2.0)]);
     }
 
     if let Some(err) = workspace
@@ -873,14 +879,14 @@ fn render_compact_canvas(
                 .absolute()
                 .left(px(8.0))
                 .right(px(8.0))
-                .bottom(px(6.0))
-                .px(px(6.0))
-                .py(px(2.0))
-                .rounded(px(4.0))
+                .bottom(px(8.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(6.0))
                 .bg(design.danger_soft)
                 .border_1()
                 .border_color(design.danger_line)
-                .text_size(px(11.0))
+                .text_size(px(12.0))
                 .text_color(design.danger)
                 .truncate()
                 .child(err.clone()),
@@ -906,7 +912,7 @@ fn render_collapsible_latex_bar(
         .flex_shrink_0()
         .mx(px(12.0))
         .mt(px(8.0))
-        .px(px(10.0))
+        .px(px(12.0))
         .py(px(8.0))
         .rounded(px(8.0))
         .border_1()
@@ -917,12 +923,12 @@ fn render_collapsible_latex_bar(
                 .w_full()
                 .items_center()
                 .justify_between()
-                .mb(px(2.0))
+                .mb(px(4.0))
                 .child(
                     div()
                         .text_size(px(12.0))
                         .line_height(px(16.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text2)
                         .child(m.common.latex.as_str()),
                 )
@@ -939,7 +945,7 @@ fn render_collapsible_latex_bar(
                         } else {
                             m.editor.narrow_expand_latex.as_str()
                         },
-                        24.0,
+                        28.0,
                         design,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -955,7 +961,7 @@ fn render_collapsible_latex_bar(
                     .w_full()
                     .font_family(MONO_FONT)
                     .text_size(px(12.0))
-                    .line_height(px(17.0))
+                    .line_height(px(16.0))
                     .text_color(if single_line.is_empty() {
                         design.text3
                     } else {
@@ -980,12 +986,12 @@ fn render_collapsible_latex_bar(
                     .w_full()
                     .h(px(96.0))
                     .mt(px(4.0))
-                    .rounded(px(4.0))
+                    .rounded(px(6.0))
                     .border_1()
                     .border_color(design.stroke2)
                     .bg(design.paper)
-                    .px(px(4.0))
-                    .py(px(2.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
                     .child(
                         Editor::new(&workspace.editor)
                             .h(relative(1.0))
@@ -993,12 +999,12 @@ fn render_collapsible_latex_bar(
                             .bordered(false)
                             .font_family(MONO_FONT)
                             .text_size(px(12.0))
-                            .line_height(px(17.0))
+                            .line_height(px(16.0))
                             .px_0()
                             .gutter_style(
                                 GutterStyle::default()
                                     .with_gap(px(4.0))
-                                    .with_line_number_font_size(px(11.0))
+                                    .with_line_number_font_size(px(12.0))
                                     .with_line_number_color(design.text3.into())
                                     .with_active_line_number_color(design.text.into()),
                             ),
@@ -1032,7 +1038,7 @@ fn render_compact_action_row(
         .items_center()
         .px(px(12.0))
         .py(px(8.0))
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(
             h_flex()
                 .id("narrow-insert-primary")
@@ -1040,12 +1046,12 @@ fn render_compact_action_row(
                 .aria_label(primary_label.clone())
                 .flex_1()
                 .min_w_0()
-                .h(px(34.0))
+                .h(px(36.0))
                 .px(px(12.0))
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .items_center()
                 .justify_center()
-                .rounded(px(4.0))
+                .rounded(px(6.0))
                 .border_1()
                 .border_color(if design.is_hc {
                     design.accent_line
@@ -1055,7 +1061,7 @@ fn render_compact_action_row(
                 .bg(design.accent)
                 .text_color(design.on_accent)
                 .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .when(busy, |btn| btn.opacity(0.72))
                 .when(!busy, |btn| {
                     btn.cursor_pointer()
@@ -1081,7 +1087,7 @@ fn render_compact_action_row(
                 "narrow-copy-btn",
                 IconName::Copy,
                 m.common.copy.as_str(),
-                34.0,
+                36.0,
                 design,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1093,7 +1099,7 @@ fn render_compact_action_row(
                 "narrow-export-btn",
                 IconName::Download,
                 m.common.export.as_str(),
-                34.0,
+                36.0,
                 design,
             )
             .on_click(cx.listener(|this, _, window, cx| {
@@ -1117,7 +1123,7 @@ fn render_embedded_library_card(
     let tabs = h_flex()
         .w_full()
         .flex_shrink_0()
-        .px(px(6.0))
+        .px(px(8.0))
         .border_b_1()
         .border_color(design.stroke)
         .children(
@@ -1141,14 +1147,14 @@ fn render_embedded_library_card(
                     .role(Role::Tab)
                     .aria_label(label)
                     .relative()
-                    .h(px(34.0))
-                    .px(px(10.0))
+                    .h(px(36.0))
+                    .px(px(12.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_size(px(13.0))
                     .font_weight(if selected {
-                        FontWeight::SEMIBOLD
+                        FontWeight::MEDIUM
                     } else {
                         FontWeight::NORMAL
                     })
@@ -1168,12 +1174,16 @@ fn render_embedded_library_card(
                         tab_el.child(
                             div()
                                 .absolute()
-                                .left(px(10.0))
-                                .right(px(10.0))
+                                .left(px(12.0))
+                                .right(px(12.0))
                                 .bottom_0()
                                 .h(px(2.0))
                                 .rounded(px(1.0))
-                                .bg(design.accent_text),
+                                .bg(if design.is_hc {
+                                    design.accent_text
+                                } else {
+                                    design.text
+                                }),
                         )
                     })
             }),
@@ -1191,8 +1201,8 @@ fn render_embedded_library_card(
                         .min_h_0()
                         .w_full()
                         .min_w_0()
-                        .p(px(4.0))
-                        .gap(px(2.0))
+                        .p(px(8.0))
+                        .gap(px(4.0))
                         .overflow_y_scrollbar()
                         .id("narrow-snippets-list")
                         .children(workspace.snippets.iter().enumerate().map(|(idx, snippet)| {
@@ -1226,8 +1236,8 @@ fn render_embedded_library_card(
                         .min_h_0()
                         .w_full()
                         .min_w_0()
-                        .p(px(4.0))
-                        .gap(px(2.0))
+                        .p(px(8.0))
+                        .gap(px(4.0))
                         .overflow_y_scrollbar()
                         .id("narrow-history-list")
                         .children(workspace.recent_history.iter().enumerate().map(
@@ -1264,19 +1274,23 @@ fn render_embedded_library_card(
             }
         };
 
-    v_flex()
+    let mut card = v_flex()
         .flex_1()
-        .min_h(px(150.0))
+        .min_h(px(152.0))
         .min_w_0()
         .mx(px(12.0))
         .mb(px(12.0))
-        .rounded(px(8.0))
+        .rounded(px(12.0))
         .border_1()
         .border_color(design.stroke)
         .bg(design.surface)
         .overflow_hidden()
         .child(tabs)
-        .child(list_body)
+        .child(list_body);
+    if !design.is_dark {
+        card = card.shadow(vec![design.drop_shadow(1.0, 2.0)]);
+    }
+    card
 }
 
 fn render_compact_history_cell(
@@ -1319,7 +1333,7 @@ fn render_compact_history_cell(
     (
         div()
             .font_family(MONO_FONT)
-            .text_size(px(11.0))
+            .text_size(px(12.0))
             .text_color(design.text2)
             .truncate()
             .child(truncate_chars(latex, 16))
@@ -1357,7 +1371,7 @@ fn render_compact_formula_cell(
     }
     div()
         .font_family(MONO_FONT)
-        .text_size(px(11.0))
+        .text_size(px(12.0))
         .text_color(design.text2)
         .truncate()
         .child(truncate_chars(latex, 16))
@@ -1382,10 +1396,10 @@ fn narrow_library_row(
         .min_w_0()
         .min_h(px(44.0))
         .px(px(8.0))
-        .gap(px(10.0))
+        .gap(px(8.0))
         .items_center()
         .overflow_hidden()
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(if active && design.is_hc {
             design.accent_line
@@ -1393,7 +1407,11 @@ fn narrow_library_row(
             rgba(0x0000_0000)
         })
         .bg(if active {
-            design.accent_soft
+            if design.is_hc {
+                design.accent_soft
+            } else {
+                design.subtle
+            }
         } else {
             rgba(0x0000_0000)
         })
@@ -1457,6 +1475,7 @@ fn compact_icon_button(
     let tip = label.clone();
     let hover = design.hover;
     let hover_border = design.hover_border();
+    let icon_px = if size_px <= 28.0 { 14.0 } else { 16.0 };
     h_flex()
         .id(id)
         .role(Role::Button)
@@ -1466,14 +1485,14 @@ fn compact_icon_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(transparent_black())
         .text_color(design.text2)
         .cursor_pointer()
         .hover(move |s| s.bg(hover).border_color(hover_border))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(Icon::new(icon).with_size(px(16.0)))
+        .child(Icon::new(icon).with_size(px(icon_px)))
 }
 
 fn bordered_icon_button(
@@ -1495,7 +1514,7 @@ fn bordered_icon_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(design.stroke2)
         .bg(design.surface)

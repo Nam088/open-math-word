@@ -61,10 +61,10 @@ const PRESETS: [(&str, &str); 4] = [
 
 const EPS: f64 = 1e-9;
 const ROOT_TOL: f64 = 1e-6;
-const HEADER_COL_W: f32 = 90.0;
+const HEADER_COL_W: f32 = 88.0;
 const ROW_X_H: f32 = 40.0;
 const ROW_DERIV_H: f32 = 40.0;
-const ROW_FUNC_H: f32 = 110.0;
+const ROW_FUNC_H: f32 = 112.0;
 
 // ---------------------------------------------------------------------------
 // Symbolic & numerical variation analyzer
@@ -1827,7 +1827,7 @@ fn render_config_panel(
 
     let import_btn = render_import_from_graph_button(m, design, cx);
 
-    v_flex()
+    let mut panel = v_flex()
         .w(px(236.0))
         .min_w(px(220.0))
         .flex_shrink_0()
@@ -1837,14 +1837,14 @@ fn render_config_panel(
         .bg(design.surface)
         .border_1()
         .border_color(design.stroke)
-        .rounded(px(6.0))
+        .rounded(px(12.0))
         .child(
             v_flex()
                 .flex_1()
                 .min_h_0()
                 .w_full()
                 .min_w_0()
-                .p(px(10.0))
+                .p(px(12.0))
                 .gap(px(8.0))
                 .overflow_y_scrollbar()
                 .id("table-config-scroll")
@@ -1853,7 +1853,7 @@ fn render_config_panel(
                     div()
                         .flex_shrink_0()
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text2)
                         .child(m.table.label_function.as_str()),
                 )
@@ -1863,13 +1863,18 @@ fn render_config_panel(
                 .child(
                     v_flex()
                         .flex_shrink_0()
-                        .gap(px(2.0))
+                        .gap(px(4.0))
                         .child(auto_checkbox)
                         .child(extrema_checkbox),
                 )
                 .child(import_btn),
-        )
-        .into_any_element()
+        );
+
+    if !design.is_dark {
+        panel = panel.shadow(vec![design.drop_shadow(1.0, 2.0)]);
+    }
+
+    panel.into_any_element()
 }
 
 fn render_import_from_graph_button(
@@ -1892,12 +1897,13 @@ fn render_import_from_graph_button(
         .items_center()
         .justify_center()
         .gap(px(8.0))
-        .px(px(10.0))
-        .rounded(px(4.0))
+        .px(px(12.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(design.stroke2)
         .bg(design.surface)
         .text_size(px(13.0))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(design.text)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg).border_color(hover_border))
@@ -1948,7 +1954,7 @@ fn render_mode_switch(
         .flex_shrink_0()
         .w_full()
         .p(px(2.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(design.seg);
     if design.is_hc {
         track = track.border_1().border_color(design.stroke);
@@ -1967,9 +1973,9 @@ fn render_mode_switch(
             .role(Role::Button)
             .aria_label(label)
             .flex_1()
-            .h(px(24.0))
-            .px(px(6.0))
-            .rounded(px(4.0))
+            .h(px(28.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
             .items_center()
             .justify_center()
             .text_size(px(12.0))
@@ -1985,7 +1991,7 @@ fn render_mode_switch(
         if selected {
             item = item
                 .bg(design.surface)
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if design.is_hc {
                     design.accent_text
                 } else {
@@ -1993,8 +1999,8 @@ fn render_mode_switch(
                 });
             if design.is_hc {
                 item = item.border_1().border_color(design.accent_line);
-            } else {
-                item = item.shadow(vec![design.drop_shadow(1.0, 3.0)]);
+            } else if !design.is_dark {
+                item = item.shadow(vec![design.drop_shadow(1.0, 2.0)]);
             }
         } else {
             item = item
@@ -2019,11 +2025,11 @@ fn render_expr_input(
         .size_full()
         .px(px(8.0))
         .py_0()
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .border_color(design.stroke2)
         .bg(design.surface)
         .font_family(MATH_FONT)
-        .text_size(px(15.0));
+        .text_size(px(14.0));
 
     if !has_equals {
         input = input.prefix(
@@ -2032,14 +2038,14 @@ fn render_expr_input(
                 .italic()
                 .text_size(px(14.0))
                 .text_color(design.text2)
-                .pr(px(2.0))
+                .pr(px(4.0))
                 .child("f(x) ="),
         );
     }
 
     div()
         .flex_shrink_0()
-        .h(px(34.0))
+        .h(px(36.0))
         .w_full()
         .child(input)
         .into_any_element()
@@ -2070,14 +2076,14 @@ fn render_preset_chips(
             .id(("table-preset", idx))
             .role(Role::Button)
             .aria_label(fmt(&m.table.preset_aria_fmt, &[("label", label)]))
-            .h(px(22.0))
-            .px(px(7.0))
-            .rounded(px(11.0))
+            .h(px(24.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
             .border_1()
             .items_center()
             .justify_center()
             .font_family(MATH_FONT)
-            .text_size(px(11.5))
+            .text_size(px(12.0))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.variation_table_state.expr.clone_from(&target_expr);
@@ -2089,10 +2095,18 @@ fn render_preset_chips(
 
         if active {
             chip = chip
-                .bg(design.accent_soft)
-                .border_color(design.accent_line)
-                .text_color(design.accent_text)
-                .font_weight(FontWeight::SEMIBOLD);
+                .bg(design.subtle)
+                .border_color(if design.is_hc {
+                    design.accent_line
+                } else {
+                    design.stroke2
+                })
+                .text_color(if design.is_hc {
+                    design.accent_text
+                } else {
+                    design.text
+                })
+                .font_weight(FontWeight::MEDIUM);
         } else {
             chip = chip
                 .bg(design.subtle)
@@ -2122,13 +2136,13 @@ fn render_summary_card(
         .w_full()
         .min_w_0()
         .overflow_hidden()
-        .gap(px(2.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(4.0))
+        .gap(px(4.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
         .bg(design.subtle)
         .text_size(px(12.0))
-        .line_height(px(17.0))
+        .line_height(px(16.0))
         .text_color(design.text2);
 
     if design.is_hc {
@@ -2139,7 +2153,7 @@ fn render_summary_card(
         return card
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(design.text)
                     .child(m.table.auto_off_title.as_str()),
             )
@@ -2153,7 +2167,7 @@ fn render_summary_card(
                 div()
                     .font_family(MATH_FONT)
                     .italic()
-                    .text_size(px(13.5))
+                    .text_size(px(14.0))
                     .text_color(design.text)
                     .child(analysis.derivative_display.clone()),
             )
@@ -2163,7 +2177,7 @@ fn render_summary_card(
         Some(Err(err)) => card
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(design.danger)
                     .child(fmt(&m.table.parse_err_prefix_fmt, &[("err", err)])),
             )
@@ -2184,14 +2198,14 @@ fn render_checkbox(
         .w(px(16.0))
         .h(px(16.0))
         .flex_shrink_0()
-        .rounded(px(3.0))
+        .rounded(px(4.0))
         .items_center()
         .justify_center();
 
     if checked {
         indicator = indicator.bg(design.accent).child(
             Icon::new(IconName::Check)
-                .with_size(px(12.0))
+                .with_size(px(14.0))
                 .text_color(design.on_accent),
         );
     } else {
@@ -2209,8 +2223,8 @@ fn render_checkbox(
         .min_h(px(28.0))
         .items_center()
         .gap(px(8.0))
-        .px(px(2.0))
-        .rounded(px(4.0))
+        .px(px(4.0))
+        .rounded(px(6.0))
         .text_size(px(13.0))
         .text_color(design.text)
         .cursor_pointer()
@@ -2233,7 +2247,7 @@ fn render_preview_panel(
             .mx_auto()
             .my_auto()
             .items_center()
-            .gap(px(14.0))
+            .gap(px(12.0))
             .child(render_manual_placeholder_table(state.mode, design))
             .child(
                 div()
@@ -2254,7 +2268,7 @@ fn render_preview_panel(
                     .mx_auto()
                     .my_auto()
                     .items_center()
-                    .gap(px(14.0))
+                    .gap(px(12.0))
                     .child(render_variation_table_graphic(
                         analysis,
                         state.mode,
@@ -2277,11 +2291,11 @@ fn render_preview_panel(
                 .mx_auto()
                 .my_auto()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .max_w(px(440.0))
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_size(px(14.0))
                         .text_color(design.danger)
                         .child(m.table.canvas_err_title.as_str()),
@@ -2290,7 +2304,7 @@ fn render_preview_panel(
                     div()
                         .text_center()
                         .text_size(px(13.0))
-                        .line_height(px(19.0))
+                        .line_height(px(20.0))
                         .text_color(design.text2)
                         .child(fmt(&m.table.canvas_err_examples_fmt, &[("err", err)])),
                 )
@@ -2308,10 +2322,10 @@ fn render_preview_panel(
         .bg(design.paper)
         .border_1()
         .border_color(design.stroke)
-        .rounded(px(6.0));
+        .rounded(px(12.0));
 
-    if !design.is_hc {
-        panel = panel.shadow(vec![design.drop_shadow(2.0, 4.0)]);
+    if !design.is_dark {
+        panel = panel.shadow(vec![design.drop_shadow(1.0, 2.0)]);
     }
 
     panel
@@ -2622,8 +2636,8 @@ fn pt(x: f32, y: f32) -> Point<Pixels> {
 const fn vertical_pos_y(pos: VerticalPos, row_top: f32) -> f32 {
     match pos {
         VerticalPos::Top => row_top + 24.0,
-        VerticalPos::Middle => row_top + 55.0,
-        VerticalPos::Bottom => row_top + 86.0,
+        VerticalPos::Middle => row_top + 56.0,
+        VerticalPos::Bottom => row_top + 88.0,
     }
 }
 
@@ -2636,7 +2650,7 @@ fn header_cell(label: &'static str, height: f32, design: &Design) -> AnyElement 
         .justify_center()
         .font_family(MATH_FONT)
         .italic()
-        .text_size(px(17.0))
+        .text_size(px(16.0))
         .text_color(design.text)
         .child(label)
         .into_any_element()
@@ -2652,7 +2666,7 @@ fn render_row_x(analysis: &VariationAnalysis, design: &Design) -> AnyElement {
                 .items_center()
                 .justify_center()
                 .font_family(MATH_FONT)
-                .text_size(px(16.5))
+                .text_size(px(16.0))
                 .text_color(design.text)
                 .child(boundary.x_display().to_owned()),
         );
@@ -2680,7 +2694,7 @@ fn render_row_derivative(analysis: &VariationAnalysis, design: &Design) -> AnyEl
                 .items_center()
                 .justify_center()
                 .font_family(MATH_FONT)
-                .text_size(px(16.5))
+                .text_size(px(16.0))
                 .text_color(design.text)
                 .child("0")
                 .into_any_element(),
@@ -2698,7 +2712,7 @@ fn render_row_derivative(analysis: &VariationAnalysis, design: &Design) -> AnyEl
                     .items_center()
                     .justify_center()
                     .font_family(MATH_FONT)
-                    .text_size(px(17.0))
+                    .text_size(px(16.0))
                     .text_color(design.text)
                     .child(interval.sign.display()),
             );
@@ -2741,7 +2755,7 @@ fn render_row_function(
             } => h_flex()
                 .flex_1()
                 .h_full()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .child(positioned_side_limit(&left_val.display, *left_pos, true, design))
                 .child(positioned_side_limit(&right_val.display, *right_pos, false, design))
                 .into_any_element(),
@@ -2773,8 +2787,8 @@ fn positioned_value_cell(text: &str, pos: VerticalPos, color: gpui_kit::Rgba) ->
         .child(
             div()
                 .font_family(MATH_FONT)
-                .text_size(px(16.5))
-                .line_height(px(22.0))
+                .text_size(px(16.0))
+                .line_height(px(20.0))
                 .text_color(color)
                 .child(text.to_owned()),
         )
@@ -2802,7 +2816,7 @@ fn positioned_side_limit(
         .child(
             div()
                 .font_family(MATH_FONT)
-                .text_size(px(15.0))
+                .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(design.text)
                 .child(text.to_owned()),

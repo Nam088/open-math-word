@@ -28,7 +28,7 @@ use crate::workspace_view::{EquationWorkspace, StatusLevel};
 
 const PLOT_PAD_LEFT: f32 = 40.0;
 const PLOT_PAD_RIGHT: f32 = 16.0;
-const PLOT_PAD_TOP: f32 = 14.0;
+const PLOT_PAD_TOP: f32 = 16.0;
 const PLOT_PAD_BOTTOM: f32 = 24.0;
 const MAX_CURVE_LABELS: [&str; 6] = ["f(x)", "g(x)", "h(x)", "k(x)", "p(x)", "q(x)"];
 
@@ -140,7 +140,7 @@ fn render_left_panel(
         .min_h_0()
         .w_full()
         .overflow_y_scroll()
-        .gap(px(6.0));
+        .gap(px(8.0));
 
     if is_empty {
         scroll_body = scroll_body
@@ -148,9 +148,9 @@ fn render_left_panel(
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .p(px(10.0))
+                    .p(px(12.0))
                     .gap(px(4.0))
-                    .rounded(px(6.0))
+                    .rounded(px(8.0))
                     .bg(design.subtle)
                     .border_1()
                     .border_color(design.stroke)
@@ -158,15 +158,15 @@ fn render_left_panel(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(design.text)
                             .child(m.graph.empty_list_title.as_str()),
                     )
                     .child(
                         div()
                             .min_w_0()
-                            .text_size(px(11.5))
+                            .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(design.text2)
                             .child(m.graph.empty_list_subtitle.as_str()),
@@ -182,7 +182,7 @@ fn render_left_panel(
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .pt(px(4.0))
+                    .pt(px(8.0))
                     .border_t_1()
                     .border_color(design.stroke)
                     .gap(px(4.0))
@@ -190,9 +190,9 @@ fn render_left_panel(
                         div()
                             .min_w_0()
                             .truncate()
-                            .px(px(2.0))
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(4.0))
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(design.text2)
                             .child(m.graph.try_example.as_str()),
                     )
@@ -205,7 +205,7 @@ fn render_left_panel(
                     .id("graph-function-list")
                     .w_full()
                     .min_w_0()
-                    .gap(px(2.0))
+                    .gap(px(4.0))
                     .children(workspace.graph_state.curves.iter().enumerate().map(
                         |(idx, curve)| {
                             let sampled = analysis.curves.get(idx);
@@ -246,7 +246,7 @@ fn render_left_panel(
                     v_flex()
                         .w_full()
                         .min_w_0()
-                        .pt(px(6.0))
+                        .pt(px(8.0))
                         .border_t_1()
                         .border_color(design.stroke)
                         .gap(px(4.0))
@@ -254,9 +254,9 @@ fn render_left_panel(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .px(px(2.0))
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .px(px(4.0))
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(design.text2)
                                 .child(m.graph.try_example.as_str()),
                         )
@@ -268,18 +268,18 @@ fn render_left_panel(
     let mut footer = v_flex()
         .w_full()
         .flex_shrink_0()
-        .pt(px(6.0))
+        .pt(px(8.0))
         .border_t_1()
         .border_color(design.stroke)
-        .gap(px(6.0));
+        .gap(px(8.0));
 
     if !is_empty {
         footer = footer.child(render_examples_and_clear_row(examples_open, design, cx));
     }
     footer = footer.child(render_plot_from_equation_button(design, cx));
 
-    v_flex()
-        .w(px(236.0))
+    let mut panel = v_flex()
+        .w(px(256.0))
         .flex_shrink_0()
         .h_full()
         .min_h_0()
@@ -287,13 +287,18 @@ fn render_left_panel(
         .bg(design.surface)
         .border_1()
         .border_color(design.stroke)
-        .rounded(px(6.0))
+        .rounded(px(12.0))
         .p(px(8.0))
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(render_mode_switch(mode, design, cx))
         .child(scroll_body)
-        .child(footer)
-        .into_any_element()
+        .child(footer);
+
+    if !design.is_dark {
+        panel = panel.shadow(vec![design.drop_shadow(1.0, 2.0)]);
+    }
+
+    panel.into_any_element()
 }
 
 fn render_example_list(
@@ -317,9 +322,9 @@ fn render_example_list(
                 .w_full()
                 .min_w_0()
                 .px(px(8.0))
-                .py(px(6.0))
-                .gap(px(2.0))
-                .rounded(px(5.0))
+                .py(px(8.0))
+                .gap(px(4.0))
+                .rounded(px(8.0))
                 .border_1()
                 .border_color(design.stroke)
                 .bg(design.surface)
@@ -331,7 +336,7 @@ fn render_example_list(
                         .min_w_0()
                         .truncate()
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text)
                         .child(title),
                 )
@@ -366,14 +371,14 @@ fn render_examples_and_clear_row(
         .min_w_0()
         .h(px(28.0))
         .px(px(8.0))
-        .gap(px(5.0))
+        .gap(px(4.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .text_size(px(12.0))
         .cursor_pointer()
-        .child(Icon::new(IconName::Lightbulb).with_size(px(13.0)))
+        .child(Icon::new(IconName::Lightbulb).with_size(px(14.0)))
         .child(
             div()
                 .min_w_0()
@@ -386,7 +391,7 @@ fn render_examples_and_clear_row(
             } else {
                 IconName::ChevronDown
             })
-            .with_size(px(12.0)),
+            .with_size(px(14.0)),
         )
         .on_click(cx.listener(|this, _, _, cx| {
             this.graph_state.examples_open = !this.graph_state.examples_open;
@@ -395,10 +400,18 @@ fn render_examples_and_clear_row(
 
     if examples_open {
         examples_btn = examples_btn
-            .bg(design.accent_soft)
-            .border_color(design.accent_line)
-            .text_color(design.accent_text)
-            .font_weight(FontWeight::SEMIBOLD);
+            .bg(design.subtle)
+            .border_color(if design.is_hc {
+                design.accent_line
+            } else {
+                design.stroke2
+            })
+            .text_color(if design.is_hc {
+                design.accent_text
+            } else {
+                design.text
+            })
+            .font_weight(FontWeight::MEDIUM);
     } else {
         examples_btn = examples_btn
             .bg(design.surface)
@@ -423,7 +436,7 @@ fn render_examples_and_clear_row(
         .gap(px(4.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(design.stroke)
         .bg(design.surface)
@@ -437,7 +450,7 @@ fn render_examples_and_clear_row(
                 .border_color(design.danger_line)
                 .text_color(design.danger)
         })
-        .child(Icon::new(IconName::Delete).with_size(px(13.0)))
+        .child(Icon::new(IconName::Delete).with_size(px(14.0)))
         .child(m.graph.clear_all.as_str())
         .on_click(cx.listener(|this, _, window, cx| {
             let m = tr(cx);
@@ -480,7 +493,7 @@ fn render_mode_switch(
     let mut track = h_flex()
         .w_full()
         .p(px(2.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(design.seg)
         .gap(px(2.0));
     if design.is_hc {
@@ -496,8 +509,9 @@ fn render_mode_switch(
             .role(Role::Button)
             .aria_label(mode_label)
             .flex_1()
-            .h(px(24.0))
-            .rounded(px(4.0))
+            .h(px(28.0))
+            .px(px(4.0))
+            .rounded(px(6.0))
             .flex()
             .items_center()
             .justify_center()
@@ -542,11 +556,11 @@ fn render_mode_switch(
                 } else {
                     design.text
                 })
-                .font_weight(FontWeight::SEMIBOLD);
+                .font_weight(FontWeight::MEDIUM);
             if design.is_hc {
                 btn = btn.border_1().border_color(design.accent_line);
-            } else {
-                btn = btn.shadow(vec![design.drop_shadow(1.0, 3.0)]);
+            } else if !design.is_dark {
+                btn = btn.shadow(vec![design.drop_shadow(1.0, 2.0)]);
             }
         } else {
             btn = btn
@@ -594,7 +608,7 @@ fn render_curve_row(
         .flex_1()
         .min_w_0()
         .font_family(MATH_FONT)
-        .text_size(px(15.0))
+        .text_size(px(14.0))
         .truncate()
         .text_color(if has_error && curve.visible {
             design.danger
@@ -614,7 +628,7 @@ fn render_curve_row(
         .w(px(28.0))
         .h(px(28.0))
         .flex_shrink_0()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .flex()
         .items_center()
         .justify_center()
@@ -630,7 +644,7 @@ fn render_curve_row(
             } else {
                 IconName::EyeOff
             })
-            .with_size(px(15.0)),
+            .with_size(px(14.0)),
         );
 
     if eye_disabled {
@@ -660,12 +674,12 @@ fn render_curve_row(
         .id(("graph-curve-row", curve.id))
         .w_full()
         .min_w_0()
-        .min_h(px(42.0))
-        .pl(px(10.0))
+        .min_h(px(40.0))
+        .pl(px(8.0))
         .pr(px(4.0))
         .gap(px(8.0))
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| {
             if idx < this.graph_state.curves.len() {
@@ -675,7 +689,7 @@ fn render_curve_row(
         }));
 
     if is_selected {
-        row = row.bg(design.accent_soft);
+        row = row.bg(design.subtle);
         if design.is_hc {
             row = row.border_1().border_color(design.accent_line);
         }
@@ -695,7 +709,7 @@ fn render_curve_row(
             .w(px(24.0))
             .h(px(24.0))
             .flex_shrink_0()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .flex()
             .items_center()
             .justify_center()
@@ -703,7 +717,7 @@ fn render_curve_row(
             .cursor_pointer()
             .hover(move |style| style.bg(design.danger_soft).text_color(design.danger))
             .tooltip(move |window, cx| Tooltip::new(del_tip.clone()).build(window, cx))
-            .child(Icon::new(IconName::X).with_size(px(13.0)))
+            .child(Icon::new(IconName::X).with_size(px(14.0)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 if idx < this.graph_state.curves.len() {
@@ -743,13 +757,13 @@ fn render_line_swatch(
 
     let mut holder = h_flex()
         .id(("graph-curve-swatch", idx))
-        .w(px(18.0))
-        .h(px(18.0))
+        .w(px(20.0))
+        .h(px(20.0))
         .flex_shrink_0()
         .items_center()
         .justify_center()
         .gap(px(2.0))
-        .rounded(px(3.0))
+        .rounded(px(4.0))
         .cursor_pointer()
         .hover(move |style| style.bg(design.subtle))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -805,11 +819,11 @@ fn render_selected_expr_editor(
     let mut input_box = h_flex()
         .flex_1()
         .min_w_0()
-        .h(px(30.0))
-        .px(px(6.0))
+        .h(px(32.0))
+        .px(px(8.0))
         .items_center()
         .gap(px(4.0))
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .bg(design.surface)
         .border_1()
         .border_b_2();
@@ -825,7 +839,7 @@ fn render_selected_expr_editor(
             div()
                 .flex_shrink_0()
                 .font_family(MONO_FONT)
-                .text_size(px(11.5))
+                .text_size(px(12.0))
                 .text_color(design.text2)
                 .child(prefix),
         )
@@ -843,7 +857,7 @@ fn render_selected_expr_editor(
     v_flex()
         .w_full()
         .gap(px(4.0))
-        .pt(px(4.0))
+        .pt(px(8.0))
         .border_t_1()
         .border_color(design.stroke)
         .child(
@@ -853,10 +867,10 @@ fn render_selected_expr_editor(
                 .gap(px(8.0))
                 .child(
                     div()
-                        .w(px(14.0))
-                        .h(px(14.0))
+                        .w(px(16.0))
+                        .h(px(16.0))
                         .flex_shrink_0()
-                        .rounded(px(3.0))
+                        .rounded(px(4.0))
                         .bg(swatch_color),
                 )
                 .child(input_box),
@@ -864,7 +878,7 @@ fn render_selected_expr_editor(
         .when_some(error_message, |col, msg| {
             col.child(
                 div()
-                    .pl(px(22.0))
+                    .pl(px(24.0))
                     .text_size(px(12.0))
                     .line_height(px(16.0))
                     .text_color(design.danger)
@@ -875,7 +889,7 @@ fn render_selected_expr_editor(
             col.when_some(discontinuity_note, |inner, note| {
                 inner.child(
                     div()
-                        .pl(px(22.0))
+                        .pl(px(24.0))
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(design.text2)
@@ -885,9 +899,9 @@ fn render_selected_expr_editor(
             .when(discontinuity_note.is_none(), |inner| {
                 inner.child(
                     div()
-                        .pl(px(22.0))
-                        .text_size(px(11.0))
-                        .line_height(px(15.0))
+                        .pl(px(24.0))
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
                         .text_color(design.text3)
                         .child(mode.input_hint(m)),
                 )
@@ -910,18 +924,18 @@ fn render_add_curve_section(
             .id("graph-add-curve-disabled")
             .role(Role::Button)
             .aria_label(m.graph.max_curves_aria.as_str())
-            .h(px(30.0))
-            .px(px(10.0))
-            .gap(px(6.0))
+            .h(px(32.0))
+            .px(px(12.0))
+            .gap(px(8.0))
             .items_center()
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .border_1()
             .border_color(design.stroke)
             .bg(design.subtle)
             .text_color(design.text3)
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .cursor_not_allowed()
-            .child(Icon::new(IconName::Plus).with_size(px(15.0)))
+            .child(Icon::new(IconName::Plus).with_size(px(16.0)))
             .child(m.graph.add_function.as_str());
 
         col = col.child(btn);
@@ -940,16 +954,20 @@ fn render_add_curve_section(
             .role(Role::Button)
             .aria_label(m.graph.add_function_aria.as_str())
             .h(px(32.0))
-            .px(px(10.0))
+            .px(px(12.0))
             .gap(px(8.0))
             .items_center()
-            .rounded(px(4.0))
-            .text_color(design.accent_text)
-            .font_weight(FontWeight::SEMIBOLD)
+            .rounded(px(6.0))
+            .text_color(design.text)
+            .font_weight(FontWeight::MEDIUM)
             .text_size(px(13.0))
             .cursor_pointer()
             .hover(move |style| style.bg(design.hover))
-            .child(Icon::new(IconName::Plus).with_size(px(16.0)))
+            .child(
+                Icon::new(IconName::Plus)
+                    .with_size(px(16.0))
+                    .text_color(design.text2),
+            )
             .child(m.graph.add_function.as_str())
             .on_click(cx.listener(|this, _, window, cx| {
                 let visible_count = this.graph_state.curves.iter().filter(|c| c.visible).count();
@@ -999,22 +1017,23 @@ fn render_plot_from_equation_button(
         .aria_label(m.graph.plot_from_editor.as_str())
         .w_full()
         .h(px(32.0))
-        .px(px(10.0))
+        .px(px(8.0))
         .gap(px(8.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(design.stroke2)
         .bg(design.surface)
         .text_color(design.text)
-        .text_size(px(12.5))
+        .text_size(px(13.0))
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |style| style.bg(design.hover).border_color(design.hover_border()))
         .child(
             Icon::new(IconName::ChartSpline)
-                .with_size(px(15.0))
-                .text_color(design.accent_text),
+                .with_size(px(16.0))
+                .text_color(design.text2),
         )
         .child(
             div()
@@ -1097,11 +1116,11 @@ fn render_right_panel(
         .bg(design.paper)
         .border_1()
         .border_color(design.stroke)
-        .rounded(px(6.0))
+        .rounded(px(12.0))
         .overflow_hidden();
 
-    if !design.is_hc {
-        panel = panel.shadow(vec![design.drop_shadow(1.0, 4.0)]);
+    if !design.is_dark {
+        panel = panel.shadow(vec![design.drop_shadow(1.0, 2.0)]);
     }
 
     panel = panel
@@ -1111,7 +1130,7 @@ fn render_right_panel(
                 h_flex()
                     .w_full()
                     .px(px(12.0))
-                    .py(px(6.0))
+                    .py(px(8.0))
                     .gap(px(8.0))
                     .items_center()
                     .bg(design.danger_soft)
@@ -1168,7 +1187,7 @@ fn render_plot_toolbar(
         .min_h(px(40.0))
         .px(px(12.0))
         .py(px(4.0))
-        .gap(px(10.0))
+        .gap(px(12.0))
         .items_center()
         .border_b_1()
         .border_color(design.stroke)
@@ -1194,7 +1213,7 @@ fn render_plot_toolbar(
         .child(
             h_flex()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(4.0))
                 .child(render_toolbar_toggle(
                     "graph-toggle-grid",
                     IconName::Grid2x2,
@@ -1267,7 +1286,7 @@ fn render_domain_pair(
 
     h_flex()
         .items_center()
-        .gap(px(5.0))
+        .gap(px(4.0))
         .child(
             div()
                 .font_family(MATH_FONT)
@@ -1298,11 +1317,11 @@ fn domain_input_box(
     design: Design,
 ) -> AnyElement {
     let mut box_el = h_flex()
-        .w(px(52.0))
-        .h(px(26.0))
-        .px(px(5.0))
+        .w(px(60.0))
+        .h(px(28.0))
+        .px(px(4.0))
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .bg(design.surface)
         .border_1();
 
@@ -1341,20 +1360,29 @@ fn render_toolbar_toggle(
         .w(px(28.0))
         .h(px(28.0))
         .flex_shrink_0()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(Icon::new(icon).with_size(px(15.0)))
+        .child(Icon::new(icon).with_size(px(16.0)))
         .on_click(on_click);
 
     if active {
-        btn = btn.bg(design.accent_soft).text_color(design.accent_text);
-        if design.is_hc {
-            btn = btn.border_1().border_color(design.accent_line);
-        }
+        btn = btn
+            .bg(design.subtle)
+            .border_1()
+            .border_color(if design.is_hc {
+                design.accent_line
+            } else {
+                design.stroke2
+            })
+            .text_color(if design.is_hc {
+                design.accent_text
+            } else {
+                design.text
+            });
     } else {
         btn = btn
             .border_1()
@@ -1384,15 +1412,15 @@ fn render_overflow_banner(
     h_flex()
         .mx(px(12.0))
         .mt(px(8.0))
-        .p(px(10.0))
-        .gap(px(10.0))
+        .p(px(12.0))
+        .gap(px(8.0))
         .items_start()
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(design.warn_bg)
         .border_1()
         .border_color(design.warn_line)
         .child(
-            div().pt(px(2.0)).flex_shrink_0().child(
+            h_flex().h(px(20.0)).items_center().flex_shrink_0().child(
                 Icon::new(IconName::TriangleAlert)
                     .with_size(px(16.0))
                     .text_color(design.warn),
@@ -1402,10 +1430,10 @@ fn render_overflow_banner(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.0))
+                .gap(px(4.0))
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_size(px(13.0))
                         .text_color(design.text)
                         .child(m.graph.warn_overflow_title.as_str()),
@@ -1427,9 +1455,9 @@ fn render_overflow_banner(
                         .id("graph-autofit-y")
                         .role(Role::Button)
                         .aria_label(m.graph.btn_auto_fit_y.as_str())
-                        .h(px(26.0))
-                        .px(px(10.0))
-                        .rounded(px(4.0))
+                        .h(px(28.0))
+                        .px(px(12.0))
+                        .rounded(px(6.0))
                         .border_1()
                         .border_color(design.stroke2)
                         .bg(design.surface)
@@ -1437,6 +1465,7 @@ fn render_overflow_banner(
                         .items_center()
                         .justify_center()
                         .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text)
                         .cursor_pointer()
                         .hover(move |style| {
@@ -1457,7 +1486,7 @@ fn render_overflow_banner(
                         .aria_label(m.graph.dismiss_warning.as_str())
                         .w(px(24.0))
                         .h(px(24.0))
-                        .rounded(px(4.0))
+                        .rounded(px(6.0))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1467,7 +1496,7 @@ fn render_overflow_banner(
                         .tooltip(move |window, cx| {
                             Tooltip::new(dismiss_tip.clone()).build(window, cx)
                         })
-                        .child(Icon::new(IconName::X).with_size(px(13.0)))
+                        .child(Icon::new(IconName::X).with_size(px(14.0)))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.graph_state.error_banner_dismissed = true;
                             cx.notify();
@@ -1635,31 +1664,31 @@ fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspac
         .max_w(px(360.0))
         .w_full()
         .p(px(16.0))
-        .gap(px(10.0))
+        .gap(px(12.0))
         .items_center()
-        .rounded(px(8.0))
+        .rounded(px(12.0))
         .bg(design.surface)
         .border_1()
         .border_color(design.stroke);
 
-    if !design.is_hc {
-        card = card.shadow(vec![design.drop_shadow(2.0, 12.0)]);
+    if !design.is_dark {
+        card = card.shadow(vec![design.drop_shadow(2.0, 8.0)]);
     }
 
     card = card
         .child(
             div()
-                .w(px(34.0))
-                .h(px(34.0))
+                .w(px(36.0))
+                .h(px(36.0))
                 .rounded(px(8.0))
-                .bg(design.accent_soft)
+                .bg(design.subtle)
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(
                     Icon::new(IconName::ChartSpline)
-                        .with_size(px(18.0))
-                        .text_color(design.accent_text),
+                        .with_size(px(16.0))
+                        .text_color(design.text2),
                 ),
         )
         .child(
@@ -1670,7 +1699,7 @@ fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspac
                 .child(
                     div()
                         .text_size(px(14.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text)
                         .child(m.graph.empty_canvas_title.as_str()),
                 )
@@ -1678,7 +1707,7 @@ fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspac
                     div()
                         .text_center()
                         .text_size(px(12.0))
-                        .line_height(px(17.0))
+                        .line_height(px(16.0))
                         .text_color(design.text2)
                         .child(m.graph.empty_canvas_desc.as_str()),
                 ),
@@ -1688,7 +1717,7 @@ fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspac
                 .w_full()
                 .flex_wrap()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .children(
                     GRAPH_EXAMPLES
                         .iter()
@@ -1702,10 +1731,10 @@ fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspac
                                 .role(Role::Button)
                                 .aria_label(title)
                                 .h(px(28.0))
-                                .px(px(10.0))
+                                .px(px(12.0))
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(14.0))
+                                .rounded(px(6.0))
                                 .border_1()
                                 .border_color(design.stroke2)
                                 .bg(design.paper)
@@ -1714,10 +1743,7 @@ fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspac
                                 .text_color(design.text)
                                 .cursor_pointer()
                                 .hover(move |style| {
-                                    style
-                                        .bg(design.accent_soft)
-                                        .border_color(design.accent_line)
-                                        .text_color(design.accent_text)
+                                    style.bg(design.hover).border_color(design.hover_border())
                                 })
                                 .child(title)
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1950,7 +1976,7 @@ fn paint_graph_scene(
                 11.0,
                 text2_hsla,
                 None,
-                false,
+                PlotFont::Mono,
                 TextAlign::Left,
                 window,
                 cx,
@@ -2072,7 +2098,7 @@ fn paint_graph_scene(
             11.0,
             tick_color,
             Some(40.0),
-            false,
+            PlotFont::Mono,
             TextAlign::Center,
             window,
             cx,
@@ -2091,7 +2117,7 @@ fn paint_graph_scene(
             11.0,
             tick_color,
             Some(33.0),
-            false,
+            PlotFont::Mono,
             TextAlign::Right,
             window,
             cx,
@@ -2119,7 +2145,7 @@ fn paint_graph_scene(
         14.0,
         tick_color,
         Some(24.0),
-        true,
+        PlotFont::MathItalic,
         TextAlign::Right,
         window,
         cx,
@@ -2133,7 +2159,7 @@ fn paint_graph_scene(
         14.0,
         tick_color,
         Some(24.0),
-        true,
+        PlotFont::MathItalic,
         TextAlign::Left,
         window,
         cx,
@@ -2242,7 +2268,7 @@ fn paint_hover_tooltip(
     };
     window.paint_quad(quad(
         card_bounds,
-        Corners::all(px(6.0)),
+        Corners::all(px(8.0)),
         design.surface,
         Edges::all(px(1.0)),
         design.stroke,
@@ -2252,22 +2278,22 @@ fn paint_hover_tooltip(
     let text_hsla: Hsla = design.text.into();
     paint_text(
         line1,
-        point(px(card_x + 10.0), px(card_y + 6.0)),
+        point(px(card_x + 12.0), px(card_y + 6.0)),
         12.0,
         text_hsla,
-        Some(card_w - 20.0),
-        false,
+        Some(card_w - 24.0),
+        PlotFont::Mono,
         TextAlign::Left,
         window,
         cx,
     );
     paint_text(
         line2,
-        point(px(card_x + 10.0), px(card_y + 23.0)),
+        point(px(card_x + 12.0), px(card_y + 23.0)),
         12.0,
         text_hsla,
-        Some(card_w - 20.0),
-        false,
+        Some(card_w - 24.0),
+        PlotFont::Mono,
         TextAlign::Left,
         window,
         cx,
@@ -2321,6 +2347,12 @@ fn paint_circle(
     ));
 }
 
+#[derive(Clone, Copy)]
+enum PlotFont {
+    Mono,
+    MathItalic,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_text(
     text: &str,
@@ -2328,15 +2360,20 @@ fn paint_text(
     font_size: f32,
     color: Hsla,
     align_width: Option<f32>,
-    math_italic: bool,
+    plot_font: PlotFont,
     align: TextAlign,
     window: &mut Window,
     cx: &mut App,
 ) {
     let mut font = window.text_style().font();
-    if math_italic {
-        font.family = MATH_FONT.into();
-        font.style = FontStyle::Italic;
+    match plot_font {
+        PlotFont::Mono => {
+            font.family = MONO_FONT.into();
+        }
+        PlotFont::MathItalic => {
+            font.family = MATH_FONT.into();
+            font.style = FontStyle::Italic;
+        }
     }
     let label_str: SharedString = text.to_owned().into();
     let run = TextRun {
