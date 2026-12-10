@@ -60,6 +60,7 @@ pub fn run_app(services: Arc<AppServices>) {
                 let initial_mode = design::Design::current_mode(cx);
                 cx.set_global(design::AppThemeMode(initial_mode));
                 design::Design::apply(cx);
+                #[cfg(target_os = "macos")]
                 window.set_native_titlebar_visibility(false);
                 cx.new(|cx| EquationWorkspace::new(services, window, cx))
             })
