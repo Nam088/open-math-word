@@ -1,5 +1,6 @@
 use openmath_domain::{
-    DelimiterKind, DomainError, MathNode, MatrixKind, NaryOperator, TextStyle,
+    ColumnAlign, DelimiterKind, DomainError, EnclosureKind, MathNode, MatrixKind, NaryOperator,
+    StackPosition, TextStyle,
 };
 
 /// Parses a LaTeX math string into a structured `MathNode` AST.
@@ -65,7 +66,9 @@ impl<'a> Parser<'a> {
                 break;
             }
             let atom = self.parse_atom_with_scripts(stop)?;
-            items.push(atom);
+            if !matches!(&atom, MathNode::Row(inner) if inner.is_empty()) {
+                items.push(atom);
+            }
         }
         Ok(items)
     }
@@ -85,6 +88,8 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_atom_with_scripts(&mut self, stop: StopCondition) -> Result<MathNode, DomainError> {
+        self.skip_ws();
+        let was_brace_group = self.peek_char() == Some('{');
         let base = self.parse_atom()?;
         self.skip_limits_modifiers();
 
@@ -105,12 +110,13 @@ impl<'a> Parser<'a> {
             }
         }
 
-        if let MathNode::Nary {
-            operator,
-            lower,
-            upper,
-            ..
-        } = base
+        if !was_brace_group
+            && let MathNode::Nary {
+                operator,
+                lower,
+                upper,
+                ..
+            } = base
         {
             let body = self.parse_nary_body(stop)?;
             return Ok(MathNode::Nary {
@@ -171,6 +177,9 @@ impl<'a> Parser<'a> {
             }
 
             let atom = self.parse_atom_with_scripts(stop)?;
+            if matches!(&atom, MathNode::Row(inner) if inner.is_empty()) {
+                continue;
+            }
             if let MathNode::Operator(op) = &atom {
                 match op.as_str() {
                     "(" | "[" => paren_depth += 1,
@@ -335,7 +344,10 @@ impl<'a> Parser<'a> {
                 '$' => "$",
                 '#' => "#",
                 '_' => "_",
-                ' ' | ',' | ';' | ':' => "\u{2009}",
+                ' ' => "\u{00A0}",
+                ',' => "\u{2009}",
+                ':' => "\u{205F}",
+                ';' => "\u{2004}",
                 '\\' => "\\\\",
                 _ => return Ok(MathNode::Operator(first.to_string())),
             };
@@ -362,15 +374,21 @@ impl<'a> Parser<'a> {
             "textit" => self.parse_styled_text(TextStyle::Italic),
             "mathbb" => self.parse_mathbb(),
             "ce" => Ok(MathNode::Chemistry(self.read_raw_brace_text()?)),
-            "vec" | "overrightarrow" | "hat" | "widehat" | "bar" | "tilde" | "widetilde"
-            | "dot" | "ddot" | "overline" | "underline" => self.parse_accent(name),
+            "boxed" => self.parse_simple_enclosure(EnclosureKind::Boxed),
+            "cancel" => self.parse_simple_enclosure(EnclosureKind::Cancel),
+            "overbrace" => self.parse_braced_enclosure(EnclosureKind::Overbrace, '^'),
+            "underbrace" => self.parse_braced_enclosure(EnclosureKind::Underbrace, '_'),
+            "overset" => self.parse_stacked(StackPosition::Over),
+            "underset" => self.parse_stacked(StackPosition::Under),
+            "substack" => self.parse_substack(cmd_pos),
+            "pmod" => self.parse_pmod(),
+            "vec" | "overrightarrow" | "overleftarrow" | "hat" | "widehat" | "bar" | "tilde"
+            | "widetilde" | "dot" | "ddot" | "overline" | "underline" => self.parse_accent(name),
             "left" => self.parse_delimited_group(cmd_pos),
             "begin" => self.parse_environment(cmd_pos),
             "limits" | "nolimits" => Ok(MathNode::Row(Vec::new())),
-            "int" | "iint" | "oint" | "sum" | "prod" | "coprod" | "bigcup" | "bigcap" => {
-                Ok(build_nary_node(name))
-            }
-            "iiint" => Ok(MathNode::Operator("∭".to_string())),
+            "int" | "iint" | "iiint" | "oint" | "oiint" | "sum" | "prod" | "coprod" | "bigcup"
+            | "bigcap" | "bigoplus" => Ok(build_nary_node(name)),
             _ => Ok(map_symbol_command(name)),
         }
     }
@@ -407,6 +425,83 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_simple_enclosure(&mut self, kind: EnclosureKind) -> Result<MathNode, DomainError> {
+        let body = self.parse_script_arg()?;
+        Ok(MathNode::Enclosure {
+            kind,
+            body: Box::new(body),
+            label: None,
+        })
+    }
+
+    fn parse_braced_enclosure(
+        &mut self,
+        kind: EnclosureKind,
+        script_marker: char,
+    ) -> Result<MathNode, DomainError> {
+        let body = self.parse_script_arg()?;
+        self.skip_ws();
+        let label = if self.peek_char() == Some(script_marker) {
+            self.advance_char();
+            Some(Box::new(self.parse_script_arg()?))
+        } else {
+            None
+        };
+        Ok(MathNode::Enclosure {
+            kind,
+            body: Box::new(body),
+            label,
+        })
+    }
+
+    fn parse_stacked(&mut self, position: StackPosition) -> Result<MathNode, DomainError> {
+        let annotation = self.parse_script_arg()?;
+        let base = self.parse_script_arg()?;
+        Ok(MathNode::Stacked {
+            base: Box::new(base),
+            annotation: Box::new(annotation),
+            position,
+        })
+    }
+
+    fn parse_substack(&mut self, start_pos: usize) -> Result<MathNode, DomainError> {
+        let raw = self.read_raw_brace_text()?;
+        let mut rows = Vec::new();
+        for part in raw.split("\\\\") {
+            let mut sub_parser = Parser::new(part);
+            let nodes = sub_parser.parse_sequence(StopCondition::Eof).map_err(|e| {
+                if let DomainError::SyntaxError { message, .. } = e {
+                    DomainError::SyntaxError {
+                        position: start_pos,
+                        message,
+                    }
+                } else {
+                    e
+                }
+            })?;
+            rows.push(vec![collapse_row(nodes)]);
+        }
+        Ok(MathNode::Matrix {
+            kind: MatrixKind::Plain,
+            rows,
+        })
+    }
+
+    fn parse_pmod(&mut self) -> Result<MathNode, DomainError> {
+        let arg = self.parse_script_arg()?;
+        Ok(MathNode::Delimiter {
+            left: DelimiterKind::ParenOpen,
+            right: DelimiterKind::ParenClose,
+            body: Box::new(MathNode::Row(vec![
+                MathNode::Text {
+                    content: "mod ".to_string(),
+                    style: TextStyle::Normal,
+                },
+                arg,
+            ])),
+        })
+    }
+
     fn parse_styled_text(&mut self, style: TextStyle) -> Result<MathNode, DomainError> {
         let content = self.read_raw_brace_text()?;
         Ok(MathNode::Text { content, style })
@@ -426,6 +521,9 @@ impl<'a> Parser<'a> {
 
     fn parse_mathbb(&mut self) -> Result<MathNode, DomainError> {
         let content = self.read_raw_brace_text()?;
+        if content.trim().is_empty() {
+            return Ok(MathNode::Identifier("\\mathbb{}".to_string()));
+        }
         let mapped: String = content.chars().map(to_blackboard_bold).collect();
         Ok(MathNode::Identifier(mapped))
     }
@@ -434,6 +532,7 @@ impl<'a> Parser<'a> {
         let base = self.parse_script_arg()?;
         let symbol = match name {
             "vec" | "overrightarrow" => "\u{20D7}",
+            "overleftarrow" => "\u{20D6}",
             "hat" | "widehat" => "\u{0302}",
             "tilde" | "widetilde" => "\u{0303}",
             "dot" => "\u{0307}",
@@ -489,6 +588,22 @@ impl<'a> Parser<'a> {
             self.pos += "\\rangle".len();
             return Ok(DelimiterKind::AngleClose);
         }
+        if self.rest().starts_with("\\lfloor") {
+            self.pos += "\\lfloor".len();
+            return Ok(DelimiterKind::FloorOpen);
+        }
+        if self.rest().starts_with("\\rfloor") {
+            self.pos += "\\rfloor".len();
+            return Ok(DelimiterKind::FloorClose);
+        }
+        if self.rest().starts_with("\\lceil") {
+            self.pos += "\\lceil".len();
+            return Ok(DelimiterKind::CeilOpen);
+        }
+        if self.rest().starts_with("\\rceil") {
+            self.pos += "\\rceil".len();
+            return Ok(DelimiterKind::CeilClose);
+        }
         match self.advance_char() {
             Some('(') => Ok(DelimiterKind::ParenOpen),
             Some(')') => Ok(DelimiterKind::ParenClose),
@@ -505,6 +620,9 @@ impl<'a> Parser<'a> {
 
     fn parse_environment(&mut self, start_pos: usize) -> Result<MathNode, DomainError> {
         let env_name = self.read_raw_brace_text()?;
+        if env_name == "array" {
+            return self.parse_array_environment(start_pos);
+        }
         let kind = match env_name.as_str() {
             "matrix" | "aligned" | "align" | "align*" | "gathered" => MatrixKind::Plain,
             "pmatrix" => MatrixKind::Parentheses,
@@ -520,6 +638,30 @@ impl<'a> Parser<'a> {
             }
         };
 
+        let rows = self.parse_table_rows(&env_name, start_pos)?;
+        Ok(MathNode::Matrix { kind, rows })
+    }
+
+    fn parse_array_environment(&mut self, start_pos: usize) -> Result<MathNode, DomainError> {
+        let spec = self.read_raw_brace_text()?;
+        let alignments: Vec<ColumnAlign> = spec
+            .chars()
+            .filter_map(|ch| match ch {
+                'l' => Some(ColumnAlign::Left),
+                'c' => Some(ColumnAlign::Center),
+                'r' => Some(ColumnAlign::Right),
+                _ => None,
+            })
+            .collect();
+        let rows = self.parse_table_rows("array", start_pos)?;
+        Ok(MathNode::AlignedArray { alignments, rows })
+    }
+
+    fn parse_table_rows(
+        &mut self,
+        env_name: &str,
+        start_pos: usize,
+    ) -> Result<Vec<Vec<MathNode>>, DomainError> {
         let mut rows = Vec::new();
         let mut current_row = Vec::new();
         loop {
@@ -530,16 +672,23 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             } else if self.rest().starts_with("\\\\") {
                 self.pos += 2;
+                let row_was_all_empty = current_row
+                    .iter()
+                    .all(|cell| matches!(cell, MathNode::Row(items) if items.is_empty()));
+                let col_count = current_row.len().max(1);
                 rows.push(current_row);
                 current_row = Vec::new();
                 self.skip_ws();
                 if self.rest().starts_with("\\end{") {
-                    self.consume_end_environment(&env_name, start_pos)?;
+                    if row_was_all_empty {
+                        rows.push(vec![MathNode::Row(Vec::new()); col_count]);
+                    }
+                    self.consume_end_environment(env_name, start_pos)?;
                     break;
                 }
             } else if self.rest().starts_with("\\end{") {
                 rows.push(current_row);
-                self.consume_end_environment(&env_name, start_pos)?;
+                self.consume_end_environment(env_name, start_pos)?;
                 break;
             } else {
                 return Err(DomainError::SyntaxError {
@@ -548,8 +697,7 @@ impl<'a> Parser<'a> {
                 });
             }
         }
-
-        Ok(MathNode::Matrix { kind, rows })
+        Ok(rows)
     }
 
     fn consume_end_environment(
@@ -655,11 +803,14 @@ fn build_nary_node(name: &str) -> MathNode {
     let operator = match name {
         "int" => NaryOperator::Integral,
         "iint" => NaryOperator::DoubleIntegral,
+        "iiint" => NaryOperator::TripleIntegral,
         "oint" => NaryOperator::ContourIntegral,
+        "oiint" => NaryOperator::SurfaceIntegral,
         "sum" => NaryOperator::Sum,
         "prod" => NaryOperator::Product,
         "coprod" => NaryOperator::Coproduct,
         "bigcup" => NaryOperator::Union,
+        "bigoplus" => NaryOperator::DirectSum,
         _ => NaryOperator::Intersection,
     };
     MathNode::Nary {
@@ -700,8 +851,11 @@ fn map_symbol_command(name: &str) -> MathNode {
         "nu" => id("ν"),
         "xi" => id("ξ"),
         "pi" => id("π"),
+        "varpi" => id("ϖ"),
         "rho" => id("ρ"),
+        "varrho" => id("ϱ"),
         "sigma" => id("σ"),
+        "varsigma" => id("ς"),
         "tau" => id("τ"),
         "upsilon" => id("υ"),
         "phi" | "varphi" => id("φ"),
@@ -716,6 +870,7 @@ fn map_symbol_command(name: &str) -> MathNode {
         "Xi" => id("Ξ"),
         "Pi" => id("Π"),
         "Sigma" => id("Σ"),
+        "Upsilon" => id("Υ"),
         "Phi" => id("Φ"),
         "Psi" => id("Ψ"),
         "Omega" => id("Ω"),
@@ -725,12 +880,19 @@ fn map_symbol_command(name: &str) -> MathNode {
         "div" => op("÷"),
         "pm" => op("±"),
         "mp" => op("∓"),
+        "ast" => op("∗"),
+        "star" => op("⋆"),
+        "oplus" => op("⊕"),
+        "otimes" => op("⊗"),
+        "odot" => op("⊙"),
+        "bullet" => op("•"),
         "le" | "leq" => op("≤"),
         "ge" | "geq" => op("≥"),
         "ne" | "neq" => op("≠"),
         "approx" => op("≈"),
         "equiv" => op("≡"),
         "sim" => op("∼"),
+        "simeq" => op("≃"),
         "cong" => op("≅"),
         "propto" => op("∝"),
         "to" | "rightarrow" => op("→"),
@@ -755,6 +917,11 @@ fn map_symbol_command(name: &str) -> MathNode {
         "emptyset" | "varnothing" => id("∅"),
         "forall" => op("∀"),
         "exists" => op("∃"),
+        "nexists" => op("∄"),
+        "neg" | "lnot" => op("¬"),
+        "land" | "wedge" => op("∧"),
+        "lor" | "vee" => op("∨"),
+        "top" => op("⊤"),
         "therefore" => op("∴"),
         "because" => op("∵"),
         "partial" => op("∂"),
@@ -762,12 +929,26 @@ fn map_symbol_command(name: &str) -> MathNode {
         "infty" => id("∞"),
         "hbar" => id("ℏ"),
         "ell" => id("ℓ"),
+        "aleph" => id("ℵ"),
+        "Re" => id("ℜ"),
+        "Im" => id("ℑ"),
+        "prime" => op("′"),
         "degree" => op("°"),
         "circ" => op("∘"),
         "triangle" => op("△"),
+        "square" => op("□"),
+        "diamond" => op("◇"),
         "angle" => op("∠"),
-        "perp" => op("⊥"),
+        "measuredangle" => op("∡"),
+        "sphericalangle" => op("∢"),
+        "bot" | "perp" => op("⊥"),
         "parallel" => op("∥"),
+        "lfloor" => op("⌊"),
+        "rfloor" => op("⌋"),
+        "lceil" => op("⌈"),
+        "rceil" => op("⌉"),
+        "langle" => op("⟨"),
+        "rangle" => op("⟩"),
         "ldots" | "dots" => op("…"),
         "cdots" => op("⋯"),
         "vdots" => op("⋮"),
@@ -876,7 +1057,6 @@ mod tests {
     #[test]
     fn parses_new_symbols_and_accents() -> Result<(), DomainError> {
         let expected_ops = [
-            ("\\iiint", "∭"),
             ("\\iff", "⟺"),
             ("\\implies", "⟹"),
             ("\\impliedby", "⟸"),
@@ -897,6 +1077,22 @@ mod tests {
         ];
         for (latex, sym) in expected_ops {
             assert_eq!(parse_latex_ast(latex)?, MathNode::Operator(sym.to_string()));
+        }
+
+        for (latex, expected_op) in [
+            ("\\iiint", NaryOperator::TripleIntegral),
+            ("\\oiint", NaryOperator::SurfaceIntegral),
+            ("\\bigoplus", NaryOperator::DirectSum),
+        ] {
+            assert_eq!(
+                parse_latex_ast(latex)?,
+                MathNode::Nary {
+                    operator: expected_op,
+                    lower: None,
+                    upper: None,
+                    body: Box::new(MathNode::Row(Vec::new())),
+                }
+            );
         }
 
         assert_eq!(
@@ -960,6 +1156,131 @@ mod tests {
         assert!(matches!(sum_items[0], MathNode::Nary { .. }));
         assert_eq!(sum_items[1], MathNode::Operator("+".to_string()));
         assert_eq!(sum_items[2], MathNode::Identifier("C".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn parses_enclosures_stacked_and_array_constructs() -> Result<(), DomainError> {
+        let boxed = parse_latex_ast("\\boxed{E = mc^2}")?;
+        assert!(matches!(
+            boxed,
+            MathNode::Enclosure {
+                kind: EnclosureKind::Boxed,
+                ..
+            }
+        ));
+
+        let cancel = parse_latex_ast("\\cancel{x}")?;
+        assert!(matches!(
+            cancel,
+            MathNode::Enclosure {
+                kind: EnclosureKind::Cancel,
+                ..
+            }
+        ));
+
+        let underbrace = parse_latex_ast("\\underbrace{a + b}_{n}")?;
+        assert!(matches!(
+            underbrace,
+            MathNode::Enclosure {
+                kind: EnclosureKind::Underbrace,
+                label: Some(_),
+                ..
+            }
+        ));
+
+        let overset = parse_latex_ast("\\overset{def}{=}")?;
+        assert!(matches!(
+            overset,
+            MathNode::Stacked {
+                position: StackPosition::Over,
+                ..
+            }
+        ));
+
+        let arr = parse_latex_ast("\\begin{array}{lcr} a & b & c \\\\ 1 & 2 & 3 \\end{array}")?;
+        match arr {
+            MathNode::AlignedArray { alignments, rows } => {
+                assert_eq!(
+                    alignments,
+                    vec![ColumnAlign::Left, ColumnAlign::Center, ColumnAlign::Right]
+                );
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0].len(), 3);
+            }
+            other => panic!("expected AlignedArray, got {other:?}"),
+        }
+
+        let sub = parse_latex_ast("\\sum_{\\substack{i=1 \\\\ i \\neq j}} a_i")?;
+        assert!(matches!(sub, MathNode::Nary { .. }));
+
+        let pmod = parse_latex_ast("a \\equiv b \\pmod{n}")?;
+        assert!(matches!(pmod, MathNode::Row(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn parses_distinct_spacing_commands_and_empty_slots() -> Result<(), DomainError> {
+        let spacing = [
+            ("\\,", "\u{2009}"),
+            ("\\:", "\u{205F}"),
+            ("\\;", "\u{2004}"),
+            ("\\ ", "\u{00A0}"),
+            ("\\quad", "\u{2001}"),
+            ("\\qquad", "\u{2001}\u{2001}"),
+        ];
+        for (latex, expected) in spacing {
+            assert_eq!(
+                parse_latex_ast(latex)?,
+                MathNode::Operator(expected.to_string()),
+                "spacing mismatch for {latex}"
+            );
+        }
+
+        let empty_frac = parse_latex_ast("\\frac{}{2}")?;
+        assert_eq!(
+            empty_frac,
+            MathNode::Fraction {
+                numerator: Box::new(MathNode::Row(Vec::new())),
+                denominator: Box::new(MathNode::Number("2".to_string())),
+                show_bar: true,
+            }
+        );
+
+        let empty_cases = parse_latex_ast("\\begin{cases}  \\\\  \\end{cases}")?;
+        assert_eq!(
+            empty_cases,
+            MathNode::Matrix {
+                kind: MatrixKind::Cases,
+                rows: vec![
+                    vec![MathNode::Row(Vec::new())],
+                    vec![MathNode::Row(Vec::new())],
+                ],
+            }
+        );
+
+        let trailing_break = parse_latex_ast("\\begin{pmatrix} a & b \\\\ c & d \\\\ \\end{pmatrix}")?;
+        match trailing_break {
+            MathNode::Matrix { kind, rows } => {
+                assert_eq!(kind, MatrixKind::Parentheses);
+                assert_eq!(rows.len(), 2);
+            }
+            other => panic!("expected Matrix, got {other:?}"),
+        }
+
+        let grouped_empty_nary = parse_latex_ast("{\\int_{0}^{1}} x")?;
+        assert_eq!(
+            grouped_empty_nary,
+            MathNode::Row(vec![
+                MathNode::Nary {
+                    operator: NaryOperator::Integral,
+                    lower: Some(Box::new(MathNode::Number("0".to_string()))),
+                    upper: Some(Box::new(MathNode::Number("1".to_string()))),
+                    body: Box::new(MathNode::Row(Vec::new())),
+                },
+                MathNode::Identifier("x".to_string()),
+            ])
+        );
         Ok(())
     }
 }

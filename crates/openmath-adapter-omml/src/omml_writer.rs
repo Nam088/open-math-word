@@ -2,15 +2,19 @@ use std::io::Cursor;
 
 use openmath_app::{AppError, OmmlCodecPort};
 use openmath_domain::{
-    DelimiterKind, InsertMode, LatexSource, MathNode, MatrixKind, NaryOperator, OmmlPayload,
-    TextStyle,
+    ColumnAlign, EnclosureKind, ExportOptions, InsertMode, LatexSource, MathNode, MatrixKind,
+    NaryOperator, OmmlPayload, StackPosition, TextStyle,
 };
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
 use crate::chemistry::{ChemToken, parse_chemistry};
+use crate::latex_writer::ast_to_latex;
 use crate::mathml_writer::ast_to_mathml;
 use crate::parser::parse_latex_ast;
+use crate::reverse_codec::omml_or_mathml_to_latex;
+use crate::svg_exporter::{ast_to_svg, svg_to_png_bytes};
+use crate::vni::normalize_vni_in_latex;
 
 const OMML_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -48,6 +52,30 @@ impl OmmlCodecPort for QuickXmlOmmlCodec {
     fn latex_to_mathml(&self, src: &LatexSource) -> Result<String, AppError> {
         let ast = parse_latex_ast(src.as_str())?;
         ast_to_mathml(&ast)
+    }
+
+    fn omml_or_mathml_to_latex(&self, markup: &str) -> Result<LatexSource, AppError> {
+        let raw_latex = omml_or_mathml_to_latex(markup)?;
+        Ok(LatexSource::parse(&raw_latex)?)
+    }
+
+    fn ast_to_latex(&self, node: &MathNode) -> Result<LatexSource, AppError> {
+        let raw = ast_to_latex(node);
+        Ok(LatexSource::parse(&raw)?)
+    }
+
+    fn latex_to_svg(&self, src: &LatexSource, opts: &ExportOptions) -> Result<String, AppError> {
+        let ast = parse_latex_ast(src.as_str())?;
+        Ok(ast_to_svg(&ast, opts))
+    }
+
+    fn latex_to_png(&self, src: &LatexSource, opts: &ExportOptions) -> Result<Vec<u8>, AppError> {
+        let svg = self.latex_to_svg(src, opts)?;
+        svg_to_png_bytes(&svg, opts.dpi)
+    }
+
+    fn normalize_vni_latex(&self, raw_latex: &str) -> String {
+        normalize_vni_in_latex(raw_latex)
     }
 }
 
@@ -133,7 +161,13 @@ fn write_node(
             }
             Ok(())
         }
-        MathNode::Identifier(text) => write_math_run(w, text, half_pts, false),
+        MathNode::Identifier(text) => {
+            if text == "\\mathbb{}" {
+                Ok(())
+            } else {
+                write_math_run(w, text, half_pts, false)
+            }
+        }
         MathNode::Number(num) | MathNode::Operator(num) => write_math_run(w, num, half_pts, true),
         MathNode::Text { content, style } => write_plain_text_run(w, content, *style, half_pts),
         MathNode::Chemistry(expr) => write_chemistry(w, expr, half_pts),
@@ -187,13 +221,128 @@ fn write_node(
         MathNode::Matrix { kind, rows } => write_matrix(w, *kind, rows, half_pts),
         MathNode::Delimiter { left, right, body } => write_tag(w, "m:d", |w| {
             write_tag(w, "m:dPr", |w| {
-                write_val_tag(w, "m:begChr", delim_str(*left))?;
-                write_val_tag(w, "m:endChr", delim_str(*right))
+                write_val_tag(w, "m:begChr", left.as_str())?;
+                write_val_tag(w, "m:endChr", right.as_str())
             })?;
             write_tag(w, "m:e", |w| write_node(w, body, half_pts))
         }),
         MathNode::Accent { symbol, base } => write_accent(w, symbol, base, half_pts),
+        MathNode::Enclosure { kind, body, label } => {
+            write_enclosure(w, *kind, body, label.as_deref(), half_pts)
+        }
+        MathNode::Stacked {
+            base,
+            annotation,
+            position,
+        } => write_stacked(w, base, annotation, *position, half_pts),
+        MathNode::AlignedArray { alignments, rows } => {
+            write_aligned_array(w, alignments, rows, half_pts)
+        }
     }
+}
+
+fn write_enclosure(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    kind: EnclosureKind,
+    body: &MathNode,
+    label: Option<&MathNode>,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    match kind {
+        EnclosureKind::Boxed => write_tag(w, "m:borderBox", |w| {
+            write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+        }),
+        EnclosureKind::Cancel => write_tag(w, "m:borderBox", |w| {
+            write_tag(w, "m:borderBoxPr", |w| {
+                write_val_tag(w, "m:hideTop", "1")?;
+                write_val_tag(w, "m:hideBot", "1")?;
+                write_val_tag(w, "m:hideLeft", "1")?;
+                write_val_tag(w, "m:hideRight", "1")?;
+                write_val_tag(w, "m:strikeBLTR", "1")
+            })?;
+            write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+        }),
+        EnclosureKind::Overbrace | EnclosureKind::Underbrace => {
+            let (chr, pos, lim_tag) = if kind == EnclosureKind::Overbrace {
+                ("⏞", "top", "m:limUpp")
+            } else {
+                ("⏟", "bot", "m:limLow")
+            };
+            let write_grouped = |w: &mut Writer<Cursor<Vec<u8>>>| {
+                write_tag(w, "m:groupChr", |w| {
+                    write_tag(w, "m:groupChrPr", |w| {
+                        write_val_tag(w, "m:chr", chr)?;
+                        write_val_tag(w, "m:pos", pos)
+                    })?;
+                    write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+                })
+            };
+            if let Some(lbl) = label {
+                write_tag(w, lim_tag, |w| {
+                    write_tag(w, "m:e", write_grouped)?;
+                    write_tag(w, "m:lim", |w| write_node(w, lbl, half_pts))
+                })
+            } else {
+                write_grouped(w)
+            }
+        }
+    }
+}
+
+fn write_stacked(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    base: &MathNode,
+    annotation: &MathNode,
+    position: StackPosition,
+    half_pts: u32,
+) -> Result<(), AppError> {
+    let tag = match position {
+        StackPosition::Over => "m:limUpp",
+        StackPosition::Under => "m:limLow",
+    };
+    write_tag(w, tag, |w| {
+        write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
+        write_tag(w, "m:lim", |w| write_node(w, annotation, half_pts))
+    })
+}
+
+fn write_aligned_array(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    alignments: &[ColumnAlign],
+    rows: &[Vec<MathNode>],
+    half_pts: u32,
+) -> Result<(), AppError> {
+    write_tag(w, "m:m", |w| {
+        if !alignments.is_empty() {
+            write_tag(w, "m:mPr", |w| {
+                write_tag(w, "m:mcs", |w| {
+                    for align in alignments {
+                        let jc = match align {
+                            ColumnAlign::Left => "left",
+                            ColumnAlign::Center => "center",
+                            ColumnAlign::Right => "right",
+                        };
+                        write_tag(w, "m:mc", |w| {
+                            write_tag(w, "m:mcPr", |w| {
+                                write_val_tag(w, "m:count", "1")?;
+                                write_val_tag(w, "m:mcJc", jc)
+                            })
+                        })?;
+                    }
+                    Ok(())
+                })
+            })?;
+        }
+        for row in rows {
+            write_tag(w, "m:mr", |w| {
+                for cell in row {
+                    write_tag(w, "m:e", |w| write_node(w, cell, half_pts))?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
 }
 
 fn write_accent(
@@ -360,12 +509,15 @@ fn write_nary(
     let ch = match operator {
         NaryOperator::Integral => "∫",
         NaryOperator::DoubleIntegral => "∬",
+        NaryOperator::TripleIntegral => "∭",
         NaryOperator::ContourIntegral => "∮",
+        NaryOperator::SurfaceIntegral => "∯",
         NaryOperator::Sum => "∑",
         NaryOperator::Product => "∏",
         NaryOperator::Coproduct => "∐",
         NaryOperator::Union => "⋃",
         NaryOperator::Intersection => "⋂",
+        NaryOperator::DirectSum => "⨁",
     };
     write_tag(w, "m:nary", |w| {
         write_tag(w, "m:naryPr", |w| {
@@ -491,21 +643,6 @@ fn write_word_run_props(
     })
 }
 
-const fn delim_str(kind: DelimiterKind) -> &'static str {
-    match kind {
-        DelimiterKind::ParenOpen => "(",
-        DelimiterKind::ParenClose => ")",
-        DelimiterKind::BracketOpen => "[",
-        DelimiterKind::BracketClose => "]",
-        DelimiterKind::BraceOpen => "{",
-        DelimiterKind::BraceClose => "}",
-        DelimiterKind::Pipe => "|",
-        DelimiterKind::DoublePipe => "‖",
-        DelimiterKind::AngleOpen => "⟨",
-        DelimiterKind::AngleClose => "⟩",
-        DelimiterKind::Empty => "",
-    }
-}
 
 fn to_half_points(font_size_pt: f64) -> u32 {
     let clamped = if font_size_pt.is_finite() {
@@ -667,6 +804,29 @@ mod tests {
             InsertMode::Display,
         )?;
         assert!(aligned.omath_fragment.contains("<m:m>"));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_new_nary_operators_and_empty_slot_templates() -> Result<(), AppError> {
+        for (latex, glyph) in [
+            ("\\iiint_{}^{}", "∭"),
+            ("\\oiint_{}^{}", "∯"),
+            ("\\bigoplus_{}^{}", "⨁"),
+        ] {
+            let res = convert(latex, InsertMode::Display)?;
+            assert!(res.omath_fragment.contains("<m:nary>"));
+            assert!(res.omath_fragment.contains(glyph));
+            assert!(!res.omath_fragment.contains("m:subHide"));
+            assert!(!res.omath_fragment.contains("m:supHide"));
+        }
+
+        let bb = convert("\\mathbb{}", InsertMode::Inline)?;
+        assert!(!bb.omath_fragment.contains("\\mathbb"));
+
+        let nth = convert("\\sqrt[]{}", InsertMode::Inline)?;
+        assert!(nth.omath_fragment.contains("<m:rad>"));
+        assert!(!nth.omath_fragment.contains("m:degHide"));
         Ok(())
     }
 }

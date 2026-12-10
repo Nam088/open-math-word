@@ -2,6 +2,8 @@
 //!
 //! Wires concrete infrastructure adapters into `AppServices` and starts the GPUI desktop UI.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::sync::Arc;
 
 use openmath_adapter_clipboard::ArboardClipboard;

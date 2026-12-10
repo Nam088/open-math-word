@@ -11,3 +11,4 @@ workspace = true
 openmath-domain = { workspace = true }
 openmath-app = { workspace = true }
 quick-xml = { workspace = true }
+resvg = { workspace = true }

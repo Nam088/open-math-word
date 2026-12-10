@@ -8,6 +8,7 @@ members = [
   "crates/openmath-adapter-office-mac",
   "crates/openmath-adapter-storage",
   "crates/openmath-adapter-clipboard",
+  "crates/openmath-i18n",
   "crates/openmath-ui-gpui",
   "crates/openmath-desktop",
 ]
@@ -36,10 +37,12 @@ openmath-adapter-office-win = { path = "crates/openmath-adapter-office-win" }
 openmath-adapter-office-mac = { path = "crates/openmath-adapter-office-mac" }
 openmath-adapter-storage = { path = "crates/openmath-adapter-storage" }
 openmath-adapter-clipboard = { path = "crates/openmath-adapter-clipboard" }
+openmath-i18n = { path = "crates/openmath-i18n" }
 openmath-ui-gpui = { path = "crates/openmath-ui-gpui" }
 
 gpui-kit = "0.13.0"
 quick-xml = "0.37"
+resvg = "0.49.0"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

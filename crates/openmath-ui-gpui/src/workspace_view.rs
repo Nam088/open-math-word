@@ -1,29 +1,79 @@
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::label::Label;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, Theme, ThemeMode,
-};
+mod actions;
+mod chemistry;
+mod chrome;
+mod editor;
+mod live_editor;
+
+use gpui_kit::component::input::{EditorState, InputEvent, InputState};
+use gpui_kit::component::{h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
+    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
-use openmath_app::AppServices;
+use openmath_app::{AppError, AppServices};
 use openmath_domain::{
-    CopyFormat, HistoryEntry, InsertMode, OfficeTarget, Snippet, SymbolCategory,
+    CopyFormat, DelimiterKind, DomainError, ExportOptions, HistoryEntry, InsertMode,
+    MathFontChoice, MathNode, OfficeContext, OfficeTarget, Snippet, SymbolCategory,
 };
 
-use crate::palette_view::render_symbol_palette;
-use crate::preview_view::{PreviewData, PreviewTab, render_preview_panel};
-use crate::snippets_view::{SnippetHandlers, render_snippets_panel};
-use crate::text_util::{auto_snippet_title, truncate_chars};
+use crate::design::{Design, ThemeMode};
+use crate::graph_eval::{GraphState, export_graph_svg};
+use crate::graph_view::render_graph_view;
+use crate::i18n::{Locale, Messages, current_locale, fmt as tr_fmt, tr, tr_for};
+use crate::latex_assist::{apply_template_to_text, wrap_selection};
+use crate::latex_editor::{
+    CommandSuggestion, LatexHighlighter, apply_command_completion, extract_command_prefix,
+    suggest_latex_commands,
+};
+use crate::narrow_view::render_narrow_workspace;
+use crate::palette_view::{
+    MatrixBracketStyle, MatrixSize, PaletteHandlers, RibbonTab, render_symbol_palette,
+};
+use crate::preview_view::{
+    PreviewData, PreviewHandlers, PreviewTab, brace_repair_candidate, render_preview_panel,
+};
+use crate::snippets_view::{SidebarHandlers, SidebarPreviews, SidebarTab, render_sidebar_panel};
+use crate::text_util::auto_snippet_title;
+use crate::tool_dialogs::{
+    ActiveDialog, OcrState, SaveDialogState, ShortcutsState, WelcomePrefs, render_active_dialog,
+};
+use crate::tool_panes::{
+    A11yState, BatchConvertState, NumberingState, RightPaneMode, render_tool_pane,
+};
+use crate::variation_table_view::{
+    VariationTableMode, VariationTableState, render_variation_table_view, variation_table_to_latex,
+};
+use crate::visual_editor::{
+    VisualCursor, VisualHistory, VisualSnapshot, cursor_breadcrumbs_for, ensure_root_row,
+    insert_delimiter, insert_node_wrapping_selection, insert_script, is_inside_matrix,
+    normalize_cursor, normalize_editable_ast, resolve_builtin_command,
+};
 
-const INITIAL_LATEX: &str = "\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}";
-const HISTORY_LIMIT: usize = 8;
+pub(crate) use actions::ExportFormat;
+#[allow(unused_imports)]
+pub(crate) use crate::visual_editor::{EditorAlign, InlineCommandState};
+
+const INITIAL_LATEX: &str = r"\mathbf{M} = \int_{0}^{\infty} \frac{\sqrt{x^{2}+\lambda}}{e^{x}+1}\,dx
+\cdot \begin{bmatrix}
+  \cos\theta & \sin\theta \\
+  \sin\theta & \cos\theta
+\end{bmatrix}";
+const DEFAULT_ZOOM: u16 = 125;
+const SHORTCUT_MODIFIER: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl"
+};
+const HISTORY_LIMIT: usize = 30;
+const RECENT_SYMBOLS_LIMIT: usize = 12;
 
 const INSERT_SHORTCUT_HINT: &str = if cfg!(target_os = "macos") {
     "⌘+Enter"
@@ -31,59 +81,297 @@ const INSERT_SHORTCUT_HINT: &str = if cfg!(target_os = "macos") {
     "Ctrl+Enter"
 };
 
-const fn target_label(target: OfficeTarget) -> &'static str {
+pub(crate) const fn target_label(target: OfficeTarget) -> &'static str {
     match target {
         OfficeTarget::Word => "Word",
         OfficeTarget::PowerPoint => "PowerPoint",
     }
 }
 
-/// Main `GPUI` window view for composing equations and sending them to Microsoft Word or `PowerPoint`.
+pub(crate) fn target_label_for(target: OfficeTarget, m: &'static Messages) -> &'static str {
+    match target {
+        OfficeTarget::Word => m.common.word.as_str(),
+        OfficeTarget::PowerPoint => m.common.powerpoint.as_str(),
+    }
+}
+
+fn delimiter_kinds_from_latex(left: &str, right: &str) -> Option<(DelimiterKind, DelimiterKind)> {
+    let l = left.trim();
+    let r = right.trim();
+    if l.contains('(') && r.contains(')') {
+        Some((DelimiterKind::ParenOpen, DelimiterKind::ParenClose))
+    } else if l.contains('[') && r.contains(']') {
+        Some((DelimiterKind::BracketOpen, DelimiterKind::BracketClose))
+    } else if l.contains('|') && r.contains('|') {
+        Some((DelimiterKind::Pipe, DelimiterKind::Pipe))
+    } else if l.contains("\\{") && r.contains("\\}") {
+        Some((DelimiterKind::BraceOpen, DelimiterKind::BraceClose))
+    } else if l.contains("\\langle") && r.contains("\\rangle") {
+        Some((DelimiterKind::AngleOpen, DelimiterKind::AngleClose))
+    } else {
+        None
+    }
+}
+
+fn default_export_path(ext: &str) -> PathBuf {
+    let base = std::env::var_os("HOME").map(PathBuf::from).map_or_else(
+        || PathBuf::from("."),
+        |home| {
+            let desktop = home.join("Desktop");
+            if desktop.is_dir() { desktop } else { home }
+        },
+    );
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    base.join(format!("openmath-{ts}.{ext}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum EditorVAlign {
+    #[default]
+    Top,
+    Middle,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusLevel {
+    Ready,
+    Busy,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum OfficeProbeState {
+    Unknown,
+    Probing,
+    Ready(OfficeContext),
+}
+
+/// Main `GPUI` studio window for 2D live equation editing, graphing, tables, tools, and Office insertion.
+#[allow(dead_code, clippy::struct_excessive_bools)]
 pub(crate) struct EquationWorkspace {
-    services: Arc<AppServices>,
-    editor: Entity<TextareaState>,
-    snippet_title_input: Entity<InputState>,
-    active_category: SymbolCategory,
-    office_target: OfficeTarget,
-    insert_mode: InsertMode,
-    preview_tab: PreviewTab,
-    preview_unicode: SharedString,
-    preview_omml: SharedString,
-    preview_mathml: SharedString,
-    preview_elapsed_micros: u64,
-    status_message: SharedString,
-    status_is_error: bool,
-    busy_inserting: bool,
-    recent_history: Vec<HistoryEntry>,
-    snippets: Vec<Snippet>,
+    pub(crate) services: Arc<AppServices>,
+    pub(crate) editor: Entity<EditorState>,
+    pub(crate) workspace_focus: FocusHandle,
+    pub(crate) symbol_search_input: Entity<InputState>,
+    pub(crate) snippet_title_input: Entity<InputState>,
+    pub(crate) snippet_search_input: Entity<InputState>,
+    pub(crate) sidebar_previews: SidebarPreviews,
+    pub(crate) history_search_input: Entity<InputState>,
+    pub(crate) graph_expr_input: Entity<InputState>,
+    pub(crate) graph_xmin_input: Entity<InputState>,
+    pub(crate) graph_xmax_input: Entity<InputState>,
+    pub(crate) graph_ymin_input: Entity<InputState>,
+    pub(crate) graph_ymax_input: Entity<InputState>,
+    pub(crate) table_expr_input: Entity<InputState>,
+    pub(crate) save_dialog_title_input: Entity<InputState>,
+    pub(crate) shortcuts_search_input: Entity<InputState>,
+    pub(crate) ocr_latex_input: Entity<InputState>,
+    pub(crate) a11y_alt_input: Entity<InputState>,
+    pub(crate) visual_focus: FocusHandle,
+    pub(crate) visual_cursor: VisualCursor,
+    pub(crate) visual_anchor: Option<VisualCursor>,
+    pub(crate) visual_history: VisualHistory,
+    pub(crate) inline_command: Option<InlineCommandState>,
+    visual_drag: Option<live_editor::VisualDrag>,
+    chemistry_edit: Option<chemistry::ChemistryEdit>,
+    pub(crate) last_edit_was_visual: bool,
+    pub(crate) theme_mode: ThemeMode,
+    applied_locale: Locale,
+    pub(crate) active_ribbon_tab: RibbonTab,
+    pub(crate) matrix_bracket_style: MatrixBracketStyle,
+    pub(crate) matrix_size: MatrixSize,
+    pub(crate) ribbon_collapsed: bool,
+    pub(crate) sidebar_visible: bool,
+    pub(crate) latex_collapsed: bool,
+    pub(crate) sidebar_tab: SidebarTab,
+    pub(crate) right_pane: RightPaneMode,
+    pub(crate) active_dialog: ActiveDialog,
+    pub(crate) narrow_latex_expanded: bool,
+    pub(crate) office_target: OfficeTarget,
+    pub(crate) office_probe: OfficeProbeState,
+    pub(crate) insert_mode: InsertMode,
+    pub(crate) copy_format: CopyFormat,
+    pub(crate) export_format: ExportFormat,
+    pub(crate) math_font: MathFontChoice,
+    pub(crate) preview_tab: PreviewTab,
+    pub(crate) preview_zoom_percent: u16,
+    pub(crate) editor_align: EditorAlign,
+    pub(crate) editor_valign: EditorVAlign,
+    pub(crate) show_eq_number: bool,
+    pub(crate) vertical_rail_visible: bool,
+    pub(crate) preview_ast: Option<MathNode>,
+    requested_latex: Option<String>,
+    pub(crate) preview_pending: bool,
+    visual_latex: Option<String>,
+    pub(crate) preview_error: Option<SharedString>,
+    pub(crate) preview_error_dismissed: bool,
+    pub(crate) preview_repair_latex: Option<String>,
+    pub(crate) preview_unicode: SharedString,
+    pub(crate) preview_omml: SharedString,
+    pub(crate) preview_mathml: SharedString,
+    pub(crate) preview_elapsed_micros: u64,
+    pub(crate) status_message: SharedString,
+    pub(crate) status_level: StatusLevel,
+    pub(crate) office_insert_notice: Option<OfficeTarget>,
+    pub(crate) offline_mode: bool,
+    pub(crate) export_error: Option<SharedString>,
+    pub(crate) library_loading: bool,
+    pub(crate) recent_symbols: Vec<(String, String)>,
+    pub(crate) suggestions: Vec<CommandSuggestion>,
+    suggestion_prefix: Option<String>,
+    pub(crate) recent_history: Vec<HistoryEntry>,
+    pub(crate) snippets: Vec<Snippet>,
+    pub(crate) graph_state: GraphState,
+    pub(crate) variation_table_state: VariationTableState,
+    pub(crate) batch_convert_state: BatchConvertState,
+    pub(crate) numbering_state: NumberingState,
+    pub(crate) a11y_state: A11yState,
+    pub(crate) ocr_state: OcrState,
+    pub(crate) save_dialog_state: SaveDialogState,
+    pub(crate) welcome_prefs: WelcomePrefs,
+    pub(crate) shortcuts_state: ShortcutsState,
     render_generation: Arc<AtomicU64>,
     _subscriptions: Vec<Subscription>,
 }
 
+fn build_latex_editor(
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut Context<EquationWorkspace>,
+) -> Entity<EditorState> {
+    cx.new(|cx| {
+        let mut state = EditorState::new(window, cx)
+            .language("latex")
+            .line_number(true)
+            .soft_wrap(true)
+            .auto_close(true)
+            .placeholder(placeholder)
+            .default_value(INITIAL_LATEX);
+        configure_latex_highlighter(&mut state, cx);
+        state
+    })
+}
+
+fn new_input_with_value(
+    placeholder: &'static str,
+    value: &str,
+    window: &mut Window,
+    cx: &mut Context<EquationWorkspace>,
+) -> Entity<InputState> {
+    let initial = value.to_owned();
+    cx.new(|cx| {
+        let mut state = InputState::new(window, cx).placeholder(placeholder);
+        if !initial.is_empty() {
+            state.set_value(initial, window, cx);
+        }
+        state
+    })
+}
+
+pub(crate) fn configure_latex_highlighter(state: &mut EditorState, cx: &mut Context<EditorState>) {
+    let design = Design::get(cx);
+    state.set_highlighter_factory(
+        Rc::new(move |_| Some(Box::new(LatexHighlighter::new(design)))),
+        cx,
+    );
+}
+
 impl EquationWorkspace {
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn new(
         services: Arc<AppServices>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let editor = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(
-                    "Nhập LaTeX tại đây (ví dụ: \\frac{a}{b}, \\int_0^1 x^2 dx, \\text{tiếng Việt})...",
-                )
-                .default_value(INITIAL_LATEX)
+        let applied_locale = current_locale(cx);
+        let m = tr_for(applied_locale);
+        let editor = build_latex_editor(m.editor.placeholder.as_str(), window, cx);
+        let graph_state = GraphState::default();
+        let variation_table_state = VariationTableState::default();
+        let ocr_state = OcrState::default();
+        let theme_mode = Design::current_mode(cx);
+
+        let symbol_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.ribbon.search_placeholder.as_str())
+        });
+        let snippet_title_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.snippets.save_title_placeholder.as_str())
+        });
+        let snippet_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.snippets.search_templates.as_str())
+        });
+        let history_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.snippets.search_history.as_str())
         });
 
-        let snippet_title_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Tên mẫu (để trống để tự đặt)..."));
+        let initial_graph_expr = graph_state
+            .curves
+            .get(graph_state.selected_idx)
+            .map_or("", |curve| curve.expr.as_str());
+        let graph_expr_input = new_input_with_value(
+            m.graph.expr_placeholder.as_str(),
+            initial_graph_expr,
+            window,
+            cx,
+        );
+        let graph_xmin_input =
+            new_input_with_value(m.graph.xmin_label.as_str(), &graph_state.x_min, window, cx);
+        let graph_xmax_input =
+            new_input_with_value(m.graph.xmax_label.as_str(), &graph_state.x_max, window, cx);
+        let graph_ymin_input =
+            new_input_with_value(m.graph.ymin_label.as_str(), &graph_state.y_min, window, cx);
+        let graph_ymax_input =
+            new_input_with_value(m.graph.ymax_label.as_str(), &graph_state.y_max, window, cx);
+        let table_expr_input = new_input_with_value(
+            m.table.expr_placeholder.as_str(),
+            &variation_table_state.expr,
+            window,
+            cx,
+        );
+        let save_dialog_title_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.dialogs.save_name_placeholder.as_str())
+        });
+        let shortcuts_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.dialogs.shortcuts_search_placeholder.as_str())
+        });
+        let ocr_latex_input = new_input_with_value(
+            m.dialogs.ocr_latex_placeholder.as_str(),
+            &ocr_state.recognized_latex,
+            window,
+            cx,
+        );
+        let a11y_alt_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.tools.a11y_alt_placeholder.as_str())
+        });
 
         let editor_sub = cx.subscribe_in(&editor, window, |this, _, event, _, cx| match event {
             InputEvent::Change => this.refresh_preview(cx),
             InputEvent::PressEnter {
                 secondary: true, ..
-            } => this.trigger_office_insert(cx),
-            InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
+            } => this.trigger_primary_insert(cx),
+            InputEvent::Focus => {
+                this.last_edit_was_visual = false;
+                this.visual_anchor = None;
+                this.inline_command = None;
+                this.visual_history.clear_autocorrect();
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {}
         });
+        let editor_cursor_sub = cx.observe_in(&editor, window, |this, _, _, cx| {
+            this.refresh_suggestions(cx);
+        });
+        let keyboard_sub = Self::watch_editor_shortcuts(window, cx);
+
+        let symbol_search_sub =
+            cx.subscribe_in(&symbol_search_input, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
 
         let snippet_sub = cx.subscribe_in(
             &snippet_title_input,
@@ -95,77 +383,576 @@ impl EquationWorkspace {
             },
         );
 
+        let snippet_search_sub =
+            cx.subscribe_in(&snippet_search_input, window, |_, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+
+        let history_search_sub =
+            cx.subscribe_in(&history_search_input, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.refresh_history(cx);
+                }
+            });
+
+        let graph_expr_sub =
+            cx.subscribe_in(&graph_expr_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let next = state.read(cx).value().to_string();
+                    if let Some(curve) = this.graph_state.curves.get_mut(this.graph_state.selected_idx)
+                    {
+                        curve.expr = next;
+                    }
+                    cx.notify();
+                }
+            });
+        let graph_xmin_sub =
+            cx.subscribe_in(&graph_xmin_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.graph_state.x_min = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        let graph_xmax_sub =
+            cx.subscribe_in(&graph_xmax_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.graph_state.x_max = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        let graph_ymin_sub =
+            cx.subscribe_in(&graph_ymin_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.graph_state.y_min = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        let graph_ymax_sub =
+            cx.subscribe_in(&graph_ymax_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.graph_state.y_max = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        let table_expr_sub =
+            cx.subscribe_in(&table_expr_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.variation_table_state.expr = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        let save_dialog_sub = cx.subscribe_in(
+            &save_dialog_title_input,
+            window,
+            |this, state, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let title = state.read(cx).value().to_string();
+                    this.save_current_snippet_with_title(&title, window, cx);
+                    this.close_dialog(cx);
+                }
+            },
+        );
+        let shortcuts_search_sub =
+            cx.subscribe_in(&shortcuts_search_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.shortcuts_state.filter = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        let ocr_latex_sub =
+            cx.subscribe_in(&ocr_latex_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.ocr_state.recognized_latex = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+        let a11y_alt_sub =
+            cx.subscribe_in(&a11y_alt_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = state.read(cx).value().to_string();
+                    this.a11y_state.custom_alt_text = if text.trim().is_empty() {
+                        None
+                    } else {
+                        Some(text)
+                    };
+                    cx.notify();
+                }
+            });
+
+        let _ = services.seed_starter_snippets_if_empty();
         let recent_history = services
             .list_recent_history(HISTORY_LIMIT)
             .unwrap_or_default();
         let snippets = services.list_snippets().unwrap_or_default();
 
+        let workspace_focus = cx.focus_handle();
+        let visual_focus = cx.focus_handle();
+        visual_focus.focus(window, cx);
         let mut workspace = Self {
             services,
             editor,
+            workspace_focus,
+            symbol_search_input,
             snippet_title_input,
-            active_category: SymbolCategory::Basic,
+            snippet_search_input,
+            sidebar_previews: SidebarPreviews::default(),
+            history_search_input,
+            graph_expr_input,
+            graph_xmin_input,
+            graph_xmax_input,
+            graph_ymin_input,
+            graph_ymax_input,
+            table_expr_input,
+            save_dialog_title_input,
+            shortcuts_search_input,
+            ocr_latex_input,
+            a11y_alt_input,
+            visual_focus,
+            visual_cursor: VisualCursor::default(),
+            visual_anchor: None,
+            visual_history: VisualHistory::default(),
+            inline_command: None,
+            visual_drag: None,
+            chemistry_edit: None,
+            last_edit_was_visual: true,
+            theme_mode,
+            applied_locale,
+            active_ribbon_tab: RibbonTab::Category(SymbolCategory::Matrices),
+            matrix_bracket_style: MatrixBracketStyle::Brackets,
+            matrix_size: MatrixSize::DEFAULT,
+            ribbon_collapsed: false,
+            sidebar_visible: true,
+            latex_collapsed: false,
+            sidebar_tab: SidebarTab::Snippets,
+            right_pane: RightPaneMode::Snippets,
+            active_dialog: ActiveDialog::None,
+            narrow_latex_expanded: false,
             office_target: OfficeTarget::Word,
-            insert_mode: InsertMode::Inline,
+            office_probe: OfficeProbeState::Unknown,
+            insert_mode: InsertMode::Display,
+            copy_format: CopyFormat::Omml,
+            export_format: ExportFormat::Svg,
+            math_font: MathFontChoice::CambriaMath,
             preview_tab: PreviewTab::Visual,
+            preview_zoom_percent: DEFAULT_ZOOM,
+            editor_align: EditorAlign::default(),
+            editor_valign: EditorVAlign::default(),
+            show_eq_number: false,
+            vertical_rail_visible: true,
+            preview_ast: None,
+            requested_latex: None,
+            preview_pending: false,
+            visual_latex: None,
+            preview_error: None,
+            preview_error_dismissed: false,
+            preview_repair_latex: None,
             preview_unicode: SharedString::default(),
             preview_omml: SharedString::default(),
             preview_mathml: SharedString::default(),
             preview_elapsed_micros: 0,
-            status_message: format!(
-                "Sẵn sàng · Nhập công thức rồi nhấn {INSERT_SHORTCUT_HINT} hoặc bấm \"Chèn vào Word\""
-            )
-            .into(),
-            status_is_error: false,
-            busy_inserting: false,
+            status_message: m.status.ready.as_str().into(),
+            status_level: StatusLevel::Ready,
+            office_insert_notice: None,
+            offline_mode: false,
+            export_error: None,
+            library_loading: false,
+            recent_symbols: Vec::new(),
+            suggestions: Vec::new(),
+            suggestion_prefix: None,
             recent_history,
             snippets,
+            graph_state,
+            variation_table_state,
+            batch_convert_state: BatchConvertState::default(),
+            numbering_state: NumberingState::default(),
+            a11y_state: A11yState::default(),
+            ocr_state,
+            save_dialog_state: SaveDialogState::default(),
+            welcome_prefs: WelcomePrefs::default(),
+            shortcuts_state: ShortcutsState::default(),
             render_generation: Arc::new(AtomicU64::new(0)),
-            _subscriptions: vec![editor_sub, snippet_sub],
+            _subscriptions: vec![
+                editor_sub,
+                editor_cursor_sub,
+                keyboard_sub,
+                symbol_search_sub,
+                snippet_sub,
+                snippet_search_sub,
+                history_search_sub,
+                graph_expr_sub,
+                graph_xmin_sub,
+                graph_xmax_sub,
+                graph_ymin_sub,
+                graph_ymax_sub,
+                table_expr_sub,
+                save_dialog_sub,
+                shortcuts_search_sub,
+                ocr_latex_sub,
+                a11y_alt_sub,
+            ],
         };
         workspace.refresh_preview(cx);
+        workspace.refresh_office_status(cx);
         workspace
     }
 
-    fn current_latex(&self, cx: &Context<Self>) -> String {
+    pub(crate) fn current_latex(&self, cx: &Context<Self>) -> String {
         self.editor.read(cx).value().to_string()
     }
 
-    fn refresh_preview(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn set_theme_mode(
+        &mut self,
+        mode: ThemeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.theme_mode = mode;
+        Design::apply_mode(mode, Some(window), cx);
+        self.editor.update(cx, configure_latex_highlighter);
+        cx.notify();
+    }
+
+    pub(crate) fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = Design::current_mode(cx).next();
+        self.set_theme_mode(next, window, cx);
+    }
+
+    pub(crate) fn refresh_locale_placeholders(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = current_locale(cx);
+        let prev_ready = tr_for(self.applied_locale).status.ready.as_str();
+        let m = tr_for(locale);
+        self.applied_locale = locale;
+
+        if self.status_level == StatusLevel::Ready && self.status_message.as_ref() == prev_ready {
+            self.status_message = m.status.ready.as_str().into();
+        }
+
+        self.editor.update(cx, |state, cx| {
+            state.set_placeholder(m.editor.placeholder.as_str(), window, cx);
+        });
+        self.symbol_search_input.update(cx, |state, cx| {
+            state.set_placeholder(m.ribbon.search_placeholder.as_str(), window, cx);
+        });
+        self.snippet_title_input.update(cx, |state, cx| {
+            state.set_placeholder(m.snippets.save_title_placeholder.as_str(), window, cx);
+        });
+        self.snippet_search_input.update(cx, |state, cx| {
+            state.set_placeholder(m.snippets.search_templates.as_str(), window, cx);
+        });
+        self.history_search_input.update(cx, |state, cx| {
+            state.set_placeholder(m.snippets.search_history.as_str(), window, cx);
+        });
+        self.graph_expr_input.update(cx, |state, cx| {
+            state.set_placeholder(m.graph.expr_placeholder.as_str(), window, cx);
+        });
+        self.graph_xmin_input.update(cx, |state, cx| {
+            state.set_placeholder(m.graph.xmin_label.as_str(), window, cx);
+        });
+        self.graph_xmax_input.update(cx, |state, cx| {
+            state.set_placeholder(m.graph.xmax_label.as_str(), window, cx);
+        });
+        self.graph_ymin_input.update(cx, |state, cx| {
+            state.set_placeholder(m.graph.ymin_label.as_str(), window, cx);
+        });
+        self.graph_ymax_input.update(cx, |state, cx| {
+            state.set_placeholder(m.graph.ymax_label.as_str(), window, cx);
+        });
+        self.table_expr_input.update(cx, |state, cx| {
+            state.set_placeholder(m.table.expr_placeholder.as_str(), window, cx);
+        });
+        self.save_dialog_title_input.update(cx, |state, cx| {
+            state.set_placeholder(m.dialogs.save_name_placeholder.as_str(), window, cx);
+        });
+        self.shortcuts_search_input.update(cx, |state, cx| {
+            state.set_placeholder(m.dialogs.shortcuts_search_placeholder.as_str(), window, cx);
+        });
+        self.ocr_latex_input.update(cx, |state, cx| {
+            state.set_placeholder(m.dialogs.ocr_latex_placeholder.as_str(), window, cx);
+        });
+        self.a11y_alt_input.update(cx, |state, cx| {
+            state.set_placeholder(m.tools.a11y_alt_placeholder.as_str(), window, cx);
+        });
+    }
+
+    pub(crate) fn select_preview_tab(
+        &mut self,
+        tab: PreviewTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if tab != PreviewTab::Visual {
+            self.inline_command = None;
+            if self.visual_focus.is_focused(window) {
+                self.workspace_focus.focus(window, cx);
+            }
+        }
+        self.preview_tab = tab;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_graph_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = if self.preview_tab == PreviewTab::Graph {
+            PreviewTab::Visual
+        } else {
+            PreviewTab::Graph
+        };
+        self.select_preview_tab(next, window, cx);
+    }
+
+    pub(crate) fn open_variation_table(
+        &mut self,
+        mode: VariationTableMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.variation_table_state.mode = mode;
+        self.select_preview_tab(PreviewTab::VariationTable, window, cx);
+    }
+
+    pub(crate) fn open_right_pane(&mut self, pane: RightPaneMode, cx: &mut Context<Self>) {
+        self.right_pane = pane;
+        self.sidebar_visible = true;
+        match pane {
+            RightPaneMode::Snippets => self.sidebar_tab = SidebarTab::Snippets,
+            RightPaneMode::History => self.sidebar_tab = SidebarTab::History,
+            RightPaneMode::Convert | RightPaneMode::Numbers | RightPaneMode::A11y => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_tool_pane(&mut self, cx: &mut Context<Self>) {
+        self.right_pane = RightPaneMode::Snippets;
+        self.sidebar_tab = SidebarTab::Snippets;
+        cx.notify();
+    }
+
+    pub(crate) fn open_dialog(
+        &mut self,
+        dialog: ActiveDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_dialog = dialog;
+        match dialog {
+            ActiveDialog::SaveTemplate => {
+                let raw = self.current_latex(cx);
+                let suggested = auto_snippet_title(&raw);
+                self.save_dialog_title_input.update(cx, |state, cx| {
+                    state.set_value(suggested, window, cx);
+                    state.focus(window, cx);
+                });
+            }
+            ActiveDialog::Shortcuts => {
+                self.shortcuts_state.filter.clear();
+                self.shortcuts_search_input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    state.focus(window, cx);
+                });
+            }
+            ActiveDialog::Ocr { .. } => {
+                let latex = self.ocr_state.recognized_latex.clone();
+                self.ocr_latex_input.update(cx, |state, cx| {
+                    state.set_value(latex, window, cx);
+                });
+            }
+            ActiveDialog::None | ActiveDialog::Welcome => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        self.active_dialog = ActiveDialog::None;
+        cx.notify();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_status(
+        &mut self,
+        level: StatusLevel,
+        message: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.status_level = level;
+        self.status_message = message.into();
+        cx.notify();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn sync_graph_inputs_from_state(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let expr = self
+            .graph_state
+            .curves
+            .get(self.graph_state.selected_idx)
+            .map_or_else(String::new, |curve| curve.expr.clone());
+        let x_min = self.graph_state.x_min.clone();
+        let x_max = self.graph_state.x_max.clone();
+        let y_min = self.graph_state.y_min.clone();
+        let y_max = self.graph_state.y_max.clone();
+
+        self.graph_expr_input
+            .update(cx, |state, cx| state.set_value(expr, window, cx));
+        self.graph_xmin_input
+            .update(cx, |state, cx| state.set_value(x_min, window, cx));
+        self.graph_xmax_input
+            .update(cx, |state, cx| state.set_value(x_max, window, cx));
+        self.graph_ymin_input
+            .update(cx, |state, cx| state.set_value(y_min, window, cx));
+        self.graph_ymax_input
+            .update(cx, |state, cx| state.set_value(y_max, window, cx));
+        cx.notify();
+    }
+
+    fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
+        let state = self.editor.read(cx);
+        let text = state.value();
+        let prefix = state
+            .selected_range()
+            .is_empty()
+            .then(|| extract_command_prefix(&text, state.cursor()))
+            .flatten()
+            .map(|(_, prefix)| prefix);
+        if self.suggestion_prefix.as_deref() == prefix {
+            return;
+        }
+        self.suggestion_prefix = prefix.map(str::to_owned);
+        self.suggestions = prefix.map_or_else(Vec::new, suggest_latex_commands);
+        cx.notify();
+    }
+
+    fn apply_command_suggestion(
+        &mut self,
+        suggestion: &CommandSuggestion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.editor.read(cx);
+        if !state.selected_range().is_empty() {
+            return;
+        }
+        let Some((next, cursor)) =
+            apply_command_completion(&state.value(), state.cursor(), suggestion)
+        else {
+            self.refresh_suggestions(cx);
+            return;
+        };
+        self.editor.update(cx, |state, cx| {
+            if state.value().as_ref() != next {
+                state.replace_all(next, window, cx);
+            }
+            state.set_selected_range(cursor..cursor, cx);
+            state.focus(window, cx);
+        });
+        self.refresh_suggestions(cx);
+        self.refresh_preview(cx);
+    }
+
+    pub(crate) fn refresh_preview(&mut self, cx: &mut Context<Self>) {
         let raw = self.current_latex(cx);
+        if self.requested_latex.as_deref() == Some(raw.as_str()) {
+            return;
+        }
+        if self
+            .chemistry_edit
+            .as_ref()
+            .is_some_and(|edit| !edit.is_for_source(&raw))
+        {
+            self.chemistry_edit = None;
+        }
+        self.requested_latex = Some(raw.clone());
+        self.preview_pending = true;
+        let from_visual_editor = self.visual_latex.as_deref() == Some(raw.as_str());
+        if !from_visual_editor {
+            self.visual_latex = None;
+            self.visual_anchor = None;
+            self.visual_drag = None;
+            self.inline_command = None;
+            self.visual_history.clear_autocorrect();
+        }
+        self.preview_error_dismissed = false;
+        self.preview_repair_latex = None;
+        self.office_insert_notice = None;
         let gen_id = self.render_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let gen_ref = self.render_generation.clone();
+        let job_generation = gen_ref.clone();
         let services = self.services.clone();
+        cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let Some((result, repair_latex)) = cx
                 .background_executor()
-                .spawn(async move { services.build_live_preview(&raw) })
-                .await;
+                .spawn(async move {
+                    if job_generation.load(Ordering::Relaxed) != gen_id {
+                        return None;
+                    }
+                    let result = services.build_live_preview(&raw);
+                    let repair = if matches!(
+                        result,
+                        Err(AppError::Domain(DomainError::SyntaxError { .. }))
+                    ) {
+                        brace_repair_candidate(&raw)
+                            .filter(|candidate| services.build_live_preview(candidate).is_ok())
+                    } else {
+                        None
+                    };
+                    Some((result, repair))
+                })
+                .await
+            else {
+                return;
+            };
 
             if gen_ref.load(Ordering::SeqCst) != gen_id {
                 return;
             }
 
             let _ = this.update(cx, |view, cx| {
+                view.preview_pending = false;
                 match result {
                     Ok(preview) => {
                         view.preview_unicode = preview.unicode_math.into();
                         view.preview_omml = preview.omath_fragment.into();
                         view.preview_mathml = preview.mathml.into();
-                        view.preview_elapsed_micros = preview.elapsed_micros;
-                        if view.status_is_error {
-                            view.status_message = "Cú pháp hợp lệ".into();
-                            view.status_is_error = false;
+                        // Visual edits already have the AST and a cursor path into it. Parsing
+                        // their serialized LaTeX can regroup rows or remove empty slots.
+                        if !from_visual_editor {
+                            view.preview_ast = preview.ast.map(|mut ast| {
+                                ensure_root_row(&mut ast);
+                                ast
+                            });
                         }
+                        if let Some(ast) = &view.preview_ast {
+                            normalize_cursor(ast, &mut view.visual_cursor);
+                        }
+                        view.preview_error = None;
+                        view.preview_elapsed_micros = preview.elapsed_micros;
                     }
-                    Err(err) => {
-                        view.preview_unicode = "—".into();
+                    Err(AppError::Domain(DomainError::EmptyEquation)) => {
+                        view.preview_unicode = SharedString::default();
                         view.preview_omml = SharedString::default();
                         view.preview_mathml = SharedString::default();
+                        view.preview_ast = None;
+                        view.visual_latex = None;
+                        view.preview_error = None;
                         view.preview_elapsed_micros = 0;
-                        view.status_message = err.to_string().into();
-                        view.status_is_error = true;
+                    }
+                    Err(err) => {
+                        let msg: SharedString = err.to_string().into();
+                        view.preview_omml = SharedString::default();
+                        view.preview_mathml = SharedString::default();
+                        view.visual_latex = None;
+                        view.preview_error = Some(msg);
+                        view.preview_repair_latex = repair_latex;
+                        view.preview_elapsed_micros = 0;
                     }
                 }
                 cx.notify();
@@ -174,47 +961,311 @@ impl EquationWorkspace {
         .detach();
     }
 
-    fn insert_template(
+    pub(crate) fn refresh_office_status(&mut self, cx: &mut Context<Self>) {
+        if self.office_probe == OfficeProbeState::Probing {
+            return;
+        }
+        self.office_probe = OfficeProbeState::Probing;
+        let target = self.office_target;
+        let services = self.services.clone();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { services.check_office_status(target) })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                if view.office_target == target {
+                    view.office_probe = match result {
+                        Ok(ctx) => OfficeProbeState::Ready(ctx),
+                        Err(_) => OfficeProbeState::Unknown,
+                    };
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn refresh_history(&mut self, cx: &mut Context<Self>) {
+        let query = self.history_search_input.read(cx).value().to_string();
+        self.recent_history = self
+            .services
+            .search_history(&query, HISTORY_LIMIT)
+            .unwrap_or_default();
+        cx.notify();
+    }
+
+    fn record_recent_symbol(&mut self, display: &str, template: &str) {
+        if display.is_empty() || template.is_empty() {
+            return;
+        }
+        self.recent_symbols.retain(|(_, tpl)| tpl != template);
+        self.recent_symbols
+            .insert(0, (display.to_string(), template.to_string()));
+        self.recent_symbols.truncate(RECENT_SYMBOLS_LIMIT);
+    }
+
+    pub(crate) fn insert_symbol_template(
         &mut self,
-        template: &'static str,
+        display: &str,
+        template: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.record_recent_symbol(display, template);
+        if (self.visual_focus.is_focused(window) || self.last_edit_was_visual)
+            && self.preview_tab == PreviewTab::Visual
+            && self.can_edit_visual(cx)
+        {
+            if template == "^{}" || template == "_{}" {
+                self.inline_command = None;
+                let is_sup = template == "^{}";
+                let range = self.visual_range();
+                self.apply_visual_mutation(
+                    |ast, cur| insert_script(ast, cur, is_sup, range.as_ref()),
+                    window,
+                    cx,
+                );
+                self.visual_focus.focus(window, cx);
+                return;
+            }
+            if template == r"\mathbb{}"
+                && let Some(node) = resolve_builtin_command("mathbb")
+            {
+                self.inline_command = None;
+                let range = self.visual_range();
+                self.apply_visual_mutation(
+                    |ast, cur| insert_node_wrapping_selection(ast, cur, range.as_ref(), node),
+                    window,
+                    cx,
+                );
+                self.visual_focus.focus(window, cx);
+                return;
+            }
+            if let Ok(preview) = self.services.build_live_preview(template)
+                && let Some(mut node) = preview.ast
+            {
+                self.inline_command = None;
+                normalize_editable_ast(&mut node);
+                let inserted = match node {
+                    MathNode::Row(mut items) if items.len() == 1 => items.remove(0),
+                    other => other,
+                };
+                let is_empty_chem =
+                    matches!(&inserted, MathNode::Chemistry(expr) if expr.trim().is_empty());
+                let range = self.visual_range();
+                self.apply_visual_mutation(
+                    |ast, cur| insert_node_wrapping_selection(ast, cur, range.as_ref(), inserted),
+                    window,
+                    cx,
+                );
+                if is_empty_chem {
+                    self.maybe_open_empty_chemistry_at_cursor(window, cx);
+                } else {
+                    self.visual_focus.focus(window, cx);
+                }
+                return;
+            }
+        }
+
+        self.latex_collapsed = false;
         self.editor.update(cx, |state, cx| {
-            state.insert(template, window, cx);
+            let current = state.value().to_string();
+            let range = state.selected_range();
+            let (next_text, cursor) = apply_template_to_text(&current, range, template);
+            state.replace_all(next_text, window, cx);
+            state.set_selected_range(cursor..cursor, cx);
             state.focus(window, cx);
         });
         self.refresh_preview(cx);
     }
 
-    fn load_latex(&mut self, latex: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn wrap_editor_selection(
+        &mut self,
+        left: &str,
+        right: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.visual_focus.is_focused(window) || self.last_edit_was_visual)
+            && self.preview_tab == PreviewTab::Visual
+            && self.can_edit_visual(cx)
+            && let Some((left_kind, right_kind)) = delimiter_kinds_from_latex(left, right)
+        {
+            self.inline_command = None;
+            let range = self.visual_range();
+            self.apply_visual_mutation(
+                |ast, cur| insert_delimiter(ast, cur, left_kind, right_kind, range.as_ref()),
+                window,
+                cx,
+            );
+            self.visual_focus.focus(window, cx);
+            return;
+        }
+
+        self.latex_collapsed = false;
         self.editor.update(cx, |state, cx| {
-            state.set_value(latex, window, cx);
+            let current = state.value().to_string();
+            let range = state.selected_range();
+            let (next_text, cursor) = wrap_selection(&current, range, left, right);
+            state.replace_all(next_text, window, cx);
+            state.set_selected_range(cursor..cursor, cx);
             state.focus(window, cx);
         });
         self.refresh_preview(cx);
+    }
+
+    fn jump_next_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.visual_focus.is_focused(window) || self.last_edit_was_visual)
+            && self.preview_tab == PreviewTab::Visual
+            && self.can_edit_visual(cx)
+        {
+            let _ = self.navigate_visual_slot(false, cx);
+            self.visual_focus.focus(window, cx);
+            return;
+        }
+        self.latex_collapsed = false;
+        if !self.navigate_source_placeholder(false, cx) {
+            self.status_level = StatusLevel::Ready;
+            self.status_message = tr(cx).status.no_placeholder.as_str().into();
+        }
+        self.editor.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn load_latex(&mut self, latex: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let stay_visual = (self.visual_focus.is_focused(window) || self.last_edit_was_visual)
+            && self.preview_tab == PreviewTab::Visual;
+        self.inline_command = None;
+        self.visual_anchor = None;
+        self.visual_drag = None;
+        self.visual_history.clear_autocorrect();
+        self.suggestion_prefix = None;
+        self.suggestions.clear();
+
+        if stay_visual {
+            if let Some(prev_ast) = self.preview_ast.clone() {
+                self.visual_history.push(VisualSnapshot {
+                    ast: prev_ast,
+                    cursor: self.visual_cursor.clone(),
+                    anchor: None,
+                });
+            }
+            self.last_edit_was_visual = true;
+            if latex.trim().is_empty() {
+                self.preview_ast = None;
+                self.visual_latex = Some(String::new());
+                self.visual_cursor = VisualCursor::default();
+            } else if let Ok(preview) = self.services.build_live_preview(latex)
+                && let Some(mut ast) = preview.ast
+            {
+                normalize_editable_ast(&mut ast);
+                let end = match &ast {
+                    MathNode::Row(items) => items.len(),
+                    _ => 1,
+                };
+                self.preview_ast = Some(ast);
+                self.visual_latex = Some(latex.to_owned());
+                self.visual_cursor = VisualCursor {
+                    row_path: Vec::new(),
+                    index: end,
+                };
+            } else {
+                self.visual_cursor = VisualCursor::default();
+                self.visual_latex = None;
+            }
+            self.editor.update(cx, |state, cx| {
+                if state.value().as_ref() != latex {
+                    state.replace_all(latex.to_owned(), window, cx);
+                }
+            });
+            self.visual_focus.focus(window, cx);
+            self.refresh_preview(cx);
+            cx.notify();
+            return;
+        }
+
+        self.latex_collapsed = false;
+        self.visual_cursor = VisualCursor::default();
+        self.last_edit_was_visual = false;
+        self.editor.update(cx, |state, cx| {
+            if state.value().as_ref() != latex {
+                state.replace_all(latex.to_owned(), window, cx);
+            }
+            state.focus(window, cx);
+        });
+        self.refresh_preview(cx);
+        cx.notify();
+    }
+
+    fn normalize_vni_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let m = tr(cx);
+        let current = self.current_latex(cx);
+        let converted = self.services.normalize_vni(&current);
+        if converted == current {
+            self.status_level = StatusLevel::Ready;
+            self.status_message = m.status.vni_none.as_str().into();
+            cx.notify();
+            return;
+        }
+        self.load_latex(&converted, window, cx);
+        self.status_level = StatusLevel::Ready;
+        self.status_message = m.status.vni_converted.as_str().into();
+        cx.notify();
     }
 
     fn clear_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_latex("", window, cx);
-        self.status_is_error = false;
-        self.status_message = "Đã xóa nội dung trình soạn thảo".into();
+        self.visual_cursor = VisualCursor::default();
+        self.status_level = StatusLevel::Ready;
+        self.status_message = tr(cx).status.cleared_equation.as_str().into();
         cx.notify();
     }
 
-    fn trigger_office_insert(&mut self, cx: &mut Context<Self>) {
-        if self.busy_inserting {
+    pub(crate) fn trigger_primary_insert(&mut self, cx: &mut Context<Self>) {
+        match self.preview_tab {
+            PreviewTab::Graph => {
+                let m = tr(cx);
+                let design = Design::get(cx);
+                let svg = export_graph_svg(&self.graph_state, design);
+                let host = target_label_for(self.office_target, m);
+                cx.write_to_clipboard(ClipboardItem::new_string(svg));
+                self.status_level = StatusLevel::Ready;
+                self.office_insert_notice = Some(self.office_target);
+                self.status_message =
+                    tr_fmt(&m.status.graph_svg_prepared_fmt, &[("host", host)]).into();
+                cx.notify();
+            }
+            PreviewTab::VariationTable => {
+                let latex = variation_table_to_latex(&self.variation_table_state);
+                self.insert_latex_into_office(latex, cx);
+            }
+            PreviewTab::Visual | PreviewTab::Omml | PreviewTab::MathMl => {
+                self.trigger_office_insert(cx);
+            }
+        }
+    }
+
+    pub(crate) fn trigger_office_insert(&mut self, cx: &mut Context<Self>) {
+        let raw = self.current_latex(cx);
+        self.insert_latex_into_office(raw, cx);
+    }
+
+    fn insert_latex_into_office(&mut self, raw: String, cx: &mut Context<Self>) {
+        if self.status_level == StatusLevel::Busy {
             return;
         }
-        let raw = self.current_latex(cx);
+        let m = tr(cx);
         let target = self.office_target;
         let mode = self.insert_mode;
-        let host = target_label(target);
+        let host = target_label_for(target, m);
         let services = self.services.clone();
 
-        self.busy_inserting = true;
-        self.status_is_error = false;
-        self.status_message = format!("Đang chèn công thức OMML vào Microsoft {host}...").into();
+        self.status_level = StatusLevel::Busy;
+        self.office_insert_notice = None;
+        self.status_message = tr_fmt(&m.status.inserting_omml_fmt, &[("host", host)]).into();
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -224,22 +1275,30 @@ impl EquationWorkspace {
                 .await;
 
             let _ = this.update(cx, |view, cx| {
-                view.busy_inserting = false;
                 match outcome {
                     Ok(info) => {
-                        view.status_is_error = false;
-                        view.status_message = format!(
-                            "Đã chèn vào {host} (cỡ chữ {}pt · {}ms)",
-                            info.font_size_pt, info.elapsed_ms
+                        let m = tr(cx);
+                        let host = target_label_for(target, m);
+                        let pt = info.font_size_pt.to_string();
+                        let ms = info.elapsed_ms.to_string();
+                        view.status_level = StatusLevel::Ready;
+                        view.status_message = tr_fmt(
+                            &m.status.inserted_into_fmt,
+                            &[("host", host), ("pt", &pt), ("ms", &ms)],
                         )
                         .into();
-                        view.recent_history = view
-                            .services
-                            .list_recent_history(HISTORY_LIMIT)
-                            .unwrap_or_default();
+                        view.office_insert_notice = Some(target);
+                        if view.office_target == target {
+                            view.office_probe = OfficeProbeState::Ready(OfficeContext {
+                                running: true,
+                                font_size_pt: info.font_size_pt,
+                                selection_has_omath: true,
+                            });
+                        }
+                        view.refresh_history(cx);
                     }
                     Err(err) => {
-                        view.status_is_error = true;
+                        view.status_level = StatusLevel::Error;
                         view.status_message = err.to_string().into();
                     }
                 }
@@ -249,420 +1308,719 @@ impl EquationWorkspace {
         .detach();
     }
 
-    fn trigger_copy(&mut self, format: CopyFormat, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_office_update(&mut self, cx: &mut Context<Self>) {
+        if self.status_level == StatusLevel::Busy {
+            return;
+        }
+        let m = tr(cx);
+        let raw = self.current_latex(cx);
+        let target = self.office_target;
+        let mode = self.insert_mode;
+        let host = target_label_for(target, m);
+        let services = self.services.clone();
+
+        self.status_level = StatusLevel::Busy;
+        self.status_message = tr_fmt(&m.status.updating_office_fmt, &[("host", host)]).into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { services.update_selected_in_office(&raw, target, mode) })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                match outcome {
+                    Ok(info) => {
+                        let m = tr(cx);
+                        let host = target_label_for(target, m);
+                        let pt = info.font_size_pt.to_string();
+                        let ms = info.elapsed_ms.to_string();
+                        view.status_level = StatusLevel::Ready;
+                        view.status_message = tr_fmt(
+                            &m.status.updated_office_fmt,
+                            &[("host", host), ("pt", &pt), ("ms", &ms)],
+                        )
+                        .into();
+                    }
+                    Err(err) => {
+                        view.status_level = StatusLevel::Error;
+                        view.status_message = err.to_string().into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_equation(
+        &mut self,
+        latex: &str,
+        message: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_latex(latex, window, cx);
+        self.status_level = StatusLevel::Ready;
+        self.status_message = message.into();
+        cx.notify();
+    }
+
+    pub(crate) fn read_from_office(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let m = tr(cx);
+        let host = target_label_for(self.office_target, m);
+        match self.services.read_selected_from_office(self.office_target) {
+            Ok(Some(latex)) => {
+                let msg = tr_fmt(&m.status.read_from_host_fmt, &[("host", host)]);
+                self.import_equation(&latex, msg, window, cx);
+            }
+            Ok(None) => {
+                let msg = tr_fmt(&m.status.read_empty_selection_fmt, &[("host", host)]);
+                self.report_read_error(msg, cx);
+            }
+            Err(error) => self.report_read_error(error.to_string(), cx),
+        }
+    }
+
+    pub(crate) fn read_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let m = tr(cx);
+        if let Some(latex) = self.clipboard_equation(cx) {
+            self.import_equation(&latex, m.status.read_from_clipboard.as_str(), window, cx);
+        } else {
+            self.report_read_error(m.status.read_clipboard_invalid.as_str(), cx);
+        }
+    }
+
+    fn clipboard_equation(&self, cx: &Context<Self>) -> Option<String> {
+        let markup = cx.read_from_clipboard()?.text()?;
+        self.services.import_omml_or_mathml(&markup).ok()
+    }
+
+    fn report_read_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status_level = StatusLevel::Error;
+        self.status_message = message.into();
+        cx.notify();
+    }
+
+    pub(crate) fn trigger_read_from_office_or_clipboard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = tr(cx);
+        if let Ok(Some(latex)) = self.services.read_selected_from_office(self.office_target) {
+            let host = target_label_for(self.office_target, m);
+            let msg = tr_fmt(&m.status.read_from_host_fmt, &[("host", host)]);
+            self.import_equation(&latex, msg, window, cx);
+        } else if let Some(latex) = self.clipboard_equation(cx) {
+            self.import_equation(&latex, m.status.read_from_clipboard.as_str(), window, cx);
+        } else {
+            self.report_read_error(m.status.read_both_failed.as_str(), cx);
+        }
+    }
+
+    pub(crate) fn trigger_copy(&mut self, format: CopyFormat, cx: &mut Context<Self>) {
+        let m = tr(cx);
+        if self.preview_tab == PreviewTab::Graph && format == CopyFormat::Svg {
+            let svg = export_graph_svg(&self.graph_state, Design::get(cx));
+            cx.write_to_clipboard(ClipboardItem::new_string(svg));
+            self.status_level = StatusLevel::Ready;
+            self.status_message = m.status.copied_graph_svg.as_str().into();
+            cx.notify();
+            return;
+        }
         let raw = self.current_latex(cx);
         let mode = self.insert_mode;
         match self.services.copy_to_clipboard(&raw, format, mode) {
             Ok(_) => {
                 let label = match format {
-                    CopyFormat::Latex => "LaTeX",
-                    CopyFormat::MathMl => "MathML",
-                    CopyFormat::Omml => "OMML XML",
+                    CopyFormat::Latex => m.common.latex.as_str(),
+                    CopyFormat::MathMl => m.preview.tab_mathml.as_str(),
+                    CopyFormat::Omml => m.preview.tab_omml.as_str(),
+                    CopyFormat::Svg => "SVG",
                 };
-                self.status_is_error = false;
-                self.status_message = format!("Đã copy {label} vào Clipboard").into();
+                self.status_level = StatusLevel::Ready;
+                self.status_message = tr_fmt(&m.status.copied_fmt, &[("format", label)]).into();
             }
             Err(err) => {
-                self.status_is_error = true;
+                self.status_level = StatusLevel::Error;
                 self.status_message = err.to_string().into();
             }
         }
         cx.notify();
     }
 
-    fn save_current_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_export_file(&mut self, as_png: bool, cx: &mut Context<Self>) {
+        let m = tr(cx);
+        self.export_error = None;
+        if self.preview_tab == PreviewTab::Graph && !as_png {
+            let svg = export_graph_svg(&self.graph_state, Design::get(cx));
+            let path = default_export_path("svg");
+            match std::fs::write(&path, svg.as_bytes()) {
+                Ok(()) => {
+                    let path_str = path.display().to_string();
+                    let bytes = svg.len().to_string();
+                    self.status_level = StatusLevel::Ready;
+                    self.status_message = tr_fmt(
+                        &m.status.exported_graph_fmt,
+                        &[("path", &path_str), ("bytes", &bytes)],
+                    )
+                    .into();
+                }
+                Err(err) => {
+                    let msg: SharedString = err.to_string().into();
+                    self.export_error = Some(msg.clone());
+                    self.status_level = StatusLevel::Error;
+                    self.status_message = msg;
+                }
+            }
+            cx.notify();
+            return;
+        }
+
         let raw = self.current_latex(cx);
+        let opts = ExportOptions {
+            dpi: 300,
+            transparent_bg: false,
+            font_family: self.math_font.font_family().to_string(),
+        };
+        let ext = if as_png { "png" } else { "svg" };
+        let path = default_export_path(ext);
+        let res = if as_png {
+            self.services.export_png_to_file(&raw, &path, &opts)
+        } else {
+            self.services.export_svg_to_file(&raw, &path, &opts)
+        };
+        match res {
+            Ok(bytes) => {
+                let path_str = path.display().to_string();
+                let bytes_str = bytes.to_string();
+                self.status_level = StatusLevel::Ready;
+                self.status_message = tr_fmt(
+                    &m.status.exported_fmt,
+                    &[("path", &path_str), ("bytes", &bytes_str)],
+                )
+                .into();
+            }
+            Err(err) => {
+                let msg: SharedString = err.to_string().into();
+                self.export_error = Some(msg.clone());
+                self.status_level = StatusLevel::Error;
+                self.status_message = msg;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn save_current_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed_title = self.snippet_title_input.read(cx).value().to_string();
-        let effective_title = if typed_title.trim().is_empty() {
+        self.save_current_snippet_with_title(&typed_title, window, cx);
+    }
+
+    pub(crate) fn save_current_snippet_with_title(
+        &mut self,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = self.current_latex(cx);
+        let effective_title = if title.trim().is_empty() {
             auto_snippet_title(&raw)
         } else {
-            typed_title
+            title.trim().to_owned()
         };
 
         match self.services.save_snippet(&effective_title, &raw) {
             Ok(saved) => {
+                let m = tr(cx);
+                self.sidebar_previews.dismiss_save();
                 self.snippet_title_input.update(cx, |state, cx| {
                     state.set_value("", window, cx);
                 });
+                self.save_dialog_title_input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                });
                 self.snippets = self.services.list_snippets().unwrap_or_default();
-                self.status_is_error = false;
-                self.status_message = format!("Đã lưu mẫu \"{}\"", saved.title).into();
+                self.status_level = StatusLevel::Ready;
+                self.status_message = tr_fmt(
+                    &m.status.saved_template_fmt,
+                    &[("title", saved.title.as_str())],
+                )
+                .into();
             }
             Err(err) => {
-                self.status_is_error = true;
+                self.status_level = StatusLevel::Error;
                 self.status_message = err.to_string().into();
             }
         }
         cx.notify();
     }
 
-    fn delete_snippet_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn delete_snippet_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.services.delete_snippet(id) {
             Ok(()) => {
                 self.snippets = self.services.list_snippets().unwrap_or_default();
-                self.status_is_error = false;
-                self.status_message = "Đã xóa mẫu công thức".into();
+                self.status_level = StatusLevel::Ready;
+                self.status_message = tr(cx).status.deleted_template.as_str().into();
             }
             Err(err) => {
-                self.status_is_error = true;
+                self.status_level = StatusLevel::Error;
                 self.status_message = err.to_string().into();
             }
         }
         cx.notify();
     }
 
-    fn toggle_theme(window: &mut Window, cx: &mut Context<Self>) {
-        let next_mode = if cx.theme().is_dark() {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
-        };
-        Theme::change(next_mode, Some(window), cx);
+    pub(crate) fn export_snippets_json(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        match self.services.export_snippets_json() {
+            Ok(json) => {
+                let m = tr(cx);
+                let count = self.snippets.len().to_string();
+                cx.write_to_clipboard(ClipboardItem::new_string(json));
+                self.status_level = StatusLevel::Ready;
+                self.status_message =
+                    tr_fmt(&m.status.exported_snippets_fmt, &[("count", &count)]).into();
+            }
+            Err(err) => {
+                self.status_level = StatusLevel::Error;
+                self.status_message = err.to_string().into();
+            }
+        }
         cx.notify();
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let is_dark = theme.is_dark();
-
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(Label::new("OpenMathWord — Trình soạn thảo công thức").text_lg())
-                    .child(
-                        Label::new(
-                            "100% Pure Rust + GPUI Kit · Chèn Native Equation (OMML) vào Word & PowerPoint",
-                        )
-                        .text_xs()
-                        .text_color(theme.muted_foreground),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(self.render_target_selector(cx))
-                    .child(self.render_mode_selector(cx))
-                    .child(
-                        Button::new("toggle-theme")
-                            .small()
-                            .outline()
-                            .icon(if is_dark {
-                                IconName::Sun
-                            } else {
-                                IconName::Moon
-                            })
-                            .tooltip(if is_dark {
-                                "Chuyển sang giao diện Sáng"
-                            } else {
-                                "Chuyển sang giao diện Tối"
-                            })
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                Self::toggle_theme(window, cx);
-                            })),
-                    ),
-            )
-    }
-
-    fn render_target_selector(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .gap_1()
-            .child({
-                let btn = Button::new("target-word")
-                    .small()
-                    .label("Word")
-                    .tooltip("Chèn công thức vào Microsoft Word")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.office_target = OfficeTarget::Word;
-                        cx.notify();
-                    }));
-                if self.office_target == OfficeTarget::Word {
-                    btn.primary()
-                } else {
-                    btn.outline()
-                }
-            })
-            .child({
-                let btn = Button::new("target-powerpoint")
-                    .small()
-                    .label("PowerPoint")
-                    .tooltip("Chèn công thức vào Microsoft PowerPoint")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.office_target = OfficeTarget::PowerPoint;
-                        cx.notify();
-                    }));
-                if self.office_target == OfficeTarget::PowerPoint {
-                    btn.primary()
-                } else {
-                    btn.outline()
-                }
-            })
-    }
-
-    fn render_mode_selector(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .gap_1()
-            .child({
-                let btn = Button::new("mode-inline")
-                    .small()
-                    .label("Inline")
-                    .tooltip("Cùng dòng với văn bản (m:oMath)")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.insert_mode = InsertMode::Inline;
-                        cx.notify();
-                    }));
-                if self.insert_mode == InsertMode::Inline {
-                    btn.primary()
-                } else {
-                    btn.outline()
-                }
-            })
-            .child({
-                let btn = Button::new("mode-display")
-                    .small()
-                    .label("Display")
-                    .tooltip("Căn giữa đoạn riêng (m:oMathPara)")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.insert_mode = InsertMode::Display;
-                        cx.notify();
-                    }));
-                if self.insert_mode == InsertMode::Display {
-                    btn.primary()
-                } else {
-                    btn.outline()
-                }
-            })
-    }
-
-    fn render_editor_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let shortcut_caption = format!("Phím tắt: {INSERT_SHORTCUT_HINT} để chèn nhanh");
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(Label::new("Mã LaTeX (Hỗ trợ tiếng Việt trong \\text{...})").text_sm())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Label::new(shortcut_caption)
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground),
-                            )
-                            .child(
-                                Button::new("reset-sample")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::RotateCw)
-                                    .label("Mẫu chuẩn")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.load_latex(INITIAL_LATEX, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("clear-editor")
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::Close)
-                                    .label("Xóa")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.clear_editor(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            .child(Textarea::new(&self.editor).h(px(120.0)))
-    }
-
-    fn render_action_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let status_color = if self.status_is_error {
-            theme.danger
-        } else {
-            theme.muted_foreground
-        };
-        let host = target_label(self.office_target);
-        let insert_label = if self.busy_inserting {
-            format!("Đang chèn vào {host}...")
-        } else {
-            format!("Chèn vào {host} (OMML)")
+    pub(crate) fn import_snippets_json(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let m = tr(cx);
+        let Some(raw_json) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.status_level = StatusLevel::Error;
+            self.status_message = m.status.import_clipboard_empty.as_str().into();
+            cx.notify();
+            return;
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("insert-office")
-                            .primary()
-                            .icon(IconName::Check)
-                            .label(insert_label)
-                            .tooltip(format!(
-                                "Chèn công thức OMML vào {host} ({INSERT_SHORTCUT_HINT})"
-                            ))
-                            .disabled(self.busy_inserting)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trigger_office_insert(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("copy-omml")
-                            .outline()
-                            .icon(IconName::Copy)
-                            .label("Copy OMML")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trigger_copy(CopyFormat::Omml, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("copy-mathml")
-                            .outline()
-                            .label("Copy MathML")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trigger_copy(CopyFormat::MathMl, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("copy-latex")
-                            .outline()
-                            .label("Copy LaTeX")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trigger_copy(CopyFormat::Latex, cx);
-                            })),
-                    ),
-            )
-            .child(
-                Label::new(self.status_message.clone())
-                    .text_xs()
-                    .text_color(status_color),
-            )
+        match self.services.import_snippets_json(&raw_json) {
+            Ok(count) => {
+                let count_str = count.to_string();
+                self.snippets = self.services.list_snippets().unwrap_or_default();
+                self.status_level = StatusLevel::Ready;
+                self.status_message =
+                    tr_fmt(&m.status.imported_snippets_fmt, &[("count", &count_str)]).into();
+            }
+            Err(err) => {
+                self.status_level = StatusLevel::Error;
+                self.status_message = err.to_string().into();
+            }
+        }
+        cx.notify();
     }
 
-    fn render_history_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
+    fn adjust_zoom(&mut self, delta: i16, _: &mut Window, cx: &mut Context<Self>) {
+        let next = i32::from(self.preview_zoom_percent) + i32::from(delta);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        {
+            self.preview_zoom_percent = next.clamp(75, 220) as u16;
+        }
+        cx.notify();
+    }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
+    fn reset_zoom(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.preview_zoom_percent = DEFAULT_ZOOM;
+        cx.notify();
+    }
+
+    pub(crate) fn set_editor_valign(&mut self, valign: EditorVAlign, cx: &mut Context<Self>) {
+        if self.editor_valign != valign {
+            self.editor_valign = valign;
+            cx.notify();
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn render_main_split(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let custom_preview_body = match self.preview_tab {
+            PreviewTab::Graph => Some(render_graph_view(self, window, cx)),
+            PreviewTab::VariationTable => Some(render_variation_table_view(self, window, cx)),
+            PreviewTab::Visual | PreviewTab::Omml | PreviewTab::MathMl => None,
+        };
+
+        let preview_error_str = if self.preview_error_dismissed || self.preview_pending {
+            None
+        } else {
+            self.preview_error.as_deref()
+        };
+        let visual_focused = self.visual_focus.is_focused(window);
+        let visual_editable = self.can_edit_visual(cx);
+        let empty_source = self.editor.read(cx).value().trim().is_empty();
+        let xml_is_current = !self.preview_pending && self.preview_error.is_none();
+        let empty_output = SharedString::default();
+        let inside_matrix = is_inside_matrix(&self.visual_cursor);
+        let visual_range = self.visual_range();
+        let ast_for_preview = self.preview_ast.as_ref().filter(|_| !empty_source);
+        let locale = current_locale(cx);
+        let breadcrumbs = ast_for_preview
+            .map_or_default(|ast| cursor_breadcrumbs_for(ast, &self.visual_cursor, locale));
+        let inline_suggestions = self.inline_command_suggestions();
+        let preview_data = PreviewData {
+            active_tab: self.preview_tab,
+            insert_mode: self.insert_mode,
+            font_choice: self.math_font,
+            zoom_percent: self.preview_zoom_percent,
+            editor_align: self.editor_align,
+            editor_valign: self.editor_valign,
+            show_eq_number: self.show_eq_number,
+            vertical_rail_visible: self.vertical_rail_visible,
+            ast: ast_for_preview,
+            syntax_error: preview_error_str,
+            repair_latex: self.preview_repair_latex.as_deref(),
+            unicode_math: if empty_source {
+                &empty_output
+            } else {
+                &self.preview_unicode
+            },
+            omml: if xml_is_current {
+                &self.preview_omml
+            } else {
+                &empty_output
+            },
+            mathml: if xml_is_current {
+                &self.preview_mathml
+            } else {
+                &empty_output
+            },
+            visual_cursor: &self.visual_cursor,
+            visual_range: visual_range.as_ref(),
+            visual_focused,
+            visual_editable,
+            visual_focus_handle: &self.visual_focus,
+            inline_command: self.inline_command.as_ref(),
+            inline_suggestions: &inline_suggestions,
+            breadcrumbs: &breadcrumbs,
+            inside_matrix,
+            chemistry_edit: self
+                .chemistry_edit
+                .as_ref()
+                .map(chemistry::ChemistryEdit::view),
+        };
+
+        let viewport_width = window.viewport_size().width;
+        let left_workspace = v_flex()
+            .size_full()
+            .min_h_0()
+            .gap(px(8.))
             .child(
-                Label::new("Lịch sử gần đây (nhấn để nạp lại)")
-                    .text_xs()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(div().flex().flex_wrap().gap_1().children(
-                self.recent_history.iter().enumerate().map(|(idx, item)| {
-                    let latex_copy = item.latex.clone();
-                    let preview_label = truncate_chars(&item.latex, 32);
-                    Button::new(("hist", idx))
-                        .small()
-                        .ghost()
-                        .label(preview_label)
-                        .tooltip(item.latex.clone())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.load_latex(&latex_copy, window, cx);
+                v_flex().flex_1().w_full().min_h_0().child(
+                    v_resizable("workspace-v-split")
+                        .with_handle_appearance(Rc::new(|handle, _, cx| {
+                            let style = Design::get(cx);
+                            let color = if handle.is_active() {
+                                style.accent_text
+                            } else {
+                                style.stroke2
+                            };
+                            Some(
+                                h_flex()
+                                    .size_full()
+                                    .justify_center()
+                                    .child(div().w(px(32.)).h(px(3.)).rounded(px(2.)).bg(color))
+                                    .into_any_element(),
+                            )
                         }))
-                }),
-            ))
+                        .child(resizable_panel().child(render_preview_panel(
+                            &preview_data,
+                            &PreviewHandlers {
+                                select_tab: Self::select_preview_tab,
+                                select_font: |this: &mut Self, font, _, cx| {
+                                    this.math_font = font;
+                                    cx.notify();
+                                },
+                                zoom_delta: Self::adjust_zoom,
+                                zoom_reset: Self::reset_zoom,
+                                toggle_vertical_rail: |this: &mut Self, _, cx| {
+                                    this.toggle_vertical_rail(cx);
+                                },
+                                set_editor_align: |this: &mut Self, align, _, cx| {
+                                    this.set_editor_align(align, cx);
+                                },
+                                set_editor_valign: |this: &mut Self, valign, _, cx| {
+                                    this.set_editor_valign(valign, cx);
+                                },
+                                apply_text_style: Self::apply_visual_text_style,
+                                insert_new_line: Self::insert_new_equation_line,
+                                toggle_eq_number: |this: &mut Self, _, cx| {
+                                    this.toggle_eq_number(cx);
+                                },
+                                insert_quick_template: Self::insert_symbol_template,
+                                copy_format: |this: &mut Self, fmt, _, cx| {
+                                    this.trigger_copy(fmt, cx);
+                                },
+                                select_slot: Self::handle_visual_slot_select,
+                                double_click: Self::handle_visual_double_click,
+                                triple_click: Self::handle_visual_triple_click,
+                                jump_to_breadcrumb: Self::jump_to_breadcrumb,
+                                commit_inline_command: Self::commit_inline_command,
+                                cancel_inline_command: Self::cancel_inline_command,
+                                begin_drag: Self::begin_visual_drag,
+                                extend_drag: Self::extend_visual_drag,
+                                finish_drag: Self::finish_visual_drag,
+                                visual_key_down: Self::handle_visual_key_down,
+                                visual_stage_click: Self::handle_visual_stage_click,
+                                matrix_op: Self::handle_matrix_edit_op,
+                                edit_chemistry: Self::edit_chemistry,
+                                save_chemistry: Self::save_chemistry,
+                                cancel_chemistry: Self::cancel_chemistry,
+                                repair: |this, latex, window, cx| {
+                                    if this.preview_repair_latex.as_deref() == Some(latex) {
+                                        this.load_latex(latex, window, cx);
+                                    }
+                                },
+                                dismiss_error: |this, _, cx| {
+                                    this.preview_error_dismissed = true;
+                                    cx.notify();
+                                },
+                            },
+                            custom_preview_body,
+                            cx,
+                        )))
+                        .child(
+                            resizable_panel()
+                                .size(px(205.))
+                                .size_range(px(100.)..px(340.))
+                                .fixed()
+                                .visible(!self.latex_collapsed)
+                                .child(
+                                    div()
+                                        .size_full()
+                                        .pt(px(8.))
+                                        .child(self.render_editor_section(visual_focused, cx)),
+                                ),
+                        ),
+                ),
+            )
+            .when(self.latex_collapsed, |panel| {
+                panel.child(
+                    div()
+                        .w_full()
+                        .h(px(47.))
+                        .child(self.render_editor_section(visual_focused, cx)),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .child(self.render_action_bar(viewport_width < px(1020.), cx))
+                    .when_some(self.office_insert_notice, |bar, target| {
+                        bar.child(self.render_insert_notice(target, cx))
+                    }),
+            );
+
+        let right_sidebar = if self.right_pane.is_tool_pane() {
+            render_tool_pane(self, window, cx)
+        } else {
+            let current_latex = self.current_latex(cx);
+            render_sidebar_panel(
+                self.sidebar_tab,
+                &self.snippets,
+                &self.recent_history,
+                &self.snippet_title_input,
+                &self.history_search_input,
+                &self.snippet_search_input,
+                &mut self.sidebar_previews,
+                &self.services,
+                &current_latex,
+                &SidebarHandlers {
+                    select_tab: |this: &mut Self, tab, _, cx| {
+                        this.sidebar_tab = tab;
+                        this.right_pane = match tab {
+                            SidebarTab::Snippets => RightPaneMode::Snippets,
+                            SidebarTab::History => RightPaneMode::History,
+                        };
+                        cx.notify();
+                    },
+                    close: |this: &mut Self, _, cx| {
+                        this.sidebar_visible = false;
+                        this.sidebar_previews.dismiss_save();
+                        cx.notify();
+                    },
+                    save: Self::save_current_snippet,
+                    load: Self::load_latex,
+                    delete: Self::delete_snippet_by_id,
+                    export_json: Self::export_snippets_json,
+                    import_json: Self::import_snippets_json,
+                },
+                cx,
+            )
+            .into_any_element()
+        };
+
+        if viewport_width < px(960.) {
+            return v_flex()
+                .id("workspace-stacked-body")
+                .size_full()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .when(self.sidebar_visible, |el| el.min_h(px(320.)))
+                        .w_full()
+                        .child(left_workspace),
+                )
+                .when(self.sidebar_visible, |stack| {
+                    stack.child(div().w_full().h(px(300.)).flex_shrink_0().child(right_sidebar))
+                })
+                .into_any_element();
+        }
+
+        h_resizable("workspace-h-split")
+            .child(resizable_panel().child(left_workspace))
+            .child(
+                resizable_panel()
+                    .size(px(310.))
+                    .size_range(px(248.)..px(428.))
+                    .fixed()
+                    .visible(self.sidebar_visible)
+                    .child(div().size_full().pl(px(8.)).child(right_sidebar)),
+            )
+            .into_any_element()
     }
 }
 
 impl Render for EquationWorkspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let preview_data = PreviewData {
-            active_tab: self.preview_tab,
-            unicode_math: &self.preview_unicode,
-            omml: &self.preview_omml,
-            mathml: &self.preview_mathml,
-            elapsed_micros: self.preview_elapsed_micros,
-        };
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.applied_locale != current_locale(cx) {
+            self.refresh_locale_placeholders(window, cx);
+        }
+        let viewport_width = window.viewport_size().width;
+        if viewport_width <= px(480.) {
+            let narrow = render_narrow_workspace(self, window, cx);
+            let modal = render_active_dialog(self, window, cx);
+            return div()
+                .relative()
+                .size_full()
+                .id("equation-workspace-narrow")
+                .track_focus(&self.workspace_focus)
+                .child(narrow)
+                .when_some(modal, |root, overlay| root.child(overlay))
+                .into_any_element();
+        }
+
+        let design = Design::get(cx);
+        let search_query = self.symbol_search_input.read(cx).value().to_string();
+        let graph_active = self.preview_tab == PreviewTab::Graph;
+        let palette = render_symbol_palette(
+            self.active_ribbon_tab,
+            self.matrix_bracket_style,
+            self.matrix_size,
+            self.ribbon_collapsed,
+            graph_active,
+            &self.recent_symbols,
+            &self.symbol_search_input,
+            &search_query,
+            &PaletteHandlers {
+                select_tab: |this: &mut Self, tab, _, cx| {
+                    this.active_ribbon_tab = tab;
+                    this.ribbon_collapsed = false;
+                    cx.notify();
+                },
+                select_matrix_style: |this: &mut Self, style, _, cx| {
+                    this.matrix_bracket_style = style;
+                    cx.notify();
+                },
+                select_matrix_size: |this: &mut Self, size, _, cx| {
+                    this.matrix_size = size;
+                    cx.notify();
+                },
+                insert_symbol: Self::insert_symbol_template,
+                load_preset: Self::load_latex,
+                toggle_collapse: |this: &mut Self, _, cx| {
+                    this.ribbon_collapsed = !this.ribbon_collapsed;
+                    cx.notify();
+                },
+                toggle_graph: Self::toggle_graph_view,
+                save_snippet: |this: &mut Self, window, cx| {
+                    this.open_dialog(ActiveDialog::SaveTemplate, window, cx);
+                },
+                manage_snippets: |this: &mut Self, _, cx| {
+                    this.open_right_pane(RightPaneMode::Snippets, cx);
+                },
+                import_json: Self::import_snippets_json,
+                open_variation_table: |this: &mut Self, window, cx| {
+                    this.open_variation_table(VariationTableMode::Variation, window, cx);
+                },
+                open_sign_table: |this: &mut Self, window, cx| {
+                    this.open_variation_table(VariationTableMode::Sign, window, cx);
+                },
+                open_ocr_image: |this: &mut Self, window, cx| {
+                    this.open_dialog(ActiveDialog::Ocr { handwriting: false }, window, cx);
+                },
+                open_ocr_handwriting: |this: &mut Self, window, cx| {
+                    this.open_dialog(ActiveDialog::Ocr { handwriting: true }, window, cx);
+                },
+                open_batch_convert: |this: &mut Self, _, cx| {
+                    this.open_right_pane(RightPaneMode::Convert, cx);
+                },
+                open_numbering: |this: &mut Self, _, cx| {
+                    this.numbering_state.focus_cross_ref = false;
+                    this.open_right_pane(RightPaneMode::Numbers, cx);
+                },
+                open_cross_ref: |this: &mut Self, _, cx| {
+                    this.numbering_state.focus_cross_ref = true;
+                    this.open_right_pane(RightPaneMode::Numbers, cx);
+                },
+                open_read_aloud: |this: &mut Self, _, cx| {
+                    this.open_right_pane(RightPaneMode::A11y, cx);
+                },
+                open_alt_text: |this: &mut Self, _, cx| {
+                    this.open_right_pane(RightPaneMode::A11y, cx);
+                },
+                open_shortcuts: |this: &mut Self, window, cx| {
+                    this.open_dialog(ActiveDialog::Shortcuts, window, cx);
+                },
+                open_welcome: |this: &mut Self, window, cx| {
+                    this.open_dialog(ActiveDialog::Welcome, window, cx);
+                },
+            },
+            cx,
+        )
+        .into_any_element();
+
+        let title_bar = self.render_title_bar(window, cx).into_any_element();
+        let main_split = self.render_main_split(window, cx).into_any_element();
+        let status_bar = self.render_status_bar(cx).into_any_element();
+        let modal = render_active_dialog(self, window, cx);
 
         div()
-            .flex()
-            .flex_col()
+            .relative()
             .size_full()
-            .p_4()
-            .gap_3()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .child(self.render_header(cx))
+            .id("equation-workspace")
+            .track_focus(&self.workspace_focus)
+            .bg(design.bg)
+            .text_color(design.text)
+            .text_size(px(13.))
+            .line_height(px(20.))
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_3()
+                v_flex()
+                    .size_full()
+                    .child(title_bar)
+                    .child(div().w_full().flex_shrink_0().px(px(8.)).child(palette))
                     .child(
-                        div()
-                            .id("main-workspace-scroll")
+                        h_flex()
                             .flex_1()
-                            .min_w_0()
+                            .w_full()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(render_symbol_palette(
-                                self.active_category,
-                                |this, category, _, cx| {
-                                    this.active_category = category;
-                                    cx.notify();
-                                },
-                                |this, template, window, cx| {
-                                    this.insert_template(template, window, cx);
-                                },
-                                cx,
-                            ))
-                            .child(self.render_editor_section(cx))
-                            .child(render_preview_panel(
-                                &preview_data,
-                                |this, tab, _, cx| {
-                                    this.preview_tab = tab;
-                                    cx.notify();
-                                },
-                                cx,
-                            ))
-                            .child(self.render_action_bar(cx))
-                            .child(self.render_history_strip(cx)),
+                            .p(px(8.))
+                            .child(main_split),
                     )
-                    .child(render_snippets_panel(
-                        &self.snippets,
-                        &self.snippet_title_input,
-                        &SnippetHandlers {
-                            on_save: Self::save_current_snippet,
-                            on_load: Self::load_latex,
-                            on_delete: Self::delete_snippet_by_id,
-                        },
-                        cx,
-                    )),
+                    .child(status_bar),
             )
+            .when_some(modal, |root, overlay| root.child(overlay))
+            .into_any_element()
     }
 }

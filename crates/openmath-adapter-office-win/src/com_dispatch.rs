@@ -209,6 +209,18 @@ impl SafeDispatch {
         self.invoke_with_retry(id, DISPATCH_METHOD, &mut params)
     }
 
+    fn call_method_i32(&self, name: &str, arg_i32: i32) -> Result<OwnedVariant, AppError> {
+        let id = self.disp_id(name)?;
+        let mut arg = OwnedVariant(VARIANT::from(arg_i32));
+        let mut params = DISPPARAMS {
+            rgvarg: &raw mut arg.0,
+            rgdispidNamedArgs: std::ptr::null_mut(),
+            cArgs: 1,
+            cNamedArgs: 0,
+        };
+        self.invoke_with_retry(id, DISPATCH_METHOD, &mut params)
+    }
+
     fn call_method_no_args(&self, name: &str) -> Result<OwnedVariant, AppError> {
         let id = self.disp_id(name)?;
         let mut params = DISPPARAMS::default();
@@ -283,6 +295,59 @@ pub(crate) fn insert_omml(
         OfficeTarget::Word => insert_into_word(payload, mode),
         OfficeTarget::PowerPoint => insert_into_powerpoint(payload, mode),
     }
+}
+
+pub(crate) fn read_selected_omml(target: OfficeTarget) -> Result<Option<String>, AppError> {
+    if target != OfficeTarget::Word {
+        return Ok(None);
+    }
+    let word = SafeDispatch::get_active_object(OfficeTarget::Word)?;
+    let docs_count = read_collection_count_checked(&word, "Documents")?;
+    if docs_count <= 0 {
+        return Ok(None);
+    }
+    let selection = word.get_prop_dispatch("Selection")?;
+    let omaths = match selection.get_prop_dispatch("OMaths") {
+        Ok(col) if col.get_prop("Count").ok().and_then(|v| v.as_i32()).unwrap_or(0) > 0 => col,
+        _ => {
+            let range = selection.get_prop_dispatch("Range")?;
+            let col = range.get_prop_dispatch("OMaths")?;
+            if col.get_prop("Count").ok().and_then(|v| v.as_i32()).unwrap_or(0) <= 0 {
+                return Ok(None);
+            }
+            col
+        }
+    };
+    let first = omaths.call_method_i32("Item", 1)?.as_dispatch(OfficeTarget::Word)?;
+    let math_range = first.get_prop_dispatch("Range")?;
+    Ok(math_range.get_prop("WordOpenXML")?.as_string())
+}
+
+pub(crate) fn update_selected_omml(
+    target: OfficeTarget,
+    payload: &OmmlPayload,
+    mode: InsertMode,
+) -> Result<(), AppError> {
+    if target != OfficeTarget::Word {
+        return insert_into_powerpoint(payload, mode);
+    }
+    let word = SafeDispatch::get_active_object(OfficeTarget::Word)?;
+    let docs_count = read_collection_count_checked(&word, "Documents")?;
+    if docs_count <= 0 {
+        return Err(AppError::OfficeComError(
+            "Microsoft Word đang mở nhưng chưa có tài liệu nào.".into(),
+        ));
+    }
+    let _screen_guard = ScreenUpdatingGuard::suspend(word.clone());
+    let selection = word.get_prop_dispatch("Selection")?;
+    let omaths = selection.get_prop_dispatch("OMaths")?;
+    if omaths.get_prop("Count").ok().and_then(|v| v.as_i32()).unwrap_or(0) > 0 {
+        let first = omaths.call_method_i32("Item", 1)?.as_dispatch(OfficeTarget::Word)?;
+        let math_range = first.get_prop_dispatch("Range")?;
+        let _ = math_range.call_method_str("InsertXML", &payload.word_open_xml)?;
+        return Ok(());
+    }
+    insert_into_word(payload, mode)
 }
 
 fn get_word_context() -> Result<OfficeContext, AppError> {

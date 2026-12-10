@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::MathNode;
+
 /// Insertion layout mode in Microsoft Word or `PowerPoint`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InsertMode {
@@ -22,6 +24,67 @@ pub enum CopyFormat {
     Latex,
     MathMl,
     Omml,
+    Svg,
+}
+
+/// Preferred mathematical typeface used for 2D preview and vector export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum MathFontChoice {
+    #[default]
+    SystemSerif,
+    CambriaMath,
+    StixTwo,
+    TimesNewRoman,
+}
+
+impl MathFontChoice {
+    /// All selectable mathematical font presets in UI order.
+    pub const ALL: [Self; 4] = [
+        Self::SystemSerif,
+        Self::CambriaMath,
+        Self::StixTwo,
+        Self::TimesNewRoman,
+    ];
+
+    /// Short human-readable label shown in the UI selector.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SystemSerif => "Georgia Serif",
+            Self::CambriaMath => "Cambria Math",
+            Self::StixTwo => "STIX Two",
+            Self::TimesNewRoman => "Times New Roman",
+        }
+    }
+
+    /// CSS / OS font-family name passed to the renderer and SVG exporter.
+    #[must_use]
+    pub const fn font_family(self) -> &'static str {
+        match self {
+            Self::SystemSerif => "Georgia",
+            Self::CambriaMath => "Cambria Math",
+            Self::StixTwo => "STIX Two Math",
+            Self::TimesNewRoman => "Times New Roman",
+        }
+    }
+}
+
+/// Options controlling `SVG` and `PNG` raster export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportOptions {
+    pub dpi: u32,
+    pub transparent_bg: bool,
+    pub font_family: String,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            dpi: 300,
+            transparent_bg: false,
+            font_family: MathFontChoice::SystemSerif.font_family().to_string(),
+        }
+    }
 }
 
 /// Validated Office Math Markup Language (OMML) and `MathML` payload ready for insertion.
@@ -64,6 +127,9 @@ pub struct RenderedPreview {
     pub omath_fragment: String,
     /// Elapsed conversion duration in microseconds.
     pub elapsed_micros: u64,
+    /// Parsed structured AST for native 2D GPU equation rendering.
+    #[serde(default)]
+    pub ast: Option<MathNode>,
 }
 
 /// Stored history record of an inserted or copied equation.
@@ -90,22 +156,38 @@ pub enum SymbolCategory {
     Basic,
     Calculus,
     Matrices,
+    Functions,
     Greek,
     Relations,
+    Delimiters,
     Chemistry,
 }
 
 impl SymbolCategory {
+    /// All categories in recommended ribbon display order.
+    pub const ALL: [Self; 8] = [
+        Self::Basic,
+        Self::Calculus,
+        Self::Matrices,
+        Self::Functions,
+        Self::Greek,
+        Self::Relations,
+        Self::Delimiters,
+        Self::Chemistry,
+    ];
+
     /// Display label in Vietnamese for UI tabs.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Basic => "Cơ bản",
             Self::Calculus => "Giải tích",
-            Self::Matrices => "Ma trận",
+            Self::Matrices => "Ma trận & Hệ",
+            Self::Functions => "Hàm & Dấu mũ",
             Self::Greek => "Hy Lạp",
-            Self::Relations => "Quan hệ",
-            Self::Chemistry => "Hóa học",
+            Self::Relations => "Quan hệ & Logic",
+            Self::Delimiters => "Ngoặc & Bao",
+            Self::Chemistry => "Lý & Hóa",
         }
     }
 }

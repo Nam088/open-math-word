@@ -8,10 +8,13 @@ mod equation;
 mod error;
 mod latex;
 
-pub use ast::{DelimiterKind, MatrixKind, MathNode, NaryOperator, TextStyle};
+pub use ast::{
+    ColumnAlign, DelimiterKind, EnclosureKind, MathNode, MatrixKind, NaryOperator, StackPosition,
+    TextStyle,
+};
 pub use equation::{
-    CopyFormat, HistoryEntry, InsertMode, OfficeContext, OfficeTarget, OmmlPayload,
-    RenderedPreview, Snippet, SymbolCategory, SymbolItem,
+    CopyFormat, ExportOptions, HistoryEntry, InsertMode, MathFontChoice, OfficeContext,
+    OfficeTarget, OmmlPayload, RenderedPreview, Snippet, SymbolCategory, SymbolItem,
 };
 pub use error::DomainError;
 pub use latex::LatexSource;

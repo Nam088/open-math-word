@@ -1,10 +1,12 @@
+use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use openmath_domain::{
-    CopyFormat, HistoryEntry, InsertMode, LatexSource, OfficeContext, OfficeTarget,
-    RenderedPreview, Snippet,
+    CopyFormat, ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode, OfficeContext,
+    OfficeTarget, RenderedPreview, Snippet,
 };
 
 use crate::{
@@ -113,9 +115,98 @@ impl AppServices {
                     .latex_to_omml(&src, mode, 12.0)?
                     .omath_fragment
             }
+            CopyFormat::Svg => self
+                .omml_codec
+                .latex_to_svg(&src, &ExportOptions::default())?,
         };
         self.clipboard.copy_text(&text)?;
         Ok(text)
+    }
+
+    /// Serializes an edited visual AST back into normalized LaTeX source.
+    pub fn ast_to_latex(&self, node: &MathNode) -> Result<String, AppError> {
+        let src = self.omml_codec.ast_to_latex(node)?;
+        Ok(src.as_str().to_string())
+    }
+
+    /// Converts pasted or read `OMML` / `MathML` markup back into LaTeX source.
+    pub fn import_omml_or_mathml(&self, markup: &str) -> Result<String, AppError> {
+        let src = self.omml_codec.omml_or_mathml_to_latex(markup)?;
+        Ok(src.as_str().to_string())
+    }
+
+    /// Reads the currently selected equation from Office and converts it into LaTeX if present.
+    pub fn read_selected_from_office(
+        &self,
+        target: OfficeTarget,
+    ) -> Result<Option<String>, AppError> {
+        let Some(xml) = self.office_bridge.read_selected_omml(target)? else {
+            return Ok(None);
+        };
+        let latex = self.import_omml_or_mathml(&xml)?;
+        Ok(Some(latex))
+    }
+
+    /// Replaces the currently selected equation in Office with an updated OMML equation.
+    pub fn update_selected_in_office(
+        &self,
+        raw_latex: &str,
+        target: OfficeTarget,
+        mode: InsertMode,
+    ) -> Result<InsertOutcome, AppError> {
+        let src = LatexSource::parse(raw_latex)?;
+        let context = self.office_bridge.get_context(target)?;
+        if !context.running {
+            return Err(AppError::OfficeNotRunning);
+        }
+        let font_size_pt = sanitize_font_size(context.font_size_pt);
+        let payload = self.omml_codec.latex_to_omml(&src, mode, font_size_pt)?;
+        let elapsed_ms = self
+            .office_bridge
+            .update_selected_omml(target, &payload, mode)?;
+        Ok(InsertOutcome {
+            font_size_pt,
+            elapsed_ms,
+        })
+    }
+
+    /// Renders a standalone `SVG` document from raw LaTeX.
+    pub fn export_svg(&self, raw_latex: &str, opts: &ExportOptions) -> Result<String, AppError> {
+        let src = LatexSource::parse(raw_latex)?;
+        self.omml_codec.latex_to_svg(&src, opts)
+    }
+
+    /// Writes a standalone `SVG` export to `path`, returning bytes written.
+    pub fn export_svg_to_file(
+        &self,
+        raw_latex: &str,
+        path: &Path,
+        opts: &ExportOptions,
+    ) -> Result<usize, AppError> {
+        let svg = self.export_svg(raw_latex, opts)?;
+        fs::write(path, svg.as_bytes())
+            .map_err(|e| AppError::StorageError(format!("Không thể lưu file SVG: {e}")))?;
+        Ok(svg.len())
+    }
+
+    /// Renders and writes a `PNG` export at `opts.dpi` to `path`, returning bytes written.
+    pub fn export_png_to_file(
+        &self,
+        raw_latex: &str,
+        path: &Path,
+        opts: &ExportOptions,
+    ) -> Result<usize, AppError> {
+        let src = LatexSource::parse(raw_latex)?;
+        let bytes = self.omml_codec.latex_to_png(&src, opts)?;
+        fs::write(path, &bytes)
+            .map_err(|e| AppError::StorageError(format!("Không thể lưu file PNG: {e}")))?;
+        Ok(bytes.len())
+    }
+
+    /// Normalizes legacy VNI Vietnamese text inside `\text{...}` blocks of `raw_latex`.
+    #[must_use]
+    pub fn normalize_vni(&self, raw_latex: &str) -> String {
+        self.omml_codec.normalize_vni_latex(raw_latex)
     }
 
     pub fn list_recent_history(&self, limit: usize) -> Result<Vec<HistoryEntry>, AppError> {
@@ -322,6 +413,30 @@ mod tests {
         fn latex_to_mathml(&self, src: &LatexSource) -> Result<String, AppError> {
             Ok(format!("<math>{}</math>", src.as_str()))
         }
+
+        fn omml_or_mathml_to_latex(&self, markup: &str) -> Result<LatexSource, AppError> {
+            let trimmed = markup
+                .trim()
+                .trim_start_matches("<m:oMath>")
+                .trim_end_matches("</m:oMath>");
+            Ok(LatexSource::parse(trimmed)?)
+        }
+
+        fn ast_to_latex(&self, _node: &MathNode) -> Result<LatexSource, AppError> {
+            Ok(LatexSource::parse("x")?)
+        }
+
+        fn latex_to_svg(&self, src: &LatexSource, _opts: &ExportOptions) -> Result<String, AppError> {
+            Ok(format!("<svg>{}</svg>", src.as_str()))
+        }
+
+        fn latex_to_png(&self, _src: &LatexSource, _opts: &ExportOptions) -> Result<Vec<u8>, AppError> {
+            Ok(vec![0x89, b'P', b'N', b'G'])
+        }
+
+        fn normalize_vni_latex(&self, raw_latex: &str) -> String {
+            raw_latex.replace("Toaùn", "Toán")
+        }
     }
 
     struct FakePreview;
@@ -332,6 +447,7 @@ mod tests {
                 mathml: format!("<math>{}</math>", src.as_str()),
                 omath_fragment: format!("<m:oMath>{}</m:oMath>", src.as_str()),
                 elapsed_micros: 120,
+                ast: None,
             })
         }
     }
@@ -593,6 +709,25 @@ mod tests {
         let second = services.seed_starter_snippets_if_empty()?;
         assert_eq!(second, 0);
         assert_eq!(services.list_snippets()?.len(), seeded);
+        Ok(())
+    }
+
+    #[test]
+    fn copies_svg_imports_omml_and_normalizes_vni() -> Result<(), AppError> {
+        let bridge = Arc::new(FakeOfficeBridge::running(12.0));
+        let (services, clip) = make_services(bridge);
+
+        let svg = services.copy_to_clipboard("x^2", CopyFormat::Svg, InsertMode::Inline)?;
+        assert!(svg.starts_with("<svg>"));
+        let Ok(guard) = clip.0.lock() else {
+            return Err(AppError::ClipboardError("lock".into()));
+        };
+        assert_eq!(guard.as_deref(), Some(svg.as_str()));
+
+        let imported = services.import_omml_or_mathml("<m:oMath>a + b</m:oMath>")?;
+        assert_eq!(imported, "a + b");
+
+        assert_eq!(services.normalize_vni("\\text{Toaùn}"), "\\text{Toán}");
         Ok(())
     }
 }

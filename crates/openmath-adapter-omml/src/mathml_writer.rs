@@ -1,7 +1,9 @@
 use std::io::Cursor;
 
 use openmath_app::AppError;
-use openmath_domain::{DelimiterKind, MathNode, MatrixKind, NaryOperator};
+use openmath_domain::{
+    ColumnAlign, EnclosureKind, MathNode, MatrixKind, NaryOperator, StackPosition,
+};
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
@@ -29,7 +31,9 @@ fn write_node(w: &mut Writer<Cursor<Vec<u8>>>, node: &MathNode) -> Result<(), Ap
             }
             Ok(())
         }),
-        MathNode::Identifier(id) => write_text_tag(w, "mi", id),
+        MathNode::Identifier(id) => {
+            write_text_tag(w, "mi", if id == "\\mathbb{}" { "" } else { id })
+        }
         MathNode::Number(n) => write_text_tag(w, "mn", n),
         MathNode::Operator(op) => write_text_tag(w, "mo", op),
         MathNode::Text { content, .. } => write_text_tag(w, "mtext", content),
@@ -71,19 +75,118 @@ fn write_node(w: &mut Writer<Cursor<Vec<u8>>>, node: &MathNode) -> Result<(), Ap
         } => write_nary(w, *operator, lower.as_deref(), upper.as_deref(), body),
         MathNode::Matrix { kind, rows } => write_matrix(w, *kind, rows),
         MathNode::Delimiter { left, right, body } => write_tag(w, "mrow", |w| {
-            let l = delim_str(*left);
+            let l = left.as_str();
             if !l.is_empty() {
                 write_text_tag(w, "mo", l)?;
             }
             write_node(w, body)?;
-            let r = delim_str(*right);
+            let r = right.as_str();
             if !r.is_empty() {
                 write_text_tag(w, "mo", r)?;
             }
             Ok(())
         }),
         MathNode::Accent { symbol, base } => write_accent(w, symbol, base),
+        MathNode::Enclosure { kind, body, label } => {
+            write_enclosure(w, *kind, body, label.as_deref())
+        }
+        MathNode::Stacked {
+            base,
+            annotation,
+            position,
+        } => write_stacked(w, base, annotation, *position),
+        MathNode::AlignedArray { alignments, rows } => write_aligned_array(w, alignments, rows),
     }
+}
+
+fn write_enclosure(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    kind: EnclosureKind,
+    body: &MathNode,
+    label: Option<&MathNode>,
+) -> Result<(), AppError> {
+    match kind {
+        EnclosureKind::Boxed | EnclosureKind::Cancel => {
+            let mut el = BytesStart::new("menclose");
+            let notation = match kind {
+                EnclosureKind::Cancel => "updiagonalstrike",
+                EnclosureKind::Boxed | EnclosureKind::Overbrace | EnclosureKind::Underbrace => {
+                    "box"
+                }
+            };
+            el.push_attribute(("notation", notation));
+            write_start(w, el)?;
+            write_node(w, body)?;
+            write_end(w, "menclose")
+        }
+        EnclosureKind::Overbrace | EnclosureKind::Underbrace => {
+            let (tag, brace) = if kind == EnclosureKind::Overbrace {
+                ("mover", "⏞")
+            } else {
+                ("munder", "⏟")
+            };
+            if let Some(lbl) = label {
+                write_tag(w, tag, |w| {
+                    write_tag(w, tag, |w| {
+                        write_node(w, body)?;
+                        write_text_tag(w, "mo", brace)
+                    })?;
+                    write_node(w, lbl)
+                })
+            } else {
+                write_tag(w, tag, |w| {
+                    write_node(w, body)?;
+                    write_text_tag(w, "mo", brace)
+                })
+            }
+        }
+    }
+}
+
+fn write_stacked(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    base: &MathNode,
+    annotation: &MathNode,
+    position: StackPosition,
+) -> Result<(), AppError> {
+    let tag = match position {
+        StackPosition::Over => "mover",
+        StackPosition::Under => "munder",
+    };
+    write_tag(w, tag, |w| {
+        write_node(w, base)?;
+        write_node(w, annotation)
+    })
+}
+
+fn write_aligned_array(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    alignments: &[ColumnAlign],
+    rows: &[Vec<MathNode>],
+) -> Result<(), AppError> {
+    let mut tbl = BytesStart::new("mtable");
+    if !alignments.is_empty() {
+        let spec = alignments
+            .iter()
+            .map(|a| match a {
+                ColumnAlign::Left => "left",
+                ColumnAlign::Center => "center",
+                ColumnAlign::Right => "right",
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        tbl.push_attribute(("columnalign", spec.as_str()));
+    }
+    write_start(w, tbl)?;
+    for row in rows {
+        write_tag(w, "mtr", |w| {
+            for cell in row {
+                write_tag(w, "mtd", |w| write_node(w, cell))?;
+            }
+            Ok(())
+        })?;
+    }
+    write_end(w, "mtable")
 }
 
 fn write_accent(
@@ -99,6 +202,7 @@ fn write_accent(
     }
     let glyph = match symbol {
         "\u{20D7}" => "→",
+        "\u{20D6}" => "←",
         "\u{0302}" => "^",
         "\u{0303}" => "~",
         "\u{0305}" => "‾",
@@ -247,12 +351,15 @@ fn write_nary(
         let op_text = match operator {
             NaryOperator::Integral => "∫",
             NaryOperator::DoubleIntegral => "∬",
+            NaryOperator::TripleIntegral => "∭",
             NaryOperator::ContourIntegral => "∮",
+            NaryOperator::SurfaceIntegral => "∯",
             NaryOperator::Sum => "∑",
             NaryOperator::Product => "∏",
             NaryOperator::Coproduct => "∐",
             NaryOperator::Union => "⋃",
             NaryOperator::Intersection => "⋂",
+            NaryOperator::DirectSum => "⨁",
         };
         let scripted = MathNode::Script {
             base: Box::new(MathNode::Operator(op_text.to_string())),
@@ -304,21 +411,6 @@ const fn matrix_delims(kind: MatrixKind) -> (&'static str, &'static str) {
     }
 }
 
-const fn delim_str(kind: DelimiterKind) -> &'static str {
-    match kind {
-        DelimiterKind::ParenOpen => "(",
-        DelimiterKind::ParenClose => ")",
-        DelimiterKind::BracketOpen => "[",
-        DelimiterKind::BracketClose => "]",
-        DelimiterKind::BraceOpen => "{",
-        DelimiterKind::BraceClose => "}",
-        DelimiterKind::Pipe => "|",
-        DelimiterKind::DoublePipe => "‖",
-        DelimiterKind::AngleOpen => "⟨",
-        DelimiterKind::AngleClose => "⟩",
-        DelimiterKind::Empty => "",
-    }
-}
 
 fn write_tag<F>(w: &mut Writer<Cursor<Vec<u8>>>, name: &str, inner: F) -> Result<(), AppError>
 where
@@ -395,6 +487,27 @@ mod tests {
         let under = render("\\underline{a + b}")?;
         assert!(under.contains("<munder>"));
         assert!(under.contains("<mo>_</mo></munder>"));
+        Ok(())
+    }
+
+    #[test]
+    fn renders_new_nary_operators_and_empty_slots() -> Result<(), AppError> {
+        for (latex, glyph) in [
+            ("\\iiint_{}^{}", "∭"),
+            ("\\oiint_{}^{}", "∯"),
+            ("\\bigoplus_{}^{}", "⨁"),
+        ] {
+            let mml = render(latex)?;
+            assert!(mml.contains("<msubsup>"));
+            assert!(mml.contains(glyph));
+        }
+
+        let bb = render("\\mathbb{}")?;
+        assert!(bb.contains("<mi></mi>"));
+        assert!(!bb.contains("\\mathbb"));
+
+        let nth = render("\\sqrt[]{}")?;
+        assert!(nth.contains("<mroot><mrow></mrow><mrow></mrow></mroot>"));
         Ok(())
     }
 }

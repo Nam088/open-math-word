@@ -20,6 +20,16 @@ enum StaCommand {
         mode: InsertMode,
         reply: mpsc::Sender<Result<u64, AppError>>,
     },
+    ReadSelectedOmml {
+        target: OfficeTarget,
+        reply: mpsc::Sender<Result<Option<String>, AppError>>,
+    },
+    UpdateSelectedOmml {
+        target: OfficeTarget,
+        payload: OmmlPayload,
+        mode: InsertMode,
+        reply: mpsc::Sender<Result<u64, AppError>>,
+    },
     Shutdown,
 }
 
@@ -90,6 +100,34 @@ impl OfficeBridgePort for WindowsOfficeBridge {
         rx.recv_timeout(REQUEST_TIMEOUT)
             .map_err(map_recv_error)?
     }
+
+    fn read_selected_omml(&self, target: OfficeTarget) -> Result<Option<String>, AppError> {
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .try_send(StaCommand::ReadSelectedOmml { target, reply: tx })
+            .map_err(|err| map_send_error(&err))?;
+        rx.recv_timeout(REQUEST_TIMEOUT)
+            .map_err(map_recv_error)?
+    }
+
+    fn update_selected_omml(
+        &self,
+        target: OfficeTarget,
+        payload: &OmmlPayload,
+        mode: InsertMode,
+    ) -> Result<u64, AppError> {
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .try_send(StaCommand::UpdateSelectedOmml {
+                target,
+                payload: payload.clone(),
+                mode,
+                reply: tx,
+            })
+            .map_err(|err| map_send_error(&err))?;
+        rx.recv_timeout(REQUEST_TIMEOUT)
+            .map_err(map_recv_error)?
+    }
 }
 
 fn map_send_error<T>(err: &TrySendError<T>) -> AppError {
@@ -120,7 +158,11 @@ fn run_sta_loop(receiver: &mpsc::Receiver<StaCommand>) {
                     StaCommand::GetContext { reply, .. } => {
                         let _ = reply.send(Err(err.clone()));
                     }
-                    StaCommand::InsertOmml { reply, .. } => {
+                    StaCommand::InsertOmml { reply, .. }
+                    | StaCommand::UpdateSelectedOmml { reply, .. } => {
+                        let _ = reply.send(Err(err.clone()));
+                    }
+                    StaCommand::ReadSelectedOmml { reply, .. } => {
                         let _ = reply.send(Err(err.clone()));
                     }
                     StaCommand::Shutdown => break,
@@ -147,6 +189,21 @@ fn run_sta_loop(receiver: &mpsc::Receiver<StaCommand>) {
                 });
                 let _ = reply.send(res);
             }
+            StaCommand::ReadSelectedOmml { target, reply } => {
+                let _ = reply.send(execute_read_selected_omml(target));
+            }
+            StaCommand::UpdateSelectedOmml {
+                target,
+                payload,
+                mode,
+                reply,
+            } => {
+                let start = Instant::now();
+                let res = execute_update_selected_omml(target, &payload, mode).map(|()| {
+                    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+                });
+                let _ = reply.send(res);
+            }
             StaCommand::Shutdown => break,
         }
     }
@@ -158,6 +215,7 @@ fn execute_get_context(target: OfficeTarget) -> Result<OfficeContext, AppError> 
 }
 
 #[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)]
 fn execute_get_context(_target: OfficeTarget) -> Result<OfficeContext, AppError> {
     Ok(OfficeContext::default())
 }
@@ -173,6 +231,35 @@ fn execute_insert_omml(
 
 #[cfg(not(windows))]
 fn execute_insert_omml(
+    _target: OfficeTarget,
+    _payload: &OmmlPayload,
+    _mode: InsertMode,
+) -> Result<(), AppError> {
+    Err(AppError::OfficeNotRunning)
+}
+
+#[cfg(windows)]
+fn execute_read_selected_omml(target: OfficeTarget) -> Result<Option<String>, AppError> {
+    crate::com_dispatch::read_selected_omml(target)
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)]
+fn execute_read_selected_omml(_target: OfficeTarget) -> Result<Option<String>, AppError> {
+    Ok(None)
+}
+
+#[cfg(windows)]
+fn execute_update_selected_omml(
+    target: OfficeTarget,
+    payload: &OmmlPayload,
+    mode: InsertMode,
+) -> Result<(), AppError> {
+    crate::com_dispatch::update_selected_omml(target, payload, mode)
+}
+
+#[cfg(not(windows))]
+fn execute_update_selected_omml(
     _target: OfficeTarget,
     _payload: &OmmlPayload,
     _mode: InsertMode,

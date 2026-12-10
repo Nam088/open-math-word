@@ -1,5 +1,6 @@
 # Rust build artifacts (keep Cargo.lock tracked for binary/application reproducibility)
 /target/
+/dist/
 **/*.rs.bk
 *.pdb
 

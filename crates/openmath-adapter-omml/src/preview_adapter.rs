@@ -2,7 +2,8 @@ use std::time::Instant;
 
 use openmath_app::{AppError, PreviewRendererPort};
 use openmath_domain::{
-    DelimiterKind, InsertMode, LatexSource, MathNode, MatrixKind, NaryOperator, RenderedPreview,
+    EnclosureKind, InsertMode, LatexSource, MathNode, MatrixKind, NaryOperator, RenderedPreview,
+    StackPosition,
 };
 
 use crate::chemistry::format_chemistry_unicode;
@@ -36,6 +37,7 @@ impl PreviewRendererPort for StructuredPreviewRenderer {
             mathml,
             omath_fragment,
             elapsed_micros,
+            ast: Some(ast),
         })
     }
 }
@@ -43,7 +45,14 @@ impl PreviewRendererPort for StructuredPreviewRenderer {
 fn format_unicode(node: &MathNode) -> String {
     match node {
         MathNode::Row(items) => format_row(items),
-        MathNode::Identifier(s) | MathNode::Number(s) | MathNode::Operator(s) => s.clone(),
+        MathNode::Identifier(s) => {
+            if s == "\\mathbb{}" {
+                String::new()
+            } else {
+                s.clone()
+            }
+        }
+        MathNode::Number(s) | MathNode::Operator(s) => s.clone(),
         MathNode::Text { content, .. } => content.clone(),
         MathNode::Chemistry(expr) => format_chemistry_unicode(expr),
         MathNode::Fraction {
@@ -85,58 +94,100 @@ fn format_unicode(node: &MathNode) -> String {
             lower,
             upper,
             body,
-        } => {
-            let sym = match operator {
-                NaryOperator::Integral => "∫",
-                NaryOperator::DoubleIntegral => "∬",
-                NaryOperator::ContourIntegral => "∮",
-                NaryOperator::Sum => "∑",
-                NaryOperator::Product => "∏",
-                NaryOperator::Coproduct => "∐",
-                NaryOperator::Union => "⋃",
-                NaryOperator::Intersection => "⋂",
-            };
-            let mut out = sym.to_string();
-            if let Some(l) = lower {
-                out.push_str(&format_subscript_text(&format_unicode(l)));
-            }
-            if let Some(u) = upper {
-                out.push_str(&format_superscript_text(&format_unicode(u)));
-            }
-            let b = format_unicode(body);
-            if !b.is_empty() {
-                out.push(' ');
-                out.push_str(&b);
-            }
-            out
-        }
-        MathNode::Matrix { kind, rows } => {
-            let (open, close) = match kind {
-                MatrixKind::Plain => ("", ""),
-                MatrixKind::Parentheses => ("(", ")"),
-                MatrixKind::Brackets => ("[", "]"),
-                MatrixKind::Braces => ("{", "}"),
-                MatrixKind::VerticalBars => ("|", "|"),
-                MatrixKind::DoubleVerticalBars => ("‖", "‖"),
-                MatrixKind::Cases => ("{ ", ""),
-            };
-            let formatted_rows = rows
-                .iter()
-                .map(|r| r.iter().map(format_unicode).collect::<Vec<_>>().join(", "))
-                .collect::<Vec<_>>()
-                .join(" ; ");
-            format!("{open}{formatted_rows}{close}")
-        }
+        } => format_nary_unicode(*operator, lower.as_deref(), upper.as_deref(), body),
+        MathNode::Matrix { kind, rows } => format_matrix_unicode(*kind, rows),
         MathNode::Delimiter { left, right, body } => {
             format!(
                 "{}{}{}",
-                delim_ch(*left),
+                left.as_str(),
                 format_unicode(body),
-                delim_ch(*right)
+                right.as_str()
             )
         }
         MathNode::Accent { symbol, base } => format_accent_unicode(symbol, base),
+        MathNode::Enclosure { kind, body, label } => {
+            let inner = format_unicode(body);
+            let lbl_suffix = label
+                .as_deref()
+                .map_or_default(|l| format!(" ({})", format_unicode(l)));
+            match kind {
+                EnclosureKind::Boxed => format!("[{inner}]"),
+                EnclosureKind::Cancel => format!("/{inner}/"),
+                EnclosureKind::Overbrace | EnclosureKind::Underbrace => {
+                    format!("{inner}{lbl_suffix}")
+                }
+            }
+        }
+        MathNode::Stacked {
+            base,
+            annotation,
+            position,
+        } => {
+            let b = format_unicode(base);
+            let a = format_unicode(annotation);
+            match position {
+                StackPosition::Over => format!("{b}^({a})"),
+                StackPosition::Under => format!("{b}_({a})"),
+            }
+        }
+        MathNode::AlignedArray { rows, .. } => rows
+            .iter()
+            .map(|r| r.iter().map(format_unicode).collect::<Vec<_>>().join("  "))
+            .collect::<Vec<_>>()
+            .join(" ; "),
     }
+}
+
+fn format_nary_unicode(
+    operator: NaryOperator,
+    lower: Option<&MathNode>,
+    upper: Option<&MathNode>,
+    body: &MathNode,
+) -> String {
+    let sym = match operator {
+        NaryOperator::Integral => "∫",
+        NaryOperator::DoubleIntegral => "∬",
+        NaryOperator::TripleIntegral => "∭",
+        NaryOperator::ContourIntegral => "∮",
+        NaryOperator::SurfaceIntegral => "∯",
+        NaryOperator::Sum => "∑",
+        NaryOperator::Product => "∏",
+        NaryOperator::Coproduct => "∐",
+        NaryOperator::Union => "⋃",
+        NaryOperator::Intersection => "⋂",
+        NaryOperator::DirectSum => "⨁",
+    };
+    let mut out = sym.to_string();
+    if let Some(l) = lower {
+        out.push_str(&format_subscript_text(&format_unicode(l)));
+    }
+    if let Some(u) = upper {
+        out.push_str(&format_superscript_text(&format_unicode(u)));
+    }
+    let b = format_unicode(body);
+    if !b.is_empty() {
+        out.push(' ');
+        out.push_str(&b);
+    }
+    out
+}
+
+fn format_matrix_unicode(kind: MatrixKind, rows: &[Vec<MathNode>]) -> String {
+    let (open, close) = match kind {
+        MatrixKind::Plain => ("", ""),
+        MatrixKind::Parentheses => ("(", ")"),
+        MatrixKind::Brackets => ("[", "]"),
+        MatrixKind::Braces => ("{", "}"),
+        MatrixKind::VerticalBars => ("|", "|"),
+        MatrixKind::DoubleVerticalBars => ("‖", "‖"),
+        MatrixKind::Cases => ("{ ", ""),
+    };
+    let formatted_rows = rows
+        .iter()
+        .map(|r| r.iter().map(format_unicode).collect::<Vec<_>>().join(", "))
+        .collect::<Vec<_>>()
+        .join(" ; ");
+    format!("{open}{formatted_rows}{close}")
 }
 
 fn format_accent_unicode(symbol: &str, base: &MathNode) -> String {
@@ -263,22 +314,6 @@ fn is_spaced_operator(node: &MathNode) -> bool {
                     | "∵"
             )
     )
-}
-
-const fn delim_ch(kind: DelimiterKind) -> &'static str {
-    match kind {
-        DelimiterKind::ParenOpen => "(",
-        DelimiterKind::ParenClose => ")",
-        DelimiterKind::BracketOpen => "[",
-        DelimiterKind::BracketClose => "]",
-        DelimiterKind::BraceOpen => "{",
-        DelimiterKind::BraceClose => "}",
-        DelimiterKind::Pipe => "|",
-        DelimiterKind::DoublePipe => "‖",
-        DelimiterKind::AngleOpen => "⟨",
-        DelimiterKind::AngleClose => "⟩",
-        DelimiterKind::Empty => "",
-    }
 }
 
 /// Converts text into Unicode superscript characters when every character has a
@@ -491,6 +526,15 @@ mod tests {
     fn renders_rich_superscripts_subscripts_and_blackboard_bold() -> Result<(), AppError> {
         let p = preview("a_{k+1} + x^{n-1} \\in \\mathbb{R}")?;
         assert_eq!(p.unicode_math, "aₖ₊₁ + xⁿ⁻¹ ∈ ℝ");
+        Ok(())
+    }
+
+    #[test]
+    fn renders_new_nary_operators_and_empty_mathbb_cleanly() -> Result<(), AppError> {
+        assert_eq!(preview("\\iiint_{V}")?.unicode_math, "∭_V");
+        assert_eq!(preview("\\oiint_{S}")?.unicode_math, "∯_S");
+        assert_eq!(preview("\\bigoplus_{i=1}^{n} V_i")?.unicode_math, "⨁ᵢ₌₁ⁿ Vᵢ");
+        assert_eq!(preview("\\mathbb{}")?.unicode_math, "");
         Ok(())
     }
 }

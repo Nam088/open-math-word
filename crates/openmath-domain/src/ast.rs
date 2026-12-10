@@ -15,12 +15,15 @@ pub enum TextStyle {
 pub enum NaryOperator {
     Integral,
     DoubleIntegral,
+    TripleIntegral,
     ContourIntegral,
+    SurfaceIntegral,
     Sum,
     Product,
     Coproduct,
     Union,
     Intersection,
+    DirectSum,
 }
 
 /// Matrix enclosure style.
@@ -48,7 +51,59 @@ pub enum DelimiterKind {
     DoublePipe,
     AngleOpen,
     AngleClose,
+    FloorOpen,
+    FloorClose,
+    CeilOpen,
+    CeilClose,
     Empty,
+}
+
+impl DelimiterKind {
+    /// Returns the Unicode glyph string for this delimiter kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ParenOpen => "(",
+            Self::ParenClose => ")",
+            Self::BracketOpen => "[",
+            Self::BracketClose => "]",
+            Self::BraceOpen => "{",
+            Self::BraceClose => "}",
+            Self::Pipe => "|",
+            Self::DoublePipe => "‖",
+            Self::AngleOpen => "⟨",
+            Self::AngleClose => "⟩",
+            Self::FloorOpen => "⌊",
+            Self::FloorClose => "⌋",
+            Self::CeilOpen => "⌈",
+            Self::CeilClose => "⌉",
+            Self::Empty => "",
+        }
+    }
+}
+
+/// Visual enclosure style for boxed, canceled, or braced expressions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EnclosureKind {
+    Boxed,
+    Cancel,
+    Overbrace,
+    Underbrace,
+}
+
+/// Vertical placement for stacked annotations (`\overset` / `\underset`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StackPosition {
+    Over,
+    Under,
+}
+
+/// Horizontal column alignment in `\begin{array}{...}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColumnAlign {
+    Left,
+    Center,
+    Right,
 }
 
 /// Structured mathematical Abstract Syntax Tree (AST) independent of output format.
@@ -109,4 +164,21 @@ pub enum MathNode {
     },
     /// Chemistry expression (`\ce{...}`).
     Chemistry(String),
+    /// Boxed, strike-canceled, overbraced, or underbraced expression with optional annotation.
+    Enclosure {
+        kind: EnclosureKind,
+        body: Box<Self>,
+        label: Option<Box<Self>>,
+    },
+    /// Stacked annotation above or below a base (`\overset`, `\underset`).
+    Stacked {
+        base: Box<Self>,
+        annotation: Box<Self>,
+        position: StackPosition,
+    },
+    /// Aligned tabular array (`\begin{array}{lcr}...\end{array}`).
+    AlignedArray {
+        alignments: Vec<ColumnAlign>,
+        rows: Vec<Vec<Self>>,
+    },
 }

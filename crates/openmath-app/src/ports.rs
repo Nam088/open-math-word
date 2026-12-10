@@ -1,11 +1,11 @@
 use openmath_domain::{
-    HistoryEntry, InsertMode, LatexSource, OfficeContext, OfficeTarget, OmmlPayload,
-    RenderedPreview, Snippet,
+    ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode, OfficeContext, OfficeTarget,
+    OmmlPayload, RenderedPreview, Snippet,
 };
 
 use crate::AppError;
 
-/// Driven port for converting LaTeX equations into OMML and `MathML`.
+/// Driven port for converting LaTeX equations into OMML, `MathML`, `SVG`, `PNG`, and reverse LaTeX.
 pub trait OmmlCodecPort: Send + Sync {
     /// Converts a validated LaTeX equation into an OMML payload sized for the target font.
     fn latex_to_omml(
@@ -17,6 +17,21 @@ pub trait OmmlCodecPort: Send + Sync {
 
     /// Converts a validated LaTeX equation into `MathML` Core markup.
     fn latex_to_mathml(&self, src: &LatexSource) -> Result<String, AppError>;
+
+    /// Converts an `OMML` or `MathML` XML string back into normalized LaTeX source.
+    fn omml_or_mathml_to_latex(&self, markup: &str) -> Result<LatexSource, AppError>;
+
+    /// Serializes a structured [`MathNode`] AST directly into canonical LaTeX source.
+    fn ast_to_latex(&self, node: &MathNode) -> Result<LatexSource, AppError>;
+
+    /// Renders a validated LaTeX equation into a standalone `SVG` document.
+    fn latex_to_svg(&self, src: &LatexSource, opts: &ExportOptions) -> Result<String, AppError>;
+
+    /// Renders a validated LaTeX equation into raster `PNG` bytes at the configured `DPI`.
+    fn latex_to_png(&self, src: &LatexSource, opts: &ExportOptions) -> Result<Vec<u8>, AppError>;
+
+    /// Converts legacy VNI-encoded Vietnamese text inside `\text{...}` spans to Unicode.
+    fn normalize_vni_latex(&self, raw_latex: &str) -> String;
 }
 
 /// Driven port for producing fast live previews for the UI.
@@ -35,6 +50,23 @@ pub trait OfficeBridgePort: Send + Sync {
         payload: &OmmlPayload,
         mode: InsertMode,
     ) -> Result<u64, AppError>;
+
+    /// Reads the `WordOpenXML` / `OMML` of the active equation selection when supported.
+    fn read_selected_omml(&self, _target: OfficeTarget) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
+
+    /// Updates the currently selected equation in place when supported.
+    fn update_selected_omml(
+        &self,
+        _target: OfficeTarget,
+        _payload: &OmmlPayload,
+        _mode: InsertMode,
+    ) -> Result<u64, AppError> {
+        Err(AppError::OfficeComError(
+            "Chưa hỗ trợ cập nhật công thức tại chỗ trên nền tảng này".to_string(),
+        ))
+    }
 }
 
 /// Driven port for persisting recently used equations locally.
