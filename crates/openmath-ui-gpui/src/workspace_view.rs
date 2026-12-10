@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 mod actions;
 mod chemistry;
@@ -22,12 +22,13 @@ use gpui_kit::{
 };
 use openmath_app::{AppError, AppServices};
 use openmath_domain::{
-    AppPreferences, CopyFormat, DelimiterKind, DomainError, ExportOptions, HistoryEntry,
-    InsertMode, MathFontChoice, MathNode, OfficeContext, OfficeTarget, Snippet, SymbolCategory,
+    AppPreferences, CopyFormat, DelimiterKind, DomainError, ExportOptions, GraphicPayload,
+    HistoryEntry, InsertMode, MathFontChoice, MathNode, OfficeContext, OfficeTarget, Snippet,
+    SymbolCategory,
 };
 
 use crate::design::{Design, ThemeMode};
-use crate::graph_eval::{GraphState, export_graph_svg};
+use crate::graph_eval::{GraphCurve, GraphState, export_graph_svg_for};
 use crate::graph_view::{export_graph_svg_with_options_for, render_graph_view};
 use crate::i18n::{Locale, Messages, current_locale, fmt as tr_fmt, set_locale, tr, tr_for};
 use crate::latex_assist::{apply_template_to_text, wrap_selection};
@@ -51,7 +52,9 @@ use crate::tool_panes::{
     A11yState, BatchConvertState, NumberingState, RightPaneMode, render_tool_pane,
 };
 use crate::variation_table_view::{
-    VariationTableMode, VariationTableState, render_variation_table_view, variation_table_to_latex,
+    VariationTableMode, VariationTableState, export_variation_table_svg_for,
+    export_variation_table_svg_with_options_for, render_variation_table_view,
+    variation_table_svg_dimensions, variation_table_to_latex_for,
 };
 use crate::visual_editor::{
     VisualCursor, VisualHistory, VisualSnapshot, cursor_breadcrumbs_for, ensure_root_row,
@@ -135,6 +138,46 @@ fn suggested_export_filename(is_graph: bool, format: ExportFormat, ts: u64) -> S
         "openmath-equation"
     };
     format!("{prefix}-{ts}.{}", format.ext())
+}
+
+fn suggested_tab_export_filename(tab: PreviewTab, format: ExportFormat, ts: u64) -> String {
+    if tab == PreviewTab::VariationTable && format.is_visual_or_vector() {
+        return format!("openmath-table-{ts}.{}", format.ext());
+    }
+    suggested_export_filename(tab == PreviewTab::Graph, format, ts)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GraphicKind {
+    Graph,
+    VariationTable,
+}
+
+fn export_visual_svg_to_file(
+    svg: &str,
+    format: ExportFormat,
+    export_path: &Path,
+) -> Result<usize, AppError> {
+    match format {
+        ExportFormat::Svg => std::fs::write(export_path, svg.as_bytes())
+            .map(|()| svg.len())
+            .map_err(|e| AppError::StorageError(format!("Không thể lưu tệp SVG: {e}"))),
+        ExportFormat::Png | ExportFormat::PngTransparent => {
+            openmath_adapter_omml::svg_to_png_bytes(svg, 300).and_then(|bytes| {
+                std::fs::write(export_path, &bytes)
+                    .map(|()| bytes.len())
+                    .map_err(|e| AppError::StorageError(format!("Không thể lưu tệp PNG: {e}")))
+            })
+        }
+        ExportFormat::Pdf => openmath_adapter_omml::svg_to_pdf_bytes(svg, 300).and_then(|bytes| {
+            std::fs::write(export_path, &bytes)
+                .map(|()| bytes.len())
+                .map_err(|e| AppError::StorageError(format!("Không thể lưu tệp PDF: {e}")))
+        }),
+        ExportFormat::Latex | ExportFormat::MathMl | ExportFormat::Omml => {
+            unreachable!()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -336,6 +379,12 @@ impl EquationWorkspace {
         let review_graph: Option<usize> = std::env::var("OPENMATH_UI_GRAPH")
             .ok()
             .and_then(|v| v.parse().ok());
+        let review_graph_expr = std::env::var("OPENMATH_UI_GRAPH_EXPR")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        let review_table = std::env::var("OPENMATH_UI_TABLE")
+            .is_ok_and(|v| !v.trim().is_empty() && v.trim() != "0");
         let review_circuit: Option<usize> = std::env::var("OPENMATH_UI_CIRCUIT")
             .ok()
             .and_then(|v| v.parse().ok());
@@ -353,6 +402,19 @@ impl EquationWorkspace {
         if let Some(example) = review_graph.and_then(|i| crate::graph_eval::GRAPH_EXAMPLES.get(i)) {
             graph_state.apply_example(example);
         }
+        if let Some(expr) = review_graph_expr.as_deref() {
+            graph_state.curves = vec![GraphCurve {
+                id: 1,
+                label: "f(x)".to_owned(),
+                expr: expr.to_owned(),
+                visible: true,
+                dashed: false,
+            }];
+            graph_state.selected_idx = 0;
+            graph_state.next_curve_id = 2;
+            graph_state.sync_parameters(applied_locale);
+        }
+        let open_review_graph = review_graph.is_some() || review_graph_expr.is_some();
         let variation_table_state = VariationTableState::default();
         let ocr_state = OcrState::default();
 
@@ -472,6 +534,7 @@ impl EquationWorkspace {
                     {
                         curve.expr = next;
                     }
+                    this.graph_state.sync_parameters(current_locale(cx));
                     cx.notify();
                 }
             });
@@ -632,8 +695,10 @@ impl EquationWorkspace {
             last_export_dir: None,
             last_exported_path: None,
             math_font: prefs.math_font,
-            preview_tab: if review_graph.is_some() {
+            preview_tab: if open_review_graph {
                 PreviewTab::Graph
+            } else if review_table {
+                PreviewTab::VariationTable
             } else {
                 PreviewTab::Visual
             },
@@ -930,6 +995,7 @@ impl EquationWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.graph_state.sync_parameters(current_locale(cx));
         let expr = self
             .graph_state
             .curves
@@ -1366,27 +1432,152 @@ impl EquationWorkspace {
     }
 
     pub(crate) fn trigger_primary_insert(&mut self, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let print_design = Design::for_mode(ThemeMode::Light);
         match self.preview_tab {
             PreviewTab::Graph => {
-                let m = tr(cx);
-                let design = Design::get(cx);
-                let svg = export_graph_svg(&self.graph_state, design);
-                let host = target_label_for(self.office_target, m);
-                cx.write_to_clipboard(ClipboardItem::new_string(svg));
-                self.status_level = StatusLevel::Ready;
-                self.office_insert_notice = Some(self.office_target);
-                self.status_message =
-                    tr_fmt(&m.status.graph_svg_prepared_fmt, &[("host", host)]).into();
-                cx.notify();
+                let svg = export_graph_svg_with_options_for(
+                    &self.graph_state,
+                    print_design,
+                    locale,
+                    true,
+                );
+                let alt_text = self
+                    .graph_state
+                    .curves
+                    .iter()
+                    .filter(|c| c.visible)
+                    .map(|c| c.expr.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let graphic = GraphicPayload {
+                    png_bytes: Vec::new(),
+                    svg,
+                    width_pt: 440.0,
+                    height_pt: 194.0,
+                    alt_text: if alt_text.is_empty() {
+                        "OpenMathWord graph".to_owned()
+                    } else {
+                        alt_text
+                    },
+                };
+                self.insert_graphic_into_office(graphic, GraphicKind::Graph, cx);
             }
             PreviewTab::VariationTable => {
-                let latex = variation_table_to_latex(&self.variation_table_state);
-                self.insert_latex_into_office(latex, cx);
+                let svg = export_variation_table_svg_with_options_for(
+                    &self.variation_table_state,
+                    print_design,
+                    locale,
+                    true,
+                );
+                let (vw, vh) = variation_table_svg_dimensions(&self.variation_table_state, locale);
+                let width_pt = 440.0;
+                let height_pt = (440.0 * vh / vw.max(1.0)).round().max(60.0);
+                let expr = self.variation_table_state.expr.trim();
+                let alt_text = if expr.is_empty() {
+                    "OpenMathWord variation table".to_owned()
+                } else {
+                    format!("f(x) = {expr}")
+                };
+                let graphic = GraphicPayload {
+                    png_bytes: Vec::new(),
+                    svg,
+                    width_pt,
+                    height_pt,
+                    alt_text,
+                };
+                self.insert_graphic_into_office(graphic, GraphicKind::VariationTable, cx);
             }
             PreviewTab::Visual | PreviewTab::Omml | PreviewTab::MathMl => {
                 self.trigger_office_insert(cx);
             }
         }
+    }
+
+    fn insert_graphic_into_office(
+        &mut self,
+        graphic: GraphicPayload,
+        kind: GraphicKind,
+        cx: &mut Context<Self>,
+    ) {
+        if self.status_level == StatusLevel::Busy {
+            return;
+        }
+        let locale = current_locale(cx);
+        let m = tr(cx);
+        let target = self.office_target;
+        let host = target_label_for(target, m);
+        let services = self.services.clone();
+
+        self.status_level = StatusLevel::Busy;
+        self.office_insert_notice = None;
+        self.status_message = match (locale, kind) {
+            (Locale::Vi, GraphicKind::Graph) => format!("Đang chèn đồ thị vào {host}..."),
+            (Locale::Vi, GraphicKind::VariationTable) => {
+                format!("Đang chèn bảng biến thiên vào {host}...")
+            }
+            (Locale::En, GraphicKind::Graph) => format!("Inserting graph into {host}..."),
+            (Locale::En, GraphicKind::VariationTable) => {
+                format!("Inserting variation table into {host}...")
+            }
+        }
+        .into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let started = Instant::now();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { services.insert_graphic_into_office(target, &graphic) })
+                .await;
+            let elapsed_ms = started.elapsed().as_millis();
+
+            let _ = this.update(cx, |view, cx| {
+                match outcome {
+                    Ok(()) => {
+                        let loc = current_locale(cx);
+                        let m = tr(cx);
+                        let host = target_label_for(target, m);
+                        view.status_level = StatusLevel::Ready;
+                        view.status_message = match (loc, kind) {
+                            (Locale::Vi, GraphicKind::Graph) => {
+                                format!("Đã chèn đồ thị PNG 300 DPI vào {host} ({elapsed_ms} ms)")
+                            }
+                            (Locale::Vi, GraphicKind::VariationTable) => format!(
+                                "Đã chèn bảng biến thiên PNG 300 DPI vào {host} ({elapsed_ms} ms)"
+                            ),
+                            (Locale::En, GraphicKind::Graph) => {
+                                format!("Inserted 300 DPI graph PNG into {host} ({elapsed_ms} ms)")
+                            }
+                            (Locale::En, GraphicKind::VariationTable) => format!(
+                                "Inserted 300 DPI variation table PNG into {host} ({elapsed_ms} ms)"
+                            ),
+                        }
+                        .into();
+                        view.office_insert_notice = Some(target);
+                        if view.office_target == target
+                            && let OfficeProbeState::Unknown = view.office_probe
+                        {
+                            view.office_probe = OfficeProbeState::Ready(OfficeContext {
+                                running: true,
+                                font_size_pt: match target {
+                                    OfficeTarget::Word => 12.0,
+                                    OfficeTarget::PowerPoint => 28.0,
+                                },
+                                selection_has_omath: false,
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        view.status_level = StatusLevel::Error;
+                        view.status_message = err.to_string().into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn trigger_office_insert(&mut self, cx: &mut Context<Self>) {
@@ -1563,13 +1754,64 @@ impl EquationWorkspace {
 
     pub(crate) fn trigger_copy(&mut self, format: CopyFormat, cx: &mut Context<Self>) {
         let m = tr(cx);
+        let locale = current_locale(cx);
         if self.preview_tab == PreviewTab::Graph && format == CopyFormat::Svg {
-            let svg = export_graph_svg(&self.graph_state, Design::get(cx));
+            let svg = export_graph_svg_for(&self.graph_state, Design::get(cx), locale);
             cx.write_to_clipboard(ClipboardItem::new_string(svg));
             self.status_level = StatusLevel::Ready;
             self.status_message = m.status.copied_graph_svg.as_str().into();
             cx.notify();
             return;
+        }
+        if self.preview_tab == PreviewTab::VariationTable {
+            match format {
+                CopyFormat::Svg => {
+                    let svg = export_variation_table_svg_for(
+                        &self.variation_table_state,
+                        Design::get(cx),
+                        locale,
+                    );
+                    cx.write_to_clipboard(ClipboardItem::new_string(svg));
+                    self.status_level = StatusLevel::Ready;
+                    self.status_message =
+                        tr_fmt(&m.status.copied_fmt, &[("format", "SVG")]).into();
+                    cx.notify();
+                    return;
+                }
+                CopyFormat::Omml | CopyFormat::Latex => {
+                    let table_latex =
+                        variation_table_to_latex_for(&self.variation_table_state, locale);
+                    if format == CopyFormat::Omml
+                        && self
+                            .services
+                            .copy_to_clipboard(&table_latex, CopyFormat::Omml, self.insert_mode)
+                            .is_ok()
+                    {
+                        self.status_level = StatusLevel::Ready;
+                        self.status_message =
+                            tr_fmt(&m.status.copied_fmt, &[("format", "OMML")]).into();
+                        cx.notify();
+                        return;
+                    }
+                    cx.write_to_clipboard(ClipboardItem::new_string(table_latex));
+                    self.status_level = StatusLevel::Ready;
+                    self.status_message = tr_fmt(
+                        &m.status.copied_fmt,
+                        &[(
+                            "format",
+                            if format == CopyFormat::Omml {
+                                "OMML / LaTeX"
+                            } else {
+                                m.common.latex.as_str()
+                            },
+                        )],
+                    )
+                    .into();
+                    cx.notify();
+                    return;
+                }
+                CopyFormat::MathMl => {}
+            }
         }
         let raw = self.current_latex(cx);
         let mode = self.insert_mode;
@@ -1607,15 +1849,18 @@ impl EquationWorkspace {
     ) {
         self.export_error = None;
         let start_dir = self.default_export_dir();
-        let is_graph = self.preview_tab == PreviewTab::Graph;
+        let active_tab = self.preview_tab;
+        let is_graph = active_tab == PreviewTab::Graph;
+        let is_table = active_tab == PreviewTab::VariationTable;
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let suggested_name = suggested_export_filename(is_graph, format, ts);
+        let suggested_name = suggested_tab_export_filename(active_tab, format, ts);
         let rx = cx.prompt_for_new_path(&start_dir, Some(&suggested_name));
 
         let raw = self.current_latex(cx);
         let graph_state = self.graph_state.clone();
+        let table_state = self.variation_table_state.clone();
         let design = Design::get(cx);
         let locale = current_locale(cx);
         let font_family = self.math_font.font_family().to_string();
@@ -1641,39 +1886,18 @@ impl EquationWorkspace {
                             locale,
                             transparent,
                         );
-                        let res = match format {
-                            ExportFormat::Svg => std::fs::write(&export_path, svg.as_bytes())
-                                .map(|()| svg.len())
-                                .map_err(|e| {
-                                    AppError::StorageError(format!("Không thể lưu tệp SVG: {e}"))
-                                }),
-                            ExportFormat::Png | ExportFormat::PngTransparent => {
-                                openmath_adapter_omml::svg_to_png_bytes(&svg, 300).and_then(
-                                    |bytes| {
-                                        std::fs::write(&export_path, &bytes)
-                                            .map(|()| bytes.len())
-                                            .map_err(|e| {
-                                                AppError::StorageError(format!(
-                                                    "Không thể lưu tệp PNG: {e}"
-                                                ))
-                                            })
-                                    },
-                                )
-                            }
-                            ExportFormat::Pdf => openmath_adapter_omml::svg_to_pdf_bytes(&svg, 300)
-                                .and_then(|bytes| {
-                                    std::fs::write(&export_path, &bytes)
-                                        .map(|()| bytes.len())
-                                        .map_err(|e| {
-                                            AppError::StorageError(format!(
-                                                "Không thể lưu tệp PDF: {e}"
-                                            ))
-                                        })
-                                }),
-                            ExportFormat::Latex | ExportFormat::MathMl | ExportFormat::Omml => {
-                                unreachable!()
-                            }
-                        };
+                        let res = export_visual_svg_to_file(&svg, format, &export_path);
+                        return (res, true);
+                    }
+                    if is_table && format.is_visual_or_vector() {
+                        let transparent = format == ExportFormat::PngTransparent;
+                        let svg = export_variation_table_svg_with_options_for(
+                            &table_state,
+                            design,
+                            locale,
+                            transparent,
+                        );
+                        let res = export_visual_svg_to_file(&svg, format, &export_path);
                         return (res, true);
                     }
 
@@ -1685,6 +1909,8 @@ impl EquationWorkspace {
                             .map(|c| c.expr.trim().to_string())
                             .filter(|s| !s.is_empty())
                             .unwrap_or(raw.clone())
+                    } else if is_table && format == ExportFormat::Latex {
+                        variation_table_to_latex_for(&table_state, locale)
                     } else {
                         raw.clone()
                     };
@@ -1853,16 +2079,16 @@ impl EquationWorkspace {
         cx.notify();
     }
 
-    fn adjust_zoom(&mut self, delta: i16, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn adjust_zoom(&mut self, delta: i16, _: &mut Window, cx: &mut Context<Self>) {
         let next = i32::from(self.preview_zoom_percent) + i32::from(delta);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         {
-            self.preview_zoom_percent = next.clamp(75, 220) as u16;
+            self.preview_zoom_percent = next.clamp(50, 300) as u16;
         }
         cx.notify();
     }
 
-    fn reset_zoom(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reset_zoom(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.preview_zoom_percent = DEFAULT_ZOOM;
         cx.notify();
     }
@@ -1958,7 +2184,7 @@ impl EquationWorkspace {
         // On short windows (laptops, 720px) the fixed 205px LaTeX pane squeezed the 2D canvas to
         // a sliver that clipped tall formulas: give the canvas priority below ~840px of height.
         let viewport_h = f32::from(window.viewport_size().height);
-        let latex_pane_px = ((viewport_h - 560.0) * 0.75).clamp(120.0, 205.0);
+        let latex_pane_px = ((viewport_h - 580.0) * 0.65).clamp(112.0, 168.0);
         let editor_menu = self.editor_context_menu(cx);
         let left_workspace = v_flex()
             .size_full()
@@ -2058,7 +2284,7 @@ impl EquationWorkspace {
                 panel.child(
                     div()
                         .w_full()
-                        .h(px(47.))
+                        .h(px(44.))
                         .child(self.render_editor_section(visual_focused, cx)),
                 )
             })
@@ -2291,7 +2517,10 @@ impl Render for EquationWorkspace {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{ExportFormat, resolve_default_export_dir, suggested_export_filename};
+    use super::{
+        ExportFormat, PreviewTab, resolve_default_export_dir, suggested_export_filename,
+        suggested_tab_export_filename,
+    };
 
     #[test]
     fn suggested_export_filename_uses_graph_prefix_only_for_visual_formats() {
@@ -2310,6 +2539,14 @@ mod tests {
         assert_eq!(
             suggested_export_filename(false, ExportFormat::PngTransparent, 99),
             "openmath-equation-99.png"
+        );
+        assert_eq!(
+            suggested_tab_export_filename(PreviewTab::VariationTable, ExportFormat::Png, 7),
+            "openmath-table-7.png"
+        );
+        assert_eq!(
+            suggested_tab_export_filename(PreviewTab::VariationTable, ExportFormat::Latex, 7),
+            "openmath-equation-7.tex"
         );
     }
 

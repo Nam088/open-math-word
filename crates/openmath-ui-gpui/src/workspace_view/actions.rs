@@ -17,14 +17,6 @@ use crate::preview_view::PreviewTab;
 
 use super::{EquationWorkspace, INSERT_SHORTCUT_HINT, OfficeProbeState, StatusLevel, target_label};
 
-const WARNING_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M7.37 3.56a3 3 0 0 1 5.26 0l5.5 10A3 3 0 0 1 15.5 18h-11a3 3 0 0 1-2.63-4.44zm4.38.48a2 2 0 0 0-3.5 0l-5.5 10A2 2 0 0 0 4.5 17h11a2 2 0 0 0 1.75-2.96zM10 12.75a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5m0-6.25c.28 0 .5.22.5.5v4a.5.5 0 0 1-1 0V7c0-.28.22-.5.5-.5"/>
-</svg>"#;
-
-const PLUG_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M17.85 2.15c.2.2.2.5 0 .7L16.2 4.52a4.04 4.04 0 0 1-.34 5.33l-.3.3-.3.31c-.42.41-1.08.41-1.5 0L9.55 6.24a1.05 1.05 0 0 1 0-1.48l.6-.61a4.04 4.04 0 0 1 5.34-.34l1.67-1.66c.2-.2.5-.2.7 0m-2.71 2.7a3.04 3.04 0 0 0-4.29 0l-.3.3c-.19.2-.19.5 0 .7l3.6 3.6c.2.19.5.19.7 0l.3-.3a3.04 3.04 0 0 0 0-4.29zm-5.79 3.8c.2.2.2.5 0 .7L7.71 11 9 12.3l1.65-1.65a.5.5 0 0 1 .7.7L9.71 13l.44.45c.59.58.59 1.52 0 2.1l-.3.3a4.04 4.04 0 0 1-5.33.34l-1.67 1.66a.5.5 0 0 1-.7-.7l1.66-1.67a4.04 4.04 0 0 1 .34-5.33l.3-.3a1.5 1.5 0 0 1 2.1 0l.45.44 1.65-1.64c.2-.2.5-.2.7 0m-4.5 6.5a3.04 3.04 0 0 0 4.3 0l.3-.3c.19-.2.19-.5 0-.7l-3.6-3.6c-.2-.19-.5-.19-.7 0l-.3.3a3.04 3.04 0 0 0 0 4.3"/>
-</svg>"#;
-
 const SPINNER_ICON: &[u8] =
     br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none">
   <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-opacity="0.3" stroke-width="2"/>
@@ -179,9 +171,9 @@ impl EquationWorkspace {
                     .accessibility_label(read_label.clone())
                     .child(
                         h_flex()
-                            .gap(px(6.))
+                            .gap(px(8.))
                             .text_size(px(13.))
-                            .child(Icon::new(IconName::FileInput).with_size(px(18.)))
+                            .child(Icon::new(IconName::FileInput).with_size(px(16.)))
                             .when(!compact, |label| label.child(read_label)),
                     )
                     .tooltip(m.actions.read_tooltip.as_str())
@@ -209,16 +201,15 @@ impl EquationWorkspace {
             .gap(px(10.))
             .px(px(12.))
             .py(px(8.))
-            .rounded(px(6.))
+            .rounded(px(8.))
             .border_1()
             .border_color(style.warn_line)
             .bg(style.warn_bg)
             .text_size(px(13.))
             .text_color(style.text)
             .child(
-                Icon::default()
-                    .data(WARNING_ICON)
-                    .size(px(16.))
+                Icon::new(IconName::TriangleAlert)
+                    .with_size(px(16.))
                     .text_color(style.warn),
             )
             .child(
@@ -250,18 +241,17 @@ impl EquationWorkspace {
                             .with_size(px(28.))
                             .h(px(28.))
                             .px(px(10.))
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .bg(style.accent)
                             .text_color(style.on_accent)
                             .text_size(px(12.))
                             .child(
                                 h_flex()
                                     .gap(px(6.))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(
-                                        Icon::default()
-                                            .data(PLUG_ICON)
-                                            .size(px(14.))
+                                        Icon::new(IconName::Plug)
+                                            .with_size(px(14.))
                                             .text_color(style.on_accent),
                                     )
                                     .child(m.actions.btn_reconnect.as_str()),
@@ -739,19 +729,19 @@ impl EquationWorkspace {
                 .child(
                     Icon::default()
                         .data(SPINNER_ICON)
-                        .size(px(14.))
+                        .size(px(16.))
                         .text_color(style.on_accent),
                 )
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(m.actions.inserting_busy.as_str()),
                 )
         } else {
             action_label(
                 IconName::ArrowRightToLine,
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(cta_label.clone()),
             )
         };
@@ -762,8 +752,7 @@ impl EquationWorkspace {
             action_button("insert-office", true)
                 .disabled(busy)
                 .when(busy, |btn| btn.opacity(0.72))
-                .pl(px(12.))
-                .pr(px(14.))
+                .px(px(12.))
                 .accessibility_label(cta_label.clone())
                 .tooltip(format!("{cta_label} ({INSERT_SHORTCUT_HINT})"))
                 .child(primary_content)
@@ -849,8 +838,7 @@ impl EquationWorkspace {
             style,
             false,
             action_button("copy-equation", false)
-                .pl(px(10.))
-                .pr(px(12.))
+                .px(px(12.))
                 .accessibility_label(fmt(
                     &m.actions.copy_format_aria_fmt,
                     &[("format", copy_label(format))],
@@ -1052,14 +1040,13 @@ impl EquationWorkspace {
             style,
             false,
             action_button("export-equation", false)
-                .pl(px(10.))
-                .pr(px(12.))
+                .px(px(12.))
                 .accessibility_label(fmt(
                     &m.actions.export_format_aria_fmt,
                     &[("format", short_label)],
                 ))
                 .child(action_label(
-                    IconName::ArrowRightToLine,
+                    IconName::Download,
                     label_with_detail(m.actions.export_prefix.as_str(), short_label, style),
                 ))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1096,7 +1083,7 @@ fn action_menu_container(id: &'static str, width: f32, style: Design) -> Statefu
         .max_h(px(340.))
         .overflow_y_scroll()
         .p(px(4.))
-        .rounded(px(8.))
+        .rounded(px(10.))
         .border_1()
         .border_color(style.stroke)
         .bg(style.surface)
@@ -1138,7 +1125,7 @@ fn action_menu_item(
         .min_w_0()
         .h(px(32.))
         .px(px(10.))
-        .rounded(px(4.))
+        .rounded(px(6.))
         .when(highlighted && style.is_hc, |btn| {
             btn.border_1().border_color(style.accent_line)
         })
@@ -1175,7 +1162,7 @@ fn action_label(icon: IconName, label: impl IntoElement) -> Div {
     h_flex()
         .gap(px(8.))
         .text_size(px(13.))
-        .child(Icon::new(icon).with_size(px(18.)))
+        .child(Icon::new(icon).with_size(px(16.)))
         .child(label)
 }
 
@@ -1183,9 +1170,10 @@ fn action_button(id: impl Into<ElementId>, primary: bool) -> Button {
     Button::new(id)
         .when(primary, ButtonVariants::primary)
         .when(!primary, ButtonVariants::ghost)
-        .with_size(px(if primary { 36. } else { 34. }))
-        .h(px(if primary { 36. } else { 34. }))
-        .px(px(10.))
+        .with_size(px(36.))
+        .h(px(36.))
+        .px(px(12.))
+        .rounded(px(8.))
         .gap(px(8.))
         .text_size(px(13.))
 }
@@ -1211,15 +1199,15 @@ fn menu_trigger(
     };
     Button::new(id)
         .custom(variant)
-        .with_size(px(if primary { 36. } else { 34. }))
-        .h(px(if primary { 36. } else { 34. }))
-        .w(px(if primary { 32. } else { 30. }))
+        .with_size(px(36.))
+        .h(px(36.))
+        .w(px(32.))
         .p_0()
         .rounded_tl(px(0.))
         .rounded_bl(px(0.))
-        .rounded_tr(px(4.))
-        .rounded_br(px(4.))
-        .child(Icon::new(IconName::ChevronDown).with_size(px(14.)))
+        .rounded_tr(px(8.))
+        .rounded_br(px(8.))
+        .child(Icon::new(IconName::ChevronDown).with_size(px(16.)))
         .accessibility_label(label)
 }
 
@@ -1231,12 +1219,14 @@ fn split(style: Design, primary: bool, action: Button, menu: impl IntoElement) -
     };
     h_flex()
         .h(px(36.))
-        .rounded(px(4.))
+        .rounded(px(8.))
         .when(primary, |split| {
             split
                 .bg(style.accent)
                 .when(style.is_hc, |s| s.border_1().border_color(style.stroke))
-                .when(!style.is_hc, |s| s.shadow(vec![style.drop_shadow(2., 4.)]))
+                .when(!style.is_hc && !style.is_dark, |s| {
+                    s.shadow(vec![style.drop_shadow(1., 2.)])
+                })
         })
         .when(!primary, |split| {
             split

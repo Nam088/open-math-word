@@ -1737,6 +1737,7 @@ fn format_num_latex(value: f64) -> String {
 
 /// Serializes the current variation or sign table into LaTeX array markup for Word insertion
 /// using [`Locale::Vi`].
+#[allow(dead_code)]
 pub(crate) fn variation_table_to_latex(state: &VariationTableState) -> String {
     variation_table_to_latex_for(state, Locale::Vi)
 }
@@ -1751,6 +1752,379 @@ pub(crate) fn variation_table_to_latex_for(state: &VariationTableState, locale: 
         },
         |analysis| analysis.to_latex(state.mode, state.show_extrema, &state.expr, m),
     )
+}
+
+/// Returns the `(width, height)` viewBox dimensions of the exported variation/sign table SVG.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn variation_table_svg_dimensions(
+    state: &VariationTableState,
+    locale: Locale,
+) -> (f64, f64) {
+    const PAD: f64 = 16.0;
+    let total_cols = if state.auto_compute {
+        analyze_expression_for(&state.expr, locale)
+            .map_or(3, |a| a.boundaries.len() + a.intervals.len())
+    } else {
+        3
+    };
+    let table_w = (f64::from(HEADER_COL_W) + (total_cols as f64) * 60.0).max(540.0);
+    let table_h = f64::from(match state.mode {
+        VariationTableMode::Variation => ROW_X_H + ROW_DERIV_H + ROW_FUNC_H,
+        VariationTableMode::Sign => ROW_X_H + ROW_DERIV_H,
+    });
+    (table_w + PAD * 2.0, table_h + PAD * 2.0)
+}
+
+/// Generates a standalone opaque SVG document representing the current variation/sign table.
+#[must_use]
+#[allow(clippy::large_types_passed_by_value, dead_code)]
+pub(crate) fn export_variation_table_svg_for(
+    state: &VariationTableState,
+    design: Design,
+    locale: Locale,
+) -> String {
+    export_variation_table_svg_with_options_for(state, design, locale, false)
+}
+
+/// Generates a standalone SVG document representing the current variation/sign table with optional
+/// transparent background.
+#[must_use]
+#[allow(
+    clippy::large_types_passed_by_value,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss
+)]
+pub(crate) fn export_variation_table_svg_with_options_for(
+    state: &VariationTableState,
+    design: Design,
+    locale: Locale,
+    transparent_bg: bool,
+) -> String {
+    const PAD: f64 = 16.0;
+    let m = tr_for(locale);
+    let analysis = if state.auto_compute {
+        analyze_expression_for(&state.expr, locale)
+            .unwrap_or_else(|_| manual_placeholder_analysis())
+    } else {
+        manual_placeholder_analysis()
+    };
+
+    let spec = build_vector_spec(&analysis, state.mode, &design);
+    let total_cols = spec.total_cols.max(1);
+    let table_w = (f64::from(HEADER_COL_W) + (total_cols as f64) * 60.0).max(540.0);
+    let row_x_h = f64::from(ROW_X_H);
+    let row_deriv_h = f64::from(ROW_DERIV_H);
+    let row_func_h = f64::from(ROW_FUNC_H);
+    let table_h = match state.mode {
+        VariationTableMode::Variation => row_x_h + row_deriv_h + row_func_h,
+        VariationTableMode::Sign => row_x_h + row_deriv_h,
+    };
+    let svg_w = table_w + PAD * 2.0;
+    let svg_h = table_h + PAD * 2.0;
+
+    let header_w = f64::from(HEADER_COL_W);
+    let cx0 = PAD + header_w;
+    let cw = (table_w - header_w).max(1.0);
+    let col_w = cw / (total_cols as f64);
+    let y0 = PAD;
+    let y_row1 = y0 + row_x_h;
+    let y_row2 = y_row1 + row_deriv_h;
+    let y_bottom = y0 + table_h;
+
+    let paper_hex = svg_rgba_hex(design.paper);
+    let text_hex = svg_rgba_hex(design.text);
+    let muted_hex = svg_rgba_hex(design.text3);
+    let arrow_hex = svg_rgba_hex(design.accent_text);
+
+    let mut svg = String::with_capacity(4096);
+    let _ = writeln!(
+        svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {svg_w:.0} {svg_h:.0}" width="{svg_w:.0}" height="{svg_h:.0}" font-family="STIX Two Text, Cambria Math, serif">"#
+    );
+    if !transparent_bg {
+        let _ = writeln!(
+            svg,
+            r#"  <rect x="0" y="0" width="{svg_w:.0}" height="{svg_h:.0}" fill="{paper_hex}" />"#
+        );
+    }
+
+    // Outer frame and grid dividers.
+    let _ = writeln!(
+        svg,
+        r#"  <g stroke="{text_hex}" stroke-width="1.2" fill="none">"#
+    );
+    let _ = writeln!(
+        svg,
+        r#"    <rect x="{PAD:.1}" y="{PAD:.1}" width="{table_w:.1}" height="{table_h:.1}" />"#
+    );
+    let _ = writeln!(
+        svg,
+        r#"    <line x1="{cx0:.1}" y1="{y0:.1}" x2="{cx0:.1}" y2="{y_bottom:.1}" />"#
+    );
+    let _ = writeln!(
+        svg,
+        r#"    <line x1="{PAD:.1}" y1="{y_row1:.1}" x2="{:.1}" y2="{y_row1:.1}" />"#,
+        PAD + table_w
+    );
+    if state.mode == VariationTableMode::Variation {
+        let _ = writeln!(
+            svg,
+            r#"    <line x1="{PAD:.1}" y1="{y_row2:.1}" x2="{:.1}" y2="{y_row2:.1}" />"#,
+            PAD + table_w
+        );
+    }
+    for &col in &spec.pole_cols {
+        let ex = cx0 + col_w * (col as f64 + 0.5);
+        let _ = writeln!(
+            svg,
+            r#"    <line x1="{:.1}" y1="{y_row1:.1}" x2="{:.1}" y2="{y_bottom:.1}" />"#,
+            ex - 2.0,
+            ex - 2.0
+        );
+        let _ = writeln!(
+            svg,
+            r#"    <line x1="{:.1}" y1="{y_row1:.1}" x2="{:.1}" y2="{y_bottom:.1}" />"#,
+            ex + 2.0,
+            ex + 2.0
+        );
+    }
+    let _ = writeln!(svg, "  </g>");
+
+    if !spec.critical_cols.is_empty() {
+        let _ = writeln!(
+            svg,
+            r#"  <g stroke="{text_hex}" stroke-width="1" stroke-dasharray="3 3">"#
+        );
+        for &col in &spec.critical_cols {
+            let ex = cx0 + col_w * (col as f64 + 0.5);
+            let _ = writeln!(
+                svg,
+                r#"    <line x1="{ex:.1}" y1="{:.1}" x2="{ex:.1}" y2="{:.1}" />"#,
+                y_row1 + 1.0,
+                y_row1 + 9.0
+            );
+            let _ = writeln!(
+                svg,
+                r#"    <line x1="{ex:.1}" y1="{:.1}" x2="{ex:.1}" y2="{:.1}" />"#,
+                y_row2 - 9.0,
+                y_row2 - 1.0
+            );
+        }
+        let _ = writeln!(svg, "  </g>");
+    }
+
+    // Header labels.
+    let hx = PAD + header_w * 0.5;
+    let _ = writeln!(
+        svg,
+        r#"  <g fill="{text_hex}" font-size="16" font-style="italic" text-anchor="middle">"#
+    );
+    let _ = writeln!(
+        svg,
+        r#"    <text x="{hx:.1}" y="{:.1}">x</text>"#,
+        y0 + row_x_h * 0.5 + 5.5
+    );
+    let _ = writeln!(
+        svg,
+        r#"    <text x="{hx:.1}" y="{:.1}">f′(x)</text>"#,
+        y_row1 + row_deriv_h * 0.5 + 5.5
+    );
+    if state.mode == VariationTableMode::Variation {
+        let _ = writeln!(
+            svg,
+            r#"    <text x="{hx:.1}" y="{:.1}">f(x)</text>"#,
+            y_row2 + row_func_h * 0.5 + 5.5
+        );
+    }
+    let _ = writeln!(svg, "  </g>");
+
+    // Row values.
+    let _ = writeln!(
+        svg,
+        r#"  <g fill="{text_hex}" font-size="16" text-anchor="middle">"#
+    );
+    for (idx, boundary) in analysis.boundaries.iter().enumerate() {
+        let b_col = idx * 2;
+        let bx = cx0 + col_w * (b_col as f64 + 0.5);
+        let x_txt = escape_svg_xml(boundary.x_display());
+        let _ = writeln!(
+            svg,
+            r#"    <text x="{bx:.1}" y="{:.1}">{x_txt}</text>"#,
+            y0 + row_x_h * 0.5 + 5.5
+        );
+        if boundary.is_critical() {
+            let _ = writeln!(
+                svg,
+                r#"    <text x="{bx:.1}" y="{:.1}">0</text>"#,
+                y_row1 + row_deriv_h * 0.5 + 5.5
+            );
+        }
+        if state.mode == VariationTableMode::Variation {
+            match boundary {
+                BoundaryCol::LeftEnd { val, pos, .. } | BoundaryCol::RightEnd { val, pos, .. } => {
+                    let y_pos = svg_vertical_pos_y(*pos, y_row2) + 5.5;
+                    let txt = escape_svg_xml(&val.display);
+                    let _ = writeln!(svg, r#"    <text x="{bx:.1}" y="{y_pos:.1}">{txt}</text>"#);
+                }
+                BoundaryCol::Critical { y_display, pos, .. } => {
+                    let y_pos = svg_vertical_pos_y(*pos, y_row2) + 5.5;
+                    if state.show_extrema {
+                        let txt = escape_svg_xml(y_display);
+                        let _ = writeln!(
+                            svg,
+                            r#"    <text x="{bx:.1}" y="{y_pos:.1}">{txt}</text>"#
+                        );
+                    } else {
+                        let _ = writeln!(
+                            svg,
+                            r#"    <text x="{bx:.1}" y="{y_pos:.1}" fill="{muted_hex}">•</text>"#
+                        );
+                    }
+                }
+                BoundaryCol::Pole {
+                    left_val,
+                    left_pos,
+                    right_val,
+                    right_pos,
+                    ..
+                } => {
+                    let ly = svg_vertical_pos_y(*left_pos, y_row2) + 5.5;
+                    let ry = svg_vertical_pos_y(*right_pos, y_row2) + 5.5;
+                    let ltxt = escape_svg_xml(&left_val.display);
+                    let rtxt = escape_svg_xml(&right_val.display);
+                    let _ = writeln!(
+                        svg,
+                        r#"    <text x="{:.1}" y="{ly:.1}" font-size="14" text-anchor="end">{ltxt}</text>"#,
+                        bx - 6.0
+                    );
+                    let _ = writeln!(
+                        svg,
+                        r#"    <text x="{:.1}" y="{ry:.1}" font-size="14" text-anchor="start">{rtxt}</text>"#,
+                        bx + 6.0
+                    );
+                }
+            }
+        }
+        if let Some(interval) = analysis.intervals.get(idx) {
+            let ix = cx0 + col_w * ((b_col + 1) as f64 + 0.5);
+            let s_txt = escape_svg_xml(interval.sign.display());
+            let _ = writeln!(
+                svg,
+                r#"    <text x="{ix:.1}" y="{:.1}">{s_txt}</text>"#,
+                y_row1 + row_deriv_h * 0.5 + 5.5
+            );
+        }
+    }
+    let _ = writeln!(svg, "  </g>");
+
+    // Monotonic variation arrows.
+    if state.mode == VariationTableMode::Variation && !spec.arrows.is_empty() {
+        let _ = writeln!(
+            svg,
+            r#"  <g stroke="{arrow_hex}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none">"#
+        );
+        for arrow in &spec.arrows {
+            let left_center = cx0 + col_w * (arrow.left_col as f64 + 0.5);
+            let right_center = cx0 + col_w * (arrow.right_col as f64 + 0.5);
+            let left_pad = if arrow.left_is_pole {
+                (col_w * 0.46).min(38.0)
+            } else {
+                (col_w * 0.30).min(20.0)
+            };
+            let right_pad = if arrow.right_is_pole {
+                (col_w * 0.46).min(38.0)
+            } else {
+                (col_w * 0.30).min(20.0)
+            };
+            let x1 = left_center + left_pad;
+            let x2 = (right_center - right_pad).max(x1 + 10.0);
+            let y1 = svg_vertical_pos_y(arrow.start_pos, y_row2);
+            let y2 = svg_vertical_pos_y(arrow.end_pos, y_row2);
+            let _ = writeln!(
+                svg,
+                r#"    <line x1="{x1:.1}" y1="{y1:.1}" x2="{x2:.1}" y2="{y2:.1}" />"#
+            );
+
+            let dx = x2 - x1;
+            let dy = y2 - y1;
+            let len = dx.hypot(dy);
+            if len > 1.0 {
+                let ux = dx / len;
+                let uy = dy / len;
+                let head = 8.5_f64;
+                let cos_a = 0.900_f64;
+                let sin_a = 0.435_f64;
+                let w1x = x2 - head * (ux * cos_a - uy * sin_a);
+                let w1y = y2 - head * (ux * sin_a + uy * cos_a);
+                let w2x = x2 - head * (ux * cos_a + uy * sin_a);
+                let w2y = y2 - head * (-ux * sin_a + uy * cos_a);
+                let _ = writeln!(
+                    svg,
+                    r#"    <polyline points="{w1x:.1},{w1y:.1} {x2:.1},{y2:.1} {w2x:.1},{w2y:.1}" />"#
+                );
+            }
+        }
+        let _ = writeln!(svg, "  </g>");
+    }
+
+    let title = escape_svg_xml(match state.mode {
+        VariationTableMode::Variation => m.table.mode_variation.as_str(),
+        VariationTableMode::Sign => m.table.mode_sign.as_str(),
+    });
+    let _ = writeln!(svg, "  <title>{title}</title>");
+    let _ = write!(svg, "</svg>");
+    svg
+}
+
+const fn svg_vertical_pos_y(pos: VerticalPos, row_top: f64) -> f64 {
+    match pos {
+        VerticalPos::Top => row_top + 24.0,
+        VerticalPos::Middle => row_top + 56.0,
+        VerticalPos::Bottom => row_top + 88.0,
+    }
+}
+
+fn escape_svg_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn svg_rgba_hex(color: gpui_kit::Rgba) -> String {
+    let r = (color.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (color.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (color.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+fn manual_placeholder_analysis() -> VariationAnalysis {
+    VariationAnalysis {
+        derivative_display: String::new(),
+        roots_display: String::new(),
+        domain_display: String::new(),
+        boundaries: vec![
+            BoundaryCol::LeftEnd {
+                x_display: "−∞".to_owned(),
+                x_latex: r"-\infty".to_owned(),
+                val: FormattedVal::custom("…", r"\cdots"),
+                pos: VerticalPos::Middle,
+            },
+            BoundaryCol::RightEnd {
+                x_display: "+∞".to_owned(),
+                x_latex: r"+\infty".to_owned(),
+                val: FormattedVal::custom("…", r"\cdots"),
+                pos: VerticalPos::Middle,
+            },
+        ],
+        intervals: vec![IntervalCol {
+            left_display: "−∞".to_owned(),
+            right_display: "+∞".to_owned(),
+            sign: Sign::Unknown,
+        }],
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1828,7 +2202,7 @@ fn render_config_panel(
     let import_btn = render_import_from_graph_button(m, design, cx);
 
     let mut panel = v_flex()
-        .w(px(236.0))
+        .w(px(252.0))
         .min_w(px(220.0))
         .flex_shrink_0()
         .h_full()
@@ -1838,17 +2212,18 @@ fn render_config_panel(
         .border_1()
         .border_color(design.stroke)
         .rounded(px(12.0))
+        .p(px(8.0))
+        .gap(px(8.0))
+        .child(mode_switch)
         .child(
             v_flex()
                 .flex_1()
                 .min_h_0()
                 .w_full()
                 .min_w_0()
-                .p(px(12.0))
                 .gap(px(8.0))
                 .overflow_y_scrollbar()
                 .id("table-config-scroll")
-                .child(mode_switch)
                 .child(
                     div()
                         .flex_shrink_0()
@@ -1866,7 +2241,15 @@ fn render_config_panel(
                         .gap(px(4.0))
                         .child(auto_checkbox)
                         .child(extrema_checkbox),
-                )
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .pt(px(8.0))
+                .border_t_1()
+                .border_color(design.stroke)
                 .child(import_btn),
         );
 
@@ -2351,30 +2734,7 @@ fn render_preview_panel(
 }
 
 fn render_manual_placeholder_table(mode: VariationTableMode, design: &Design) -> AnyElement {
-    let placeholder = VariationAnalysis {
-        derivative_display: String::new(),
-        roots_display: String::new(),
-        domain_display: String::new(),
-        boundaries: vec![
-            BoundaryCol::LeftEnd {
-                x_display: "−∞".to_owned(),
-                x_latex: r"-\infty".to_owned(),
-                val: FormattedVal::custom("…", r"\cdots"),
-                pos: VerticalPos::Middle,
-            },
-            BoundaryCol::RightEnd {
-                x_display: "+∞".to_owned(),
-                x_latex: r"+\infty".to_owned(),
-                val: FormattedVal::custom("…", r"\cdots"),
-                pos: VerticalPos::Middle,
-            },
-        ],
-        intervals: vec![IntervalCol {
-            left_display: "−∞".to_owned(),
-            right_display: "+∞".to_owned(),
-            sign: Sign::Unknown,
-        }],
-    };
+    let placeholder = manual_placeholder_analysis();
     render_variation_table_graphic(&placeholder, mode, false, design)
 }
 
@@ -3045,5 +3405,44 @@ mod tests {
             bell.intervals.iter().map(|i| i.sign).collect::<Vec<_>>(),
             vec![Sign::Positive, Sign::Negative]
         );
+    }
+
+    #[test]
+    fn exports_variation_and_sign_table_svg_and_png() {
+        use super::{export_variation_table_svg_for, export_variation_table_svg_with_options_for};
+        use crate::design::{Design, ThemeMode};
+
+        let light = Design::for_mode(ThemeMode::Light);
+        let variation_state = VariationTableState {
+            mode: VariationTableMode::Variation,
+            expr: "x^3 + 3x^2".to_owned(),
+            auto_compute: true,
+            show_extrema: true,
+        };
+        let svg = export_variation_table_svg_for(&variation_state, light, Locale::En);
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.contains("f′(x)"));
+        assert!(svg.contains("f(x)"));
+        assert!(svg.contains("<polyline points="));
+        assert!(svg.contains("<rect x=\"0\" y=\"0\""));
+        assert!(svg.ends_with("</svg>"));
+
+        let transparent_svg =
+            export_variation_table_svg_with_options_for(&variation_state, light, Locale::Vi, true);
+        assert!(!transparent_svg.contains("<rect x=\"0\" y=\"0\""));
+        let Ok(png) = openmath_adapter_omml::svg_to_png_bytes(&transparent_svg, 300) else {
+            panic!("variation table SVG should rasterize to PNG");
+        };
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+
+        let rational_state = VariationTableState {
+            mode: VariationTableMode::Sign,
+            expr: "(2x - 1)/(x - 1)".to_owned(),
+            auto_compute: true,
+            show_extrema: true,
+        };
+        let sign_svg = export_variation_table_svg_for(&rational_state, light, Locale::En);
+        assert!(sign_svg.contains("Sign table"));
+        assert!(!sign_svg.contains("<polyline points="));
     }
 }

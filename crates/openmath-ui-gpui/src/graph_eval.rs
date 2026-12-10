@@ -345,6 +345,39 @@ pub(crate) const GRAPH_EXAMPLES: [GraphExample; 11] = [
     },
 ];
 
+/// Interactive scalar parameter slider auto-detected from graph expressions.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GraphParameter {
+    pub(crate) name: String,
+    pub(crate) value: f64,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) step: f64,
+}
+
+impl GraphParameter {
+    #[must_use]
+    pub(crate) fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: 1.0,
+            min: -5.0,
+            max: 5.0,
+            step: 0.1,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn snap(&self, raw: f64) -> f64 {
+        let clamped = raw.clamp(self.min, self.max);
+        let step = if self.step > 1e-9 { self.step } else { 0.1 };
+        let snapped = (clamped / step).round() * step;
+        let rounded = (snapped * 1000.0).round() / 1000.0;
+        let clean = if rounded.abs() < 1e-9 { 0.0 } else { rounded };
+        clean.clamp(self.min, self.max)
+    }
+}
+
 /// Shared state for Graphing Mode (Artboards 04, 21, 33, 35).
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)]
@@ -364,6 +397,7 @@ pub(crate) struct GraphState {
     pub(crate) hover_y: Option<f64>,
     pub(crate) error_banner_dismissed: bool,
     pub(crate) examples_open: bool,
+    pub(crate) parameters: Vec<GraphParameter>,
 }
 
 impl Default for GraphState {
@@ -384,6 +418,7 @@ impl Default for GraphState {
             hover_y: None,
             error_banner_dismissed: false,
             examples_open: false,
+            parameters: Vec::new(),
         }
     }
 }
@@ -415,6 +450,8 @@ impl GraphState {
         self.hover_y = None;
         self.error_banner_dismissed = false;
         self.examples_open = false;
+        self.parameters.clear();
+        self.sync_parameters(Locale::Vi);
     }
 
     /// Removes all curves and returns the graph to the clean empty state.
@@ -425,6 +462,31 @@ impl GraphState {
         self.hover_y = None;
         self.error_banner_dismissed = false;
         self.examples_open = false;
+        self.parameters.clear();
+    }
+
+    /// Synchronizes `self.parameters` with free single-letter parameters used across visible
+    /// curves, preserving existing slider values while dropping unused parameters.
+    pub(crate) fn sync_parameters(&mut self, locale: Locale) {
+        let detected = detect_curve_parameters(self, locale);
+        if detected.is_empty() {
+            self.parameters.clear();
+            return;
+        }
+        let existing: HashMap<String, GraphParameter> = self
+            .parameters
+            .drain(..)
+            .map(|p| (p.name.clone(), p))
+            .collect();
+        self.parameters = detected
+            .into_iter()
+            .map(|name| {
+                existing
+                    .get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| GraphParameter::new(name))
+            })
+            .collect();
     }
 }
 
@@ -635,11 +697,15 @@ pub(crate) enum BinOp {
     Pow,
 }
 
+#[allow(clippy::approx_constant)]
+const GOLDEN_PHI: f64 = 1.618_033_988_749_895;
+
 /// Abstract syntax tree for a single scalar mathematical expression.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Expr {
     Number(f64),
     Var(VarKind),
+    Param(String),
     Neg(Box<Self>),
     Binary(BinOp, Box<Self>, Box<Self>),
     Call(MathFn, Box<Self>),
@@ -655,17 +721,44 @@ pub(crate) enum VarKind {
 
 impl Expr {
     #[must_use]
+    #[allow(dead_code)]
     pub(crate) fn eval_full(&self, x: f64, y: f64, t: f64, theta: f64) -> f64 {
+        self.eval_opt(x, y, t, theta, None)
+    }
+
+    #[must_use]
+    pub(crate) fn eval_with_params(
+        &self,
+        x: f64,
+        y: f64,
+        t: f64,
+        theta: f64,
+        params: &HashMap<String, f64>,
+    ) -> f64 {
+        self.eval_opt(x, y, t, theta, Some(params))
+    }
+
+    fn eval_opt(
+        &self,
+        x: f64,
+        y: f64,
+        t: f64,
+        theta: f64,
+        params: Option<&HashMap<String, f64>>,
+    ) -> f64 {
         match self {
             Self::Number(v) => *v,
             Self::Var(VarKind::X) => x,
             Self::Var(VarKind::Y) => y,
             Self::Var(VarKind::T) => t,
             Self::Var(VarKind::Theta) => theta,
-            Self::Neg(inner) => -inner.eval_full(x, y, t, theta),
+            Self::Param(name) => params
+                .and_then(|map| map.get(name).copied())
+                .unwrap_or(1.0),
+            Self::Neg(inner) => -inner.eval_opt(x, y, t, theta, params),
             Self::Binary(op, lhs, rhs) => {
-                let a = lhs.eval_full(x, y, t, theta);
-                let b = rhs.eval_full(x, y, t, theta);
+                let a = lhs.eval_opt(x, y, t, theta, params);
+                let b = rhs.eval_opt(x, y, t, theta, params);
                 match op {
                     BinOp::Add => a + b,
                     BinOp::Sub => a - b,
@@ -680,38 +773,92 @@ impl Expr {
                     BinOp::Pow => eval_pow(a, b),
                 }
             }
-            Self::Call(func, arg) => func.eval(arg.eval_full(x, y, t, theta)),
+            Self::Call(func, arg) => func.eval(arg.eval_opt(x, y, t, theta, params)),
+        }
+    }
+
+    fn eval_constant_only(&self) -> f64 {
+        match self {
+            Self::Number(v) => *v,
+            Self::Var(_) | Self::Param(_) => f64::NAN,
+            Self::Neg(inner) => -inner.eval_constant_only(),
+            Self::Binary(op, lhs, rhs) => {
+                let a = lhs.eval_constant_only();
+                let b = rhs.eval_constant_only();
+                match op {
+                    BinOp::Add => a + b,
+                    BinOp::Sub => a - b,
+                    BinOp::Mul => a * b,
+                    BinOp::Div => {
+                        if b == 0.0 {
+                            f64::NAN
+                        } else {
+                            a / b
+                        }
+                    }
+                    BinOp::Pow => eval_pow(a, b),
+                }
+            }
+            Self::Call(func, arg) => func.eval(arg.eval_constant_only()),
         }
     }
 
     #[must_use]
+    #[allow(dead_code)]
     pub(crate) fn eval(&self, x: f64, t: f64, theta: f64) -> f64 {
         self.eval_full(x, 0.0, t, theta)
     }
 
     #[must_use]
+    #[allow(dead_code)]
     pub(crate) fn eval_x(&self, x: f64) -> f64 {
         self.eval_full(x, 0.0, x, x)
     }
 
     #[must_use]
-    pub(crate) fn eval_xy(&self, x: f64, y: f64) -> f64 {
-        self.eval_full(x, y, x, x)
+    pub(crate) fn eval_x_with_params(&self, x: f64, params: &HashMap<String, f64>) -> f64 {
+        self.eval_with_params(x, 0.0, x, x, params)
+    }
+
+    #[must_use]
+    pub(crate) fn eval_xy_with_params(
+        &self,
+        x: f64,
+        y: f64,
+        params: &HashMap<String, f64>,
+    ) -> f64 {
+        self.eval_with_params(x, y, x, x, params)
     }
 
     #[must_use]
     pub(crate) fn contains_var(&self, kind: VarKind) -> bool {
         match self {
-            Self::Number(_) => false,
+            Self::Number(_) | Self::Param(_) => false,
             Self::Var(v) => *v == kind,
             Self::Neg(inner) | Self::Call(_, inner) => inner.contains_var(kind),
             Self::Binary(_, l, r) => l.contains_var(kind) || r.contains_var(kind),
         }
     }
 
+    fn collect_params(&self, out: &mut Vec<String>) {
+        match self {
+            Self::Number(_) | Self::Var(_) => {}
+            Self::Param(name) => {
+                if !out.contains(name) {
+                    out.push(name.clone());
+                }
+            }
+            Self::Neg(inner) | Self::Call(_, inner) => inner.collect_params(out),
+            Self::Binary(_, l, r) => {
+                l.collect_params(out);
+                r.collect_params(out);
+            }
+        }
+    }
+
     fn contains_tan_or_cot(&self) -> bool {
         match self {
-            Self::Number(_) | Self::Var(_) => false,
+            Self::Number(_) | Self::Var(_) | Self::Param(_) => false,
             Self::Neg(inner) => inner.contains_tan_or_cot(),
             Self::Binary(_, l, r) => l.contains_tan_or_cot() || r.contains_tan_or_cot(),
             Self::Call(MathFn::Tan | MathFn::Cot | MathFn::Sec | MathFn::Csc, _) => true,
@@ -798,6 +945,7 @@ pub(crate) struct GraphAnalysis {
     pub(crate) y_overflow: Option<OverflowInfo>,
     pub(crate) suggested_y: (f64, f64),
     pub(crate) visible_count: usize,
+    pub(crate) param_values: HashMap<String, f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1255,13 +1403,19 @@ fn tokenize(input: &str, base_pos: usize, m: &'static Messages) -> Result<Vec<To
     Ok(tokens)
 }
 
-fn is_single_known_ident(ident: &str) -> bool {
-    MathFn::from_name(ident).is_some()
-        || matches!(ident, "x" | "y" | "t" | "theta" | "pi" | "e" | "tau")
+fn is_param_letter(byte: u8) -> bool {
+    byte.is_ascii_lowercase() && !matches!(byte, b'x' | b'y' | b't' | b'r' | b'e')
 }
 
-/// Splits juxtaposed variable/constant runs such as `xy`, `yx`, `pix`, `xsin` into individual
-/// tokens for implicit multiplication while keeping unrecognized words intact for error reporting.
+fn is_single_known_ident(ident: &str) -> bool {
+    MathFn::from_name(ident).is_some()
+        || matches!(ident, "x" | "y" | "t" | "theta" | "pi" | "e" | "tau" | "phi")
+        || (ident.len() == 1 && is_param_letter(ident.as_bytes()[0]))
+}
+
+/// Splits juxtaposed variable/constant runs such as `xy`, `yx`, `pix`, `ax`, `xsin` into
+/// individual tokens for implicit multiplication while keeping unrecognized words intact for error
+/// reporting.
 fn push_ident_tokens(ident: &str, start_pos: usize, out: &mut Vec<Token>) {
     if is_single_known_ident(ident) {
         out.push(Token {
@@ -1286,11 +1440,19 @@ fn push_ident_tokens(ident: &str, start_pos: usize, out: &mut Vec<Token>) {
         } else if rest.starts_with("tau") {
             pieces.push(("tau", start_pos + offset));
             offset += 3;
+        } else if rest.starts_with("phi") {
+            pieces.push(("phi", start_pos + offset));
+            offset += 3;
         } else if rest.starts_with("pi") {
             pieces.push(("pi", start_pos + offset));
             offset += 2;
         } else if matches!(bytes[offset], b'x' | b'y' | b't') {
             pieces.push((&ident[offset..=offset], start_pos + offset));
+            offset += 1;
+        } else if offset == 0 && bytes.len() > 1 && is_param_letter(bytes[0]) {
+            // Allow a single leading parameter letter before a known var/const/function
+            // (e.g. `ax`, `ksin`), while keeping multi-letter typos (`foo`) intact.
+            pieces.push((&ident[..1], start_pos));
             offset += 1;
         } else {
             // Not a clean implicit-multiplication run; keep intact so parser reports unknown ident.
@@ -1559,6 +1721,10 @@ impl Parser {
                     "pi" => Ok(Expr::Number(PI)),
                     "e" => Ok(Expr::Number(E)),
                     "tau" => Ok(Expr::Number(TAU)),
+                    "phi" => Ok(Expr::Number(GOLDEN_PHI)),
+                    _ if name.len() == 1 && is_param_letter(name.as_bytes()[0]) => {
+                        Ok(Expr::Param(name))
+                    }
                     _ => Err(ParseError {
                         position: ident_pos,
                         message: fmt(
@@ -1832,7 +1998,7 @@ fn parse_single_point(
 
 fn eval_constant_expr(raw: &str, pos: usize, m: &'static Messages) -> Result<f64, ParseError> {
     let expr = parse_expr_with(raw, m)?;
-    let val = expr.eval(0.0, 0.0, 0.0);
+    let val = expr.eval_constant_only();
     if val.is_finite() {
         Ok(val)
     } else {
@@ -1892,7 +2058,7 @@ pub(crate) fn parse_domain_bound(raw: &str) -> Option<f64> {
         return None;
     }
     let expr = parse_expr_with(trimmed, tr_for(Locale::Vi)).ok()?;
-    let val = expr.eval(0.0, 0.0, 0.0);
+    let val = expr.eval_constant_only();
     val.is_finite().then_some(val)
 }
 
@@ -1950,6 +2116,31 @@ pub(crate) fn validate_domain(state: &GraphState) -> DomainCheck {
     validate_domain_for(state, Locale::Vi)
 }
 
+/// Collects free single-letter parameters referenced by visible curves in `state`.
+#[must_use]
+pub(crate) fn detect_curve_parameters(state: &GraphState, locale: Locale) -> Vec<String> {
+    let m = tr_for(locale);
+    let mut names = Vec::new();
+    for curve in &state.curves {
+        if !curve.visible {
+            continue;
+        }
+        if let Ok(parsed) = parse_curve_with(state.mode, &curve.expr, m) {
+            match &parsed {
+                ParsedCurve::Explicit(e)
+                | ParsedCurve::Implicit(e)
+                | ParsedCurve::Polar(e) => e.collect_params(&mut names),
+                ParsedCurve::Parametric(ex, ey) => {
+                    ex.collect_params(&mut names);
+                    ey.collect_params(&mut names);
+                }
+                ParsedCurve::Points(_) => {}
+            }
+        }
+    }
+    names
+}
+
 /// Samples all curves, detects discontinuities/asymptotes, finds pairwise intersections,
 /// and evaluates y-range overflow (Artboards 04, 21, 33, 35) in the given [`Locale`].
 #[must_use]
@@ -1957,6 +2148,11 @@ pub(crate) fn analyze_graph_for(state: &GraphState, locale: Locale) -> GraphAnal
     let m = tr_for(locale);
     let domain = validate_domain_with(state, m);
     let bounds = domain.bounds;
+    let param_values: HashMap<String, f64> = state
+        .parameters
+        .iter()
+        .map(|p| (p.name.clone(), p.value))
+        .collect();
 
     let mut visible_slot = 0usize;
     let mut curves = Vec::with_capacity(state.curves.len());
@@ -1973,7 +2169,7 @@ pub(crate) fn analyze_graph_for(state: &GraphState, locale: Locale) -> GraphAnal
         match parse_curve_with(state.mode, &curve.expr, m) {
             Ok(parsed) => {
                 let geom = if curve.visible {
-                    sample_parsed_curve(&parsed, bounds, m)
+                    sample_parsed_curve(&parsed, bounds, &param_values, m)
                 } else {
                     SampledGeometry {
                         segments: Vec::new(),
@@ -2009,12 +2205,12 @@ pub(crate) fn analyze_graph_for(state: &GraphState, locale: Locale) -> GraphAnal
     }
 
     let intersections = if state.mode == GraphMode::Function && state.show_intersections {
-        find_intersections(&curves, bounds)
+        find_intersections(&curves, bounds, &param_values)
     } else {
         Vec::new()
     };
 
-    let y_overflow = detect_y_overflow(state, &curves, bounds, m);
+    let y_overflow = detect_y_overflow(state, &curves, bounds, &param_values, m);
     let suggested_y = compute_auto_fit_y(&curves, bounds);
 
     GraphAnalysis {
@@ -2024,6 +2220,7 @@ pub(crate) fn analyze_graph_for(state: &GraphState, locale: Locale) -> GraphAnal
         y_overflow,
         suggested_y,
         visible_count: visible_slot,
+        param_values,
     }
 }
 
@@ -2044,11 +2241,12 @@ struct SampledGeometry {
 fn sample_parsed_curve(
     parsed: &ParsedCurve,
     bounds: PlotBounds,
+    params: &HashMap<String, f64>,
     m: &'static Messages,
 ) -> SampledGeometry {
     match parsed {
         ParsedCurve::Explicit(expr) => {
-            let (segments, asymptotes) = sample_function_curve(expr, bounds);
+            let (segments, asymptotes) = sample_function_curve(expr, bounds, params);
             let discontinuity_note = build_discontinuity_note(expr, &asymptotes, m);
             SampledGeometry {
                 segments,
@@ -2058,19 +2256,19 @@ fn sample_parsed_curve(
             }
         }
         ParsedCurve::Implicit(expr) => SampledGeometry {
-            segments: sample_implicit_curve(expr, bounds),
+            segments: sample_implicit_curve(expr, bounds, params),
             points: Vec::new(),
             asymptotes: Vec::new(),
             discontinuity_note: None,
         },
         ParsedCurve::Parametric(x_expr, y_expr) => SampledGeometry {
-            segments: sample_parametric_curve(x_expr, y_expr, bounds),
+            segments: sample_parametric_curve(x_expr, y_expr, bounds, params),
             points: Vec::new(),
             asymptotes: Vec::new(),
             discontinuity_note: None,
         },
         ParsedCurve::Polar(r_expr) => SampledGeometry {
-            segments: sample_polar_curve(r_expr, bounds),
+            segments: sample_polar_curve(r_expr, bounds, params),
             points: Vec::new(),
             asymptotes: Vec::new(),
             discontinuity_note: None,
@@ -2101,7 +2299,11 @@ struct ImplicitCellSegment {
 /// with saddle disambiguation, bisection edge refinement, pole rejection, and topological
 /// polyline chaining.
 #[allow(clippy::too_many_lines)]
-fn sample_implicit_curve(expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>> {
+fn sample_implicit_curve(
+    expr: &Expr,
+    bounds: PlotBounds,
+    params: &HashMap<String, f64>,
+) -> Vec<Vec<(f64, f64)>> {
     let cols = IMPLICIT_GRID_COLS;
     let rows = IMPLICIT_GRID_ROWS;
     let stride = cols + 1;
@@ -2126,7 +2328,7 @@ fn sample_implicit_curve(expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>
     let mut values = Vec::with_capacity((cols + 1) * (rows + 1));
     for &y in &ys {
         for &x in &xs {
-            values.push(expr.eval_xy(x, y));
+            values.push(expr.eval_xy_with_params(x, y, params));
         }
     }
 
@@ -2188,7 +2390,8 @@ fn sample_implicit_curve(expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>
                     1
                 }
                 5 => {
-                    let vc = expr.eval_xy(f64::midpoint(x0, x1), f64::midpoint(y0, y1));
+                    let vc =
+                        expr.eval_xy_with_params(f64::midpoint(x0, x1), f64::midpoint(y0, y1), params);
                     if !vc.is_finite() {
                         continue;
                     }
@@ -2218,7 +2421,8 @@ fn sample_implicit_curve(expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>
                     1
                 }
                 10 => {
-                    let vc = expr.eval_xy(f64::midpoint(x0, x1), f64::midpoint(y0, y1));
+                    let vc =
+                        expr.eval_xy_with_params(f64::midpoint(x0, x1), f64::midpoint(y0, y1), params);
                     if !vc.is_finite() {
                         continue;
                     }
@@ -2254,12 +2458,12 @@ fn sample_implicit_curve(expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>
 
             for &(ea, eb) in &edge_pairs[..pair_count] {
                 let Some((key_a, pt_a)) =
-                    resolve_cell_edge(expr, col, row, ea, &corners, &mut edge_cache)
+                    resolve_cell_edge(expr, params, col, row, ea, &corners, &mut edge_cache)
                 else {
                     continue;
                 };
                 let Some((key_b, pt_b)) =
-                    resolve_cell_edge(expr, col, row, eb, &corners, &mut edge_cache)
+                    resolve_cell_edge(expr, params, col, row, eb, &corners, &mut edge_cache)
                 else {
                     continue;
                 };
@@ -2278,8 +2482,10 @@ fn sample_implicit_curve(expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>
     chain_implicit_segments(&raw_segments)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_cell_edge(
     expr: &Expr,
+    params: &HashMap<String, f64>,
     col: usize,
     row: usize,
     edge: u8,
@@ -2293,9 +2499,9 @@ fn resolve_cell_edge(
         _ => (EdgeKey::Vertical(col, row), corners[3], corners[0]),
     };
 
-    let pt = *cache
-        .entry(key)
-        .or_insert_with(|| refine_implicit_edge(expr, (c0.0, c0.1), c0.2, (c1.0, c1.1), c1.2));
+    let pt = *cache.entry(key).or_insert_with(|| {
+        refine_implicit_edge(expr, params, (c0.0, c0.1), c0.2, (c1.0, c1.1), c1.2)
+    });
     pt.map(|p| (key, p))
 }
 
@@ -2303,6 +2509,7 @@ fn resolve_cell_edge(
 /// rejecting discontinuous poles where `|F|` diverges instead of converging to zero.
 fn refine_implicit_edge(
     expr: &Expr,
+    params: &HashMap<String, f64>,
     p0: (f64, f64),
     v0: f64,
     p1: (f64, f64),
@@ -2321,7 +2528,7 @@ fn refine_implicit_edge(
     for _ in 0..IMPLICIT_BISECT_ITERS {
         let mx = f64::midpoint(ax, bx);
         let my = f64::midpoint(ay, by);
-        let vm = expr.eval_xy(mx, my);
+        let vm = expr.eval_xy_with_params(mx, my, params);
         if !vm.is_finite() {
             return None;
         }
@@ -2347,7 +2554,7 @@ fn refine_implicit_edge(
     };
     let rx = ax + (bx - ax) * t;
     let ry = ay + (by - ay) * t;
-    let vr = expr.eval_xy(rx, ry);
+    let vr = expr.eval_xy_with_params(rx, ry, params);
     if !vr.is_finite() {
         return None;
     }
@@ -2437,7 +2644,11 @@ fn chain_implicit_segments(raw_segments: &[ImplicitCellSegment]) -> Vec<Vec<(f64
     polylines
 }
 
-fn sample_function_curve(expr: &Expr, bounds: PlotBounds) -> (Vec<Vec<(f64, f64)>>, Vec<f64>) {
+fn sample_function_curve(
+    expr: &Expr,
+    bounds: PlotBounds,
+    params: &HashMap<String, f64>,
+) -> (Vec<Vec<(f64, f64)>>, Vec<f64>) {
     let x_span = bounds.x_span();
     let y_span = bounds.y_span();
     let y_limit = y_span * 14.0 + 60.0;
@@ -2453,7 +2664,7 @@ fn sample_function_curve(expr: &Expr, bounds: PlotBounds) -> (Vec<Vec<(f64, f64)
     for step in 0..=FUNCTION_SAMPLES {
         #[allow(clippy::cast_precision_loss)]
         let x = bounds.x_min + x_span * (step as f64 / denom);
-        let y = expr.eval_x(x);
+        let y = expr.eval_x_with_params(x, params);
 
         if !y.is_finite() || y.abs() > y_limit {
             if !current.is_empty() {
@@ -2466,8 +2677,8 @@ fn sample_function_curve(expr: &Expr, bounds: PlotBounds) -> (Vec<Vec<(f64, f64)
             // Check whether this is a genuine vertical asymptote (blowup on either side)
             // rather than a domain boundary like `ln(x)` for `x <= 0`.
             let eps = x_span / (denom * 4.0);
-            let left_y = expr.eval_x(x - eps);
-            let right_y = expr.eval_x(x + eps);
+            let left_y = expr.eval_x_with_params(x - eps, params);
+            let right_y = expr.eval_x_with_params(x + eps, params);
             let has_large_neighbor = (left_y.is_finite() && left_y.abs() > y_span * 1.2)
                 || (right_y.is_finite() && right_y.abs() > y_span * 1.2);
             if has_large_neighbor && x > bounds.x_min + eps && x < bounds.x_max - eps {
@@ -2482,18 +2693,18 @@ fn sample_function_curve(expr: &Expr, bounds: PlotBounds) -> (Vec<Vec<(f64, f64)
             let sign_flip = (py > 0.0 && y < 0.0) || (py < 0.0 && y > 0.0);
             let is_pole = if sign_flip && dy > jump_threshold {
                 let mid = f64::midpoint(px, x);
-                let my = expr.eval_x(mid);
+                let my = expr.eval_x_with_params(mid, params);
                 !my.is_finite() || my.abs() > py.abs().max(y.abs()) * 0.85 || dy > y_span * 2.5
             } else if dy > y_span * 3.0 {
                 let mid = f64::midpoint(px, x);
-                let my = expr.eval_x(mid);
+                let my = expr.eval_x_with_params(mid, params);
                 !my.is_finite() || my.abs() > py.abs().max(y.abs()) * 1.2
             } else {
                 false
             };
 
             if is_pole {
-                let pole_x = refine_pole(expr, px, x);
+                let pole_x = refine_pole(expr, params, px, x);
                 if pole_x > bounds.x_min && pole_x < bounds.x_max {
                     raw_asymptotes.push(pole_x);
                 }
@@ -2517,12 +2728,12 @@ fn sample_function_curve(expr: &Expr, bounds: PlotBounds) -> (Vec<Vec<(f64, f64)
     (segments, asymptotes)
 }
 
-fn refine_pole(expr: &Expr, mut lo: f64, mut hi: f64) -> f64 {
-    let mut y_lo = expr.eval_x(lo);
-    let mut y_hi = expr.eval_x(hi);
+fn refine_pole(expr: &Expr, params: &HashMap<String, f64>, mut lo: f64, mut hi: f64) -> f64 {
+    let mut y_lo = expr.eval_x_with_params(lo, params);
+    let mut y_hi = expr.eval_x_with_params(hi, params);
     for _ in 0..POLE_REFINE_ITERS {
         let mid = f64::midpoint(lo, hi);
-        let y_mid = expr.eval_x(mid);
+        let y_mid = expr.eval_x_with_params(mid, params);
         if !y_mid.is_finite() {
             return mid;
         }
@@ -2537,8 +2748,8 @@ fn refine_pole(expr: &Expr, mut lo: f64, mut hi: f64) -> f64 {
         } else {
             let q1 = f64::midpoint(lo, mid);
             let q3 = f64::midpoint(mid, hi);
-            let v1 = expr.eval_x(q1).abs();
-            let v3 = expr.eval_x(q3).abs();
+            let v1 = expr.eval_x_with_params(q1, params).abs();
+            let v3 = expr.eval_x_with_params(q3, params).abs();
             if v1.is_nan() || v1 >= v3 {
                 hi = mid;
                 y_hi = y_mid;
@@ -2600,6 +2811,7 @@ fn sample_parametric_curve(
     x_expr: &Expr,
     y_expr: &Expr,
     bounds: PlotBounds,
+    params: &HashMap<String, f64>,
 ) -> Vec<Vec<(f64, f64)>> {
     let t_min = -TAU;
     let t_max = TAU;
@@ -2612,8 +2824,8 @@ fn sample_parametric_curve(
     for i in 0..=PARAMETRIC_SAMPLES {
         #[allow(clippy::cast_precision_loss)]
         let t = t_min + (t_max - t_min) * (i as f64 / denom);
-        let x = x_expr.eval(t, t, t);
-        let y = y_expr.eval(t, t, t);
+        let x = x_expr.eval_with_params(t, 0.0, t, t, params);
+        let y = y_expr.eval_with_params(t, 0.0, t, t, params);
         if !x.is_finite() || !y.is_finite() || x.abs() > limit || y.abs() > limit {
             if current.len() >= 2 {
                 segments.push(std::mem::take(&mut current));
@@ -2639,7 +2851,11 @@ fn sample_parametric_curve(
     segments
 }
 
-fn sample_polar_curve(r_expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>> {
+fn sample_polar_curve(
+    r_expr: &Expr,
+    bounds: PlotBounds,
+    params: &HashMap<String, f64>,
+) -> Vec<Vec<(f64, f64)>> {
     let limit = (bounds.x_span().max(bounds.y_span())) * 20.0 + 100.0;
     let mut segments: Vec<Vec<(f64, f64)>> = Vec::new();
     let mut current: Vec<(f64, f64)> = Vec::new();
@@ -2649,7 +2865,7 @@ fn sample_polar_curve(r_expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>>
     for i in 0..=POLAR_SAMPLES {
         #[allow(clippy::cast_precision_loss)]
         let theta = TAU * (i as f64 / denom);
-        let r = r_expr.eval(theta, theta, theta);
+        let r = r_expr.eval_with_params(theta, 0.0, theta, theta, params);
         if !r.is_finite() || r.abs() > limit {
             if current.len() >= 2 {
                 segments.push(std::mem::take(&mut current));
@@ -2668,7 +2884,11 @@ fn sample_polar_curve(r_expr: &Expr, bounds: PlotBounds) -> Vec<Vec<(f64, f64)>>
     segments
 }
 
-fn find_intersections(curves: &[SampledCurve], bounds: PlotBounds) -> Vec<GraphIntersection> {
+fn find_intersections(
+    curves: &[SampledCurve],
+    bounds: PlotBounds,
+    params: &HashMap<String, f64>,
+) -> Vec<GraphIntersection> {
     let visible_fns: Vec<(usize, &Expr, &[f64])> = curves
         .iter()
         .filter_map(|c| {
@@ -2696,12 +2916,13 @@ fn find_intersections(curves: &[SampledCurve], bounds: PlotBounds) -> Vec<GraphI
             let (idx_b, expr_b, asym_b) = visible_fns[b_i];
 
             let mut prev_x = bounds.x_min;
-            let mut prev_d = expr_a.eval_x(prev_x) - expr_b.eval_x(prev_x);
+            let mut prev_d =
+                expr_a.eval_x_with_params(prev_x, params) - expr_b.eval_x_with_params(prev_x, params);
 
             for step in 1..=FUNCTION_SAMPLES {
                 #[allow(clippy::cast_precision_loss)]
                 let x = bounds.x_min + x_span * (step as f64 / denom);
-                let d = expr_a.eval_x(x) - expr_b.eval_x(x);
+                let d = expr_a.eval_x_with_params(x, params) - expr_b.eval_x_with_params(x, params);
 
                 let near_asym = asym_a
                     .iter()
@@ -2713,7 +2934,8 @@ fn find_intersections(curves: &[SampledCurve], bounds: PlotBounds) -> Vec<GraphI
                         || d == 0.0
                         || (prev_d * d < 0.0 && (d - prev_d).abs() < y_span * 2.5);
                     if bracketed
-                        && let Some((rx, ry)) = refine_intersection(expr_a, expr_b, prev_x, x)
+                        && let Some((rx, ry)) =
+                            refine_intersection(expr_a, expr_b, params, prev_x, x)
                         && ry >= bounds.y_min
                         && ry <= bounds.y_max
                     {
@@ -2739,27 +2961,34 @@ fn find_intersections(curves: &[SampledCurve], bounds: PlotBounds) -> Vec<GraphI
     found
 }
 
-fn refine_intersection(expr_a: &Expr, expr_b: &Expr, mut lo: f64, mut hi: f64) -> Option<(f64, f64)> {
-    let mut d_lo = expr_a.eval_x(lo) - expr_b.eval_x(lo);
+fn refine_intersection(
+    expr_a: &Expr,
+    expr_b: &Expr,
+    params: &HashMap<String, f64>,
+    mut lo: f64,
+    mut hi: f64,
+) -> Option<(f64, f64)> {
+    let mut d_lo = expr_a.eval_x_with_params(lo, params) - expr_b.eval_x_with_params(lo, params);
     if !d_lo.is_finite() {
         return None;
     }
     if d_lo.abs() < 1e-9 {
-        let y = expr_a.eval_x(lo);
+        let y = expr_a.eval_x_with_params(lo, params);
         return y.is_finite().then_some((lo, y));
     }
-    let d_hi = expr_a.eval_x(hi) - expr_b.eval_x(hi);
+    let d_hi = expr_a.eval_x_with_params(hi, params) - expr_b.eval_x_with_params(hi, params);
     if !d_hi.is_finite() {
         return None;
     }
     if d_hi.abs() < 1e-9 {
-        let y = expr_a.eval_x(hi);
+        let y = expr_a.eval_x_with_params(hi, params);
         return y.is_finite().then_some((hi, y));
     }
 
     for _ in 0..BISECTION_ITERS {
         let mid = f64::midpoint(lo, hi);
-        let d_mid = expr_a.eval_x(mid) - expr_b.eval_x(mid);
+        let d_mid =
+            expr_a.eval_x_with_params(mid, params) - expr_b.eval_x_with_params(mid, params);
         if !d_mid.is_finite() {
             return None;
         }
@@ -2777,8 +3006,8 @@ fn refine_intersection(expr_a: &Expr, expr_b: &Expr, mut lo: f64, mut hi: f64) -
     }
 
     let rx = f64::midpoint(lo, hi);
-    let ya = expr_a.eval_x(rx);
-    let yb = expr_b.eval_x(rx);
+    let ya = expr_a.eval_x_with_params(rx, params);
+    let yb = expr_b.eval_x_with_params(rx, params);
     if ya.is_finite() && yb.is_finite() && (ya - yb).abs() < 1e-2 {
         let clean_x = if rx.abs() < 1e-5 { 0.0 } else { rx };
         let avg_y = f64::midpoint(ya, yb);
@@ -2793,6 +3022,7 @@ fn detect_y_overflow(
     state: &GraphState,
     curves: &[SampledCurve],
     bounds: PlotBounds,
+    params: &HashMap<String, f64>,
     m: &'static Messages,
 ) -> Option<OverflowInfo> {
     if state.mode != GraphMode::Function {
@@ -2838,10 +3068,10 @@ fn detect_y_overflow(
                 min_y = min_y.min(y0).min(y1);
 
                 if first_upper_cross.is_none() && y0 <= bounds.y_max && y1 > bounds.y_max {
-                    first_upper_cross = Some(refine_threshold(expr, x0, x1, bounds.y_max));
+                    first_upper_cross = Some(refine_threshold(expr, params, x0, x1, bounds.y_max));
                 }
                 if first_lower_cross.is_none() && y0 >= bounds.y_min && y1 < bounds.y_min {
-                    first_lower_cross = Some(refine_threshold(expr, x0, x1, bounds.y_min));
+                    first_lower_cross = Some(refine_threshold(expr, params, x0, x1, bounds.y_min));
                 }
             }
         }
@@ -2884,11 +3114,17 @@ fn detect_y_overflow(
     None
 }
 
-fn refine_threshold(expr: &Expr, mut lo: f64, mut hi: f64, target: f64) -> f64 {
-    let mut f_lo = expr.eval_x(lo) - target;
+fn refine_threshold(
+    expr: &Expr,
+    params: &HashMap<String, f64>,
+    mut lo: f64,
+    mut hi: f64,
+    target: f64,
+) -> f64 {
+    let mut f_lo = expr.eval_x_with_params(lo, params) - target;
     for _ in 0..20 {
         let mid = f64::midpoint(lo, hi);
-        let f_mid = expr.eval_x(mid) - target;
+        let f_mid = expr.eval_x_with_params(mid, params) - target;
         if !f_mid.is_finite() {
             break;
         }
@@ -3091,7 +3327,7 @@ pub(crate) const fn curve_color(design: Design, slot: Option<usize>) -> gpui_kit
 /// Generates a standalone `680x300` SVG document representing the current graph state
 /// using [`Locale::Vi`] for metadata.
 #[must_use]
-#[allow(clippy::large_types_passed_by_value)]
+#[allow(clippy::large_types_passed_by_value, dead_code)]
 pub(crate) fn export_graph_svg(state: &GraphState, design: Design) -> String {
     export_graph_svg_for(state, design, Locale::Vi)
 }
@@ -3888,6 +4124,60 @@ mod tests {
             pole_analysis.curves[0].discontinuity_note.as_deref(),
             Some("Undefined at x = 0; graph splits into two branches.")
         );
+    }
+
+    #[test]
+    fn detects_and_evaluates_parameter_sliders_across_modes() {
+        let mut state = GraphState {
+            curves: vec![GraphCurve {
+                id: 1,
+                label: "f(x)".to_owned(),
+                expr: "a*sin(b*x + c) + d".to_owned(),
+                visible: true,
+                dashed: false,
+            }],
+            selected_idx: 0,
+            ..GraphState::default()
+        };
+        state.sync_parameters(Locale::En);
+        let names: Vec<&str> = state.parameters.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["a", "b", "c", "d"]);
+
+        state.parameters[0].value = 2.0;
+        state.parameters[1].value = 3.0;
+        state.parameters[2].value = 0.0;
+        state.parameters[3].value = 1.5;
+
+        let analysis = analyze_graph_for(&state, Locale::En);
+        let sampled = &analysis.curves[0];
+        assert!(sampled.error.is_none());
+        let Some(ParsedCurve::Explicit(expr)) = sampled.parsed.as_ref() else {
+            panic!("expected explicit curve");
+        };
+        assert_close(
+            expr.eval_x_with_params(PI / 6.0, &analysis.param_values),
+            3.5,
+            1e-9,
+        );
+
+        // Updating expression keeps existing slider values for retained params and drops unused ones.
+        state.curves[0].expr = "ax^2 + k".to_owned();
+        state.sync_parameters(Locale::En);
+        let next_names: Vec<&str> = state.parameters.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(next_names, vec!["a", "k"]);
+        assert_close(state.parameters[0].value, 2.0, 1e-9);
+        assert_close(state.parameters[1].value, 1.0, 1e-9);
+
+        // Multi-letter unknown identifiers still fail cleanly instead of splitting into fake sliders.
+        assert!(parse_expr("foo(x)").is_err());
+        assert!(parse_expr("foo + x").is_err());
+
+        // Built-in constants `phi` and math functions `asin` stay intact.
+        let Ok(phi_expr) = parse_expr("phi") else {
+            panic!("expected phi constant to parse");
+        };
+        assert_close(phi_expr.eval_x(0.0), (1.0 + 5.0_f64.sqrt()) * 0.5, 1e-9);
+        assert!(parse_expr("asin(x)").is_ok());
     }
 }
 

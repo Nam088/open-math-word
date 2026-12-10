@@ -10,15 +10,15 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, BorderStyle, Bounds, ContentMask, Context, Corners, Edges, ElementId,
-    FontStyle, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseMoveEvent,
-    ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString, Size,
+    FontStyle, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString, Size,
     StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, Window, canvas, div, point,
     px, quad, size, transparent_black,
 };
 
 use crate::design::{Design, MATH_FONT, MONO_FONT};
 use crate::graph_eval::{
-    GRAPH_EXAMPLES, GraphAnalysis, GraphCurve, GraphExample, GraphMode, GraphState,
+    GRAPH_EXAMPLES, GraphAnalysis, GraphCurve, GraphExample, GraphMode, GraphParameter, GraphState,
     MAX_TOTAL_CURVES, MAX_VISIBLE_CURVES, ParsedCurve, SampledCurve, analyze_graph_for, axis_ticks,
     curve_color, export_graph_svg_for, format_curve_display, format_vi_compact, format_vi_fixed,
     is_implicit_curve_input, normalize_math_input, validate_domain_for,
@@ -84,6 +84,7 @@ pub(crate) fn render_graph_view(
     }
 
     let locale = current_locale(cx);
+    workspace.graph_state.sync_parameters(locale);
     let analysis = Rc::new(analyze_graph_for(&workspace.graph_state, locale));
     let left_panel = render_left_panel(workspace, &analysis, design, cx);
     let right_panel = render_right_panel(workspace, &analysis, design, cx);
@@ -231,8 +232,16 @@ fn render_left_panel(
                     selected_swatch_color,
                     selected_error.map(|e| e.message.as_str()),
                     selected_note,
+                    workspace.graph_state.parameters.is_empty(),
                     m,
                     design,
+                ))
+            })
+            .when(!workspace.graph_state.parameters.is_empty(), |panel| {
+                panel.child(render_parameter_sliders(
+                    &workspace.graph_state.parameters,
+                    design,
+                    cx,
                 ))
             })
             .child(render_add_curve_section(
@@ -299,6 +308,267 @@ fn render_left_panel(
     }
 
     panel.into_any_element()
+}
+
+fn render_parameter_sliders(
+    parameters: &[GraphParameter],
+    design: Design,
+    cx: &mut Context<EquationWorkspace>,
+) -> AnyElement {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(4.0))
+        .children(
+            parameters
+                .iter()
+                .enumerate()
+                .map(|(idx, param)| render_single_parameter_slider(idx, param, design, cx)),
+        )
+        .into_any_element()
+}
+
+fn render_single_parameter_slider(
+    idx: usize,
+    param: &GraphParameter,
+    design: Design,
+    cx: &mut Context<EquationWorkspace>,
+) -> AnyElement {
+    let span = (param.max - param.min).max(1e-9);
+    #[allow(clippy::cast_possible_truncation)]
+    let ratio = ((param.value - param.min) / span).clamp(0.0, 1.0) as f32;
+    let value_label = format_vi_compact(param.value);
+    let step = param.step;
+    let min_val = param.min;
+    let max_val = param.max;
+
+    let track_bounds_cell = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+    let prepaint_bounds = Rc::clone(&track_bounds_cell);
+    let down_bounds = Rc::clone(&track_bounds_cell);
+    let move_bounds = Rc::clone(&track_bounds_cell);
+
+    let scrub_canvas = canvas(
+        move |bounds, _, _| {
+            prepaint_bounds.set(Some(bounds));
+            bounds
+        },
+        move |_, bounds, window, _| {
+            paint_parameter_track(bounds, ratio, design, window);
+        },
+    )
+    .size_full();
+
+    let scrub_track = div()
+        .id(("graph-param-scrub", idx))
+        .role(Role::Slider)
+        .aria_label(param.name.clone())
+        .flex_1()
+        .min_w(px(56.0))
+        .h(px(24.0))
+        .cursor_pointer()
+        .child(scrub_canvas)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if let Some(bounds) = down_bounds.get() {
+                    update_param_from_pointer(this, idx, event.position.x, bounds, cx);
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            if event.pressed_button == Some(MouseButton::Left)
+                && let Some(bounds) = move_bounds.get()
+            {
+                update_param_from_pointer(this, idx, event.position.x, bounds, cx);
+            }
+        }));
+
+    let dec_btn = div()
+        .id(("graph-param-dec", idx))
+        .role(Role::Button)
+        .aria_label(format!("Decrease {}", param.name))
+        .w(px(20.0))
+        .h(px(24.0))
+        .flex_shrink_0()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(design.stroke)
+        .bg(design.surface)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(design.text2)
+        .cursor_pointer()
+        .hover(move |s| {
+            s.bg(design.hover)
+                .border_color(design.hover_border())
+                .text_color(design.text)
+        })
+        .child(Icon::new(IconName::Minus).with_size(px(14.0)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(p) = this.graph_state.parameters.get_mut(idx) {
+                p.value = p.snap((p.value - step).clamp(min_val, max_val));
+                cx.notify();
+            }
+        }));
+
+    let inc_btn = div()
+        .id(("graph-param-inc", idx))
+        .role(Role::Button)
+        .aria_label(format!("Increase {}", param.name))
+        .w(px(20.0))
+        .h(px(24.0))
+        .flex_shrink_0()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(design.stroke)
+        .bg(design.surface)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(design.text2)
+        .cursor_pointer()
+        .hover(move |s| {
+            s.bg(design.hover)
+                .border_color(design.hover_border())
+                .text_color(design.text)
+        })
+        .child(Icon::new(IconName::Plus).with_size(px(14.0)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(p) = this.graph_state.parameters.get_mut(idx) {
+                p.value = p.snap((p.value + step).clamp(min_val, max_val));
+                cx.notify();
+            }
+        }));
+
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .h(px(32.0))
+        .px(px(8.0))
+        .gap(px(4.0))
+        .items_center()
+        .rounded(px(8.0))
+        .bg(design.subtle)
+        .border_1()
+        .border_color(design.stroke)
+        .child(
+            div()
+                .w(px(12.0))
+                .flex_shrink_0()
+                .font_family(MATH_FONT)
+                .italic()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(design.text)
+                .child(param.name.clone()),
+        )
+        .child(scrub_track)
+        .child(dec_btn)
+        .child(
+            h_flex()
+                .h(px(24.0))
+                .min_w(px(40.0))
+                .px(px(4.0))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(design.stroke)
+                .bg(design.surface)
+                .font_family(MONO_FONT)
+                .text_size(px(12.0))
+                .text_color(design.text)
+                .child(value_label),
+        )
+        .child(inc_btn)
+        .into_any_element()
+}
+
+fn update_param_from_pointer(
+    workspace: &mut EquationWorkspace,
+    idx: usize,
+    pointer_x: Pixels,
+    bounds: Bounds<Pixels>,
+    cx: &mut Context<EquationWorkspace>,
+) {
+    let Some(param) = workspace.graph_state.parameters.get_mut(idx) else {
+        return;
+    };
+    let left: f32 = bounds.origin.x.into();
+    let width: f32 = bounds.size.width.into();
+    if width <= 2.0 {
+        return;
+    }
+    let px_x: f32 = pointer_x.into();
+    let pad = 6.0_f32;
+    let usable = (width - pad * 2.0).max(2.0);
+    let ratio = f64::from(((px_x - (left + pad)) / usable).clamp(0.0, 1.0));
+    let raw = param.min + ratio * (param.max - param.min);
+    let next = param.snap(raw);
+    if (param.value - next).abs() > 1e-9 {
+        param.value = next;
+        cx.notify();
+    }
+}
+
+fn paint_parameter_track(
+    bounds: Bounds<Pixels>,
+    ratio: f32,
+    design: Design,
+    window: &mut Window,
+) {
+    let left: f32 = bounds.origin.x.into();
+    let top: f32 = bounds.origin.y.into();
+    let width: f32 = bounds.size.width.into();
+    let height: f32 = bounds.size.height.into();
+    if width <= 16.0 || height <= 4.0 {
+        return;
+    }
+    let pad = 6.0_f32;
+    let track_x = left + pad;
+    let track_w = (width - pad * 2.0).max(2.0);
+    let track_h = 4.0_f32;
+    let track_y = top + (height - track_h) * 0.5;
+
+    window.paint_quad(quad(
+        Bounds {
+            origin: point(px(track_x), px(track_y)),
+            size: size(px(track_w), px(track_h)),
+        },
+        Corners::all(px(2.0)),
+        design.stroke2,
+        Edges::default(),
+        transparent_black(),
+        BorderStyle::Solid,
+    ));
+
+    let fill_w = (track_w * ratio).clamp(0.0, track_w);
+    if fill_w > 0.5 {
+        window.paint_quad(quad(
+            Bounds {
+                origin: point(px(track_x), px(track_y)),
+                size: size(px(fill_w), px(track_h)),
+            },
+            Corners::all(px(2.0)),
+            design.accent,
+            Edges::default(),
+            transparent_black(),
+            BorderStyle::Solid,
+        ));
+    }
+
+    let knob_x = track_x + fill_w;
+    let knob_y = top + height * 0.5;
+    paint_circle(
+        point(px(knob_x), px(knob_y)),
+        6.0,
+        design.surface.into(),
+        2.0,
+        design.accent.into(),
+        window,
+    );
 }
 
 fn render_example_list(
@@ -799,6 +1069,7 @@ fn render_selected_expr_editor(
     swatch_color: gpui_kit::Rgba,
     error_message: Option<&str>,
     discontinuity_note: Option<&str>,
+    show_hint: bool,
     m: &'static Messages,
     design: Design,
 ) -> AnyElement {
@@ -896,7 +1167,7 @@ fn render_selected_expr_editor(
                         .child(note.to_owned()),
                 )
             })
-            .when(discontinuity_note.is_none(), |inner| {
+            .when(discontinuity_note.is_none() && show_hint, |inner| {
                 inner.child(
                     div()
                         .pl(px(24.0))
@@ -1991,7 +2262,7 @@ fn paint_graph_scene(
         {
             match target {
                 ActiveTrace::Explicit(trace_curve, expr) => {
-                    let hy = expr.eval_x(hx);
+                    let hy = expr.eval_x_with_params(hx, &snap.analysis.param_values);
                     if hy.is_finite() {
                         let trace_color: Hsla = curve_color(design, trace_curve.color_slot).into();
                         let sx = map_x(hx);
