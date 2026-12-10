@@ -7,7 +7,7 @@
 mod script;
 
 use openmath_app::{AppError, OfficeBridgePort};
-use openmath_domain::{InsertMode, OfficeContext, OfficeTarget, OmmlPayload};
+use openmath_domain::{GraphicPayload, InsertMode, OfficeContext, OfficeTarget, OmmlPayload};
 
 /// macOS bridge for Microsoft Word and `PowerPoint` using `osascript` and `pbcopy`/`pbpaste`.
 #[derive(Debug, Default)]
@@ -54,6 +54,50 @@ impl Drop for ClipboardRestoreGuard {
 }
 
 #[cfg(target_os = "macos")]
+struct TempPngFile {
+    path: std::path::PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl TempPngFile {
+    fn write_unique(png_bytes: &[u8]) -> Result<Self, AppError> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("openmath_office_graphic_{pid}_{seq}.png"));
+        std::fs::write(&path, png_bytes).map_err(|e| {
+            AppError::StorageError(format!("Không thể tạo tệp PNG tạm để chèn vào Office: {e}"))
+        })?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for TempPngFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_office_ready(target: OfficeTarget) -> Result<(), AppError> {
+    let stdout = run_osascript(&script::build_context_script(target))?;
+    let (status, _context) = script::parse_context_probe(&stdout, target);
+    match status {
+        script::ContextStatus::NotRunning => Err(AppError::OfficeNotRunning),
+        script::ContextStatus::NoOpenDocument => Err(AppError::OfficeComError(format!(
+            "{} đang mở nhưng chưa có tài liệu nào. Hãy mở một tài liệu hoặc bài trình chiếu rồi thử lại.",
+            script::office_app_name(target)
+        ))),
+        script::ContextStatus::Running => Ok(()),
+    }
+}
+
+#[cfg(target_os = "macos")]
 impl OfficeBridgePort for MacOsOfficeBridge {
     fn get_context(&self, target: OfficeTarget) -> Result<OfficeContext, AppError> {
         let apple_script = script::build_context_script(target);
@@ -68,18 +112,7 @@ impl OfficeBridgePort for MacOsOfficeBridge {
         mode: InsertMode,
     ) -> Result<u64, AppError> {
         let start = std::time::Instant::now();
-        let stdout = run_osascript(&script::build_context_script(target))?;
-        let (status, _context) = script::parse_context_probe(&stdout, target);
-        match status {
-            script::ContextStatus::NotRunning => return Err(AppError::OfficeNotRunning),
-            script::ContextStatus::NoOpenDocument => {
-                return Err(AppError::OfficeComError(format!(
-                    "{} đang mở nhưng chưa có tài liệu nào. Hãy mở một tài liệu hoặc bài trình chiếu rồi thử lại.",
-                    script::office_app_name(target)
-                )));
-            }
-            script::ContextStatus::Running => {}
-        }
+        ensure_office_ready(target)?;
 
         let mathml = script::prepare_mathml_for_macos(payload, mode);
         if mathml.is_empty() {
@@ -97,6 +130,32 @@ impl OfficeBridgePort for MacOsOfficeBridge {
 
         Ok(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX))
     }
+
+    fn insert_graphic(
+        &self,
+        target: OfficeTarget,
+        graphic: &GraphicPayload,
+    ) -> Result<(), AppError> {
+        if graphic.png_bytes.is_empty() {
+            return Err(AppError::ConversionFailed(
+                "Dữ liệu ảnh PNG trống, không thể chèn vào Microsoft Office".to_string(),
+            ));
+        }
+
+        ensure_office_ready(target)?;
+
+        let temp_png = TempPngFile::write_unique(&graphic.png_bytes)?;
+        let mut clipboard_guard = ClipboardRestoreGuard::capture();
+        let set_clip_script = script::build_set_png_clipboard_script(temp_png.path());
+        let _ = run_osascript(&set_clip_script)?;
+
+        let _ = run_osascript(&script::build_paste_script(target))?;
+        clipboard_guard.mark_paste_succeeded();
+        drop(clipboard_guard);
+        drop(temp_png);
+
+        Ok(())
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -111,6 +170,14 @@ impl OfficeBridgePort for MacOsOfficeBridge {
         _payload: &OmmlPayload,
         _mode: InsertMode,
     ) -> Result<u64, AppError> {
+        Err(AppError::OfficeNotRunning)
+    }
+
+    fn insert_graphic(
+        &self,
+        _target: OfficeTarget,
+        _graphic: &GraphicPayload,
+    ) -> Result<(), AppError> {
         Err(AppError::OfficeNotRunning)
     }
 }
@@ -169,5 +236,26 @@ fn write_clipboard(text: &str) -> Result<(), AppError> {
         Err(AppError::ClipboardError(
             "pbcopy kết thúc với mã lỗi".to_string(),
         ))
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temp_png_file_cleans_up_on_drop() -> Result<(), AppError> {
+        let path = {
+            let temp = TempPngFile::write_unique(&[0x89, b'P', b'N', b'G'])?;
+            let path = temp.path().to_path_buf();
+            assert!(path.exists());
+            assert_eq!(
+                std::fs::read(&path).map_err(|e| AppError::StorageError(e.to_string()))?,
+                vec![0x89, b'P', b'N', b'G']
+            );
+            path
+        };
+        assert!(!path.exists());
+        Ok(())
     }
 }

@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use openmath_domain::{
-    AppPreferences, CopyFormat, ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode,
-    OfficeContext, OfficeTarget, RenderedPreview, Snippet,
+    AppPreferences, CopyFormat, ExportOptions, GraphicPayload, HistoryEntry, InsertMode,
+    LatexSource, MathNode, OfficeContext, OfficeTarget, RenderedPreview, Snippet,
 };
 
 use crate::{
@@ -174,6 +174,51 @@ impl AppServices {
     pub fn export_svg(&self, raw_latex: &str, opts: &ExportOptions) -> Result<String, AppError> {
         let src = LatexSource::parse(raw_latex)?;
         self.omml_codec.latex_to_svg(&src, opts)
+    }
+
+    /// Rasterizes a standalone `SVG` document into `PNG` bytes at the given `HiDPI` scale factor.
+    pub fn svg_to_png(&self, svg: &str, scale: f32) -> Result<Vec<u8>, AppError> {
+        if svg.trim().is_empty() {
+            return Err(AppError::ConversionFailed(
+                "Dữ liệu SVG trống, không thể chuyển sang PNG".to_string(),
+            ));
+        }
+        self.omml_codec.svg_to_png(svg, scale)
+    }
+
+    /// Inserts a `HiDPI` PNG graphic payload directly into the active Microsoft Office selection.
+    ///
+    /// When `graphic.png_bytes` is empty and `graphic.svg` is provided, rasterizes the SVG at
+    /// 300 DPI (`3.125x` over 96 DPI) prior to insertion.
+    pub fn insert_graphic_into_office(
+        &self,
+        target: OfficeTarget,
+        graphic: &GraphicPayload,
+    ) -> Result<(), AppError> {
+        let context = self.office_bridge.get_context(target)?;
+        if !context.running {
+            return Err(AppError::OfficeNotRunning);
+        }
+
+        if !graphic.png_bytes.is_empty() {
+            return self.office_bridge.insert_graphic(target, graphic);
+        }
+
+        if graphic.svg.trim().is_empty() {
+            return Err(AppError::ConversionFailed(
+                "Dữ liệu hình ảnh PNG/SVG trống, không thể chèn vào Microsoft Office".to_string(),
+            ));
+        }
+
+        let png_bytes = self.omml_codec.svg_to_png(&graphic.svg, 300.0 / 96.0)?;
+        let hydrated = GraphicPayload {
+            png_bytes,
+            svg: graphic.svg.clone(),
+            width_pt: graphic.width_pt,
+            height_pt: graphic.height_pt,
+            alt_text: graphic.alt_text.clone(),
+        };
+        self.office_bridge.insert_graphic(target, &hydrated)
     }
 
     /// Writes a standalone `SVG` export to `path`, returning bytes written.
@@ -490,6 +535,13 @@ mod tests {
             Ok(b"%PDF-1.4\n%%EOF\n".to_vec())
         }
 
+        fn svg_to_png(&self, svg: &str, scale: f32) -> Result<Vec<u8>, AppError> {
+            let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            bytes.extend_from_slice(format!("scale={scale:.2}:").as_bytes());
+            bytes.extend_from_slice(svg.as_bytes());
+            Ok(bytes)
+        }
+
         fn normalize_vni_latex(&self, raw_latex: &str) -> String {
             raw_latex.replace("Toaùn", "Toán")
         }
@@ -511,6 +563,7 @@ mod tests {
     struct FakeOfficeBridge {
         context: OfficeContext,
         inserted: Mutex<Vec<(OfficeTarget, InsertMode, String)>>,
+        inserted_graphics: Mutex<Vec<(OfficeTarget, GraphicPayload)>>,
     }
 
     impl FakeOfficeBridge {
@@ -522,6 +575,7 @@ mod tests {
                     selection_has_omath: false,
                 },
                 inserted: Mutex::new(Vec::new()),
+                inserted_graphics: Mutex::new(Vec::new()),
             }
         }
     }
@@ -542,6 +596,18 @@ mod tests {
             };
             guard.push((target, mode, payload.word_open_xml.clone()));
             Ok(18)
+        }
+
+        fn insert_graphic(
+            &self,
+            target: OfficeTarget,
+            graphic: &GraphicPayload,
+        ) -> Result<(), AppError> {
+            let Ok(mut guard) = self.inserted_graphics.lock() else {
+                return Err(AppError::OfficeComError("lock poisoned".into()));
+            };
+            guard.push((target, graphic.clone()));
+            Ok(())
         }
     }
 
@@ -662,6 +728,7 @@ mod tests {
         let bridge = Arc::new(FakeOfficeBridge {
             context: OfficeContext::default(),
             inserted: Mutex::new(Vec::new()),
+            inserted_graphics: Mutex::new(Vec::new()),
         });
         let (services, _) = make_services(bridge);
 
@@ -692,6 +759,7 @@ mod tests {
                 selection_has_omath: true,
             },
             inserted: Mutex::new(Vec::new()),
+            inserted_graphics: Mutex::new(Vec::new()),
         });
         let (services, _) = make_services(bridge);
 
@@ -876,5 +944,78 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())
+    }
+
+    #[test]
+    fn rasterizes_svg_and_inserts_graphic_into_office() -> Result<(), AppError> {
+        let bridge = Arc::new(FakeOfficeBridge::running(12.0));
+        let (services, _) = make_services(bridge.clone());
+
+        let png = services.svg_to_png("<svg/>", 3.125)?;
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+
+        // Pre-rasterized payload goes straight to OfficeBridgePort::insert_graphic.
+        let direct = GraphicPayload {
+            png_bytes: png.clone(),
+            svg: "<svg/>".to_string(),
+            width_pt: 240.0,
+            height_pt: 160.0,
+            alt_text: "y = x^2".to_string(),
+        };
+        services.insert_graphic_into_office(OfficeTarget::Word, &direct)?;
+
+        // Empty png_bytes triggers automatic 300-DPI SVG rasterization before insert.
+        let from_svg = GraphicPayload {
+            png_bytes: Vec::new(),
+            svg: "<svg id=\"vt\"/>".to_string(),
+            width_pt: 320.0,
+            height_pt: 120.0,
+            alt_text: "Bảng biến thiên".to_string(),
+        };
+        services.insert_graphic_into_office(OfficeTarget::PowerPoint, &from_svg)?;
+
+        let Ok(guard) = bridge.inserted_graphics.lock() else {
+            return Err(AppError::OfficeComError("lock".into()));
+        };
+        assert_eq!(guard.len(), 2);
+        assert_eq!(guard[0].0, OfficeTarget::Word);
+        assert_eq!(guard[0].1.png_bytes, png);
+        assert_eq!(guard[1].0, OfficeTarget::PowerPoint);
+        assert!(guard[1].1.png_bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(
+            String::from_utf8_lossy(&guard[1].1.png_bytes).contains("scale=3.12:<svg id=\"vt\"/>")
+        );
+
+        // Blank SVG / empty payload fails cleanly.
+        assert!(matches!(
+            services.svg_to_png("   ", 2.0),
+            Err(AppError::ConversionFailed(_))
+        ));
+        assert!(matches!(
+            services.insert_graphic_into_office(OfficeTarget::Word, &GraphicPayload::default()),
+            Err(AppError::ConversionFailed(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn insert_graphic_returns_office_not_running_when_closed() {
+        let bridge = Arc::new(FakeOfficeBridge {
+            context: OfficeContext::default(),
+            inserted: Mutex::new(Vec::new()),
+            inserted_graphics: Mutex::new(Vec::new()),
+        });
+        let (services, _) = make_services(bridge);
+        let graphic = GraphicPayload {
+            png_bytes: vec![0x89, b'P', b'N', b'G'],
+            svg: String::new(),
+            width_pt: 100.0,
+            height_pt: 80.0,
+            alt_text: String::new(),
+        };
+        assert_eq!(
+            services.insert_graphic_into_office(OfficeTarget::Word, &graphic),
+            Err(AppError::OfficeNotRunning)
+        );
     }
 }

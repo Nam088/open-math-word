@@ -79,6 +79,17 @@ impl OmmlCodecPort for QuickXmlOmmlCodec {
         svg_to_pdf_bytes(&svg, opts.dpi)
     }
 
+    fn svg_to_png(&self, svg: &str, scale: f32) -> Result<Vec<u8>, AppError> {
+        let safe_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let dpi = (safe_scale * 96.0).round().clamp(72.0, 600.0) as u32;
+        svg_to_png_bytes(svg, dpi)
+    }
+
     fn normalize_vni_latex(&self, raw_latex: &str) -> String {
         normalize_vni_in_latex(raw_latex)
     }
@@ -991,6 +1002,18 @@ mod tests {
         assert!(geom.omath_fragment.contains("∠"));
         assert!(geom.omath_fragment.contains("⊥"));
         assert!(geom.omath_fragment.contains("∥"));
+        Ok(())
+    }
+
+    #[test]
+    fn rasterizes_svg_to_hidpi_png_bytes() -> Result<(), AppError> {
+        let codec = QuickXmlOmmlCodec::new();
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><rect width="40" height="20" fill="#ffffff"/><line x1="0" y1="10" x2="40" y2="10" stroke="#111827"/></svg>"##;
+        let png_1x = codec.svg_to_png(svg, 1.0)?;
+        let png_3x = codec.svg_to_png(svg, 3.0)?;
+        assert!(png_1x.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(png_3x.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(png_3x.len() > png_1x.len());
         Ok(())
     }
 }

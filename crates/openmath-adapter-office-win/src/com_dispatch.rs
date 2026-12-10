@@ -1,8 +1,9 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use openmath_app::AppError;
-use openmath_domain::{InsertMode, OfficeContext, OfficeTarget, OmmlPayload};
+use openmath_domain::{GraphicPayload, InsertMode, OfficeContext, OfficeTarget, OmmlPayload};
 use windows::Win32::Foundation::{
     DISP_E_EXCEPTION, DISP_E_UNKNOWNNAME, E_ACCESSDENIED, RPC_E_CALL_REJECTED,
     RPC_E_SERVERCALL_RETRYLATER,
@@ -70,6 +71,14 @@ impl OwnedVariant {
         Self(VARIANT::from(BSTR::from(val)))
     }
 
+    fn from_i32(val: i32) -> Self {
+        Self(VARIANT::from(val))
+    }
+
+    fn from_f32(val: f32) -> Self {
+        Self(VARIANT::from(val))
+    }
+
     fn as_f64(&self) -> Option<f64> {
         if let Ok(v) = f64::try_from(&self.0) {
             return v.is_finite().then_some(v);
@@ -123,6 +132,50 @@ impl Drop for OwnedVariant {
         unsafe {
             let _ = VariantClear(&raw mut self.0);
         }
+    }
+}
+
+/// RAII wrapper for a `DISPPARAMS` argument list ensuring `VariantClear` on every element.
+struct OwnedVariantList(Vec<VARIANT>);
+
+impl Drop for OwnedVariantList {
+    fn drop(&mut self) {
+        for var in &mut self.0 {
+            // SAFETY: Each element was initialized via `VARIANT::from(...)` and is cleared once on drop.
+            unsafe {
+                let _ = VariantClear(&raw mut *var);
+            }
+        }
+    }
+}
+
+/// RAII temporary `.png` file written for Office `AddPicture` and removed on drop.
+struct TempPngFile {
+    path: std::path::PathBuf,
+}
+
+impl TempPngFile {
+    fn write_unique(png_bytes: &[u8]) -> Result<Self, AppError> {
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("openmath_office_graphic_{pid}_{seq}.png"));
+        std::fs::write(&path, png_bytes).map_err(|e| {
+            AppError::StorageError(format!("Không thể tạo tệp PNG tạm để chèn vào Office: {e}"))
+        })?;
+        Ok(Self { path })
+    }
+
+    fn path_str(&self) -> Result<&str, AppError> {
+        self.path.to_str().ok_or_else(|| {
+            AppError::StorageError("Đường dẫn tệp PNG tạm chứa ký tự không hợp lệ".into())
+        })
+    }
+}
+
+impl Drop for TempPngFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -183,9 +236,8 @@ impl SafeDispatch {
         self.get_prop(name)?.as_dispatch(self.target)
     }
 
-    fn put_bool(&self, name: &str, value: bool) -> Result<(), AppError> {
+    fn put_prop(&self, name: &str, mut arg: OwnedVariant) -> Result<(), AppError> {
         let id = self.disp_id(name)?;
-        let mut arg = OwnedVariant::from_bool(value);
         let mut named_arg = DISPID_PROPERTYPUT;
         let mut params = DISPPARAMS {
             rgvarg: &raw mut arg.0,
@@ -195,6 +247,10 @@ impl SafeDispatch {
         };
         let _ = self.invoke_with_retry(id, DISPATCH_PROPERTYPUT, &mut params)?;
         Ok(())
+    }
+
+    fn put_bool(&self, name: &str, value: bool) -> Result<(), AppError> {
+        self.put_prop(name, OwnedVariant::from_bool(value))
     }
 
     fn call_method_str(&self, name: &str, arg_str: &str) -> Result<OwnedVariant, AppError> {
@@ -224,6 +280,27 @@ impl SafeDispatch {
     fn call_method_no_args(&self, name: &str) -> Result<OwnedVariant, AppError> {
         let id = self.disp_id(name)?;
         let mut params = DISPPARAMS::default();
+        self.invoke_with_retry(id, DISPATCH_METHOD, &mut params)
+    }
+
+    fn call_method_variants(
+        &self,
+        name: &str,
+        args: &mut OwnedVariantList,
+    ) -> Result<OwnedVariant, AppError> {
+        let id = self.disp_id(name)?;
+        let count = u32::try_from(args.0.len())
+            .map_err(|_| AppError::OfficeComError("Quá nhiều tham số COM".into()))?;
+        let mut params = DISPPARAMS {
+            rgvarg: if args.0.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                args.0.as_mut_ptr()
+            },
+            rgdispidNamedArgs: std::ptr::null_mut(),
+            cArgs: count,
+            cNamedArgs: 0,
+        };
         self.invoke_with_retry(id, DISPATCH_METHOD, &mut params)
     }
 
@@ -294,6 +371,23 @@ pub(crate) fn insert_omml(
     match target {
         OfficeTarget::Word => insert_into_word(payload, mode),
         OfficeTarget::PowerPoint => insert_into_powerpoint(payload, mode),
+    }
+}
+
+pub(crate) fn insert_graphic(
+    target: OfficeTarget,
+    graphic: &GraphicPayload,
+) -> Result<(), AppError> {
+    if graphic.png_bytes.is_empty() {
+        return Err(AppError::ConversionFailed(
+            "Dữ liệu ảnh PNG trống, không thể chèn vào Microsoft Office".into(),
+        ));
+    }
+    let temp_png = TempPngFile::write_unique(&graphic.png_bytes)?;
+    let path_str = temp_png.path_str()?;
+    match target {
+        OfficeTarget::Word => insert_graphic_into_word(path_str, graphic),
+        OfficeTarget::PowerPoint => insert_graphic_into_powerpoint(path_str, graphic),
     }
 }
 
@@ -471,6 +565,145 @@ fn insert_into_powerpoint(payload: &OmmlPayload, mode: InsertMode) -> Result<(),
     let _ = view.call_method_no_args("Paste")?;
     clipboard_guard.mark_paste_succeeded();
     Ok(())
+}
+
+fn insert_graphic_into_word(path_str: &str, graphic: &GraphicPayload) -> Result<(), AppError> {
+    let word = SafeDispatch::get_active_object(OfficeTarget::Word)?;
+    let docs_count = read_collection_count_checked(&word, "Documents")?;
+    if docs_count <= 0 {
+        return Err(AppError::OfficeComError(
+            "Microsoft Word đang mở nhưng chưa có tài liệu nào. Hãy mở một tài liệu rồi thử lại."
+                .into(),
+        ));
+    }
+
+    let _screen_guard = ScreenUpdatingGuard::suspend(word.clone());
+    let selection = word.get_prop_dispatch("Selection")?;
+    let inline_shapes = selection.get_prop_dispatch("InlineShapes")?;
+
+    // Word `InlineShapes.AddPicture(FileName, LinkToFile, SaveWithDocument)` in reverse order.
+    let mut args = OwnedVariantList(vec![
+        VARIANT::from(true),
+        VARIANT::from(false),
+        VARIANT::from(BSTR::from(path_str)),
+    ]);
+    let shape = inline_shapes
+        .call_method_variants("AddPicture", &mut args)?
+        .as_dispatch(OfficeTarget::Word)?;
+
+    let (width_pt, height_pt) = sanitize_graphic_dimensions(graphic);
+    if width_pt > 0.0 && height_pt > 0.0 {
+        let _ = shape.put_prop("LockAspectRatio", OwnedVariant::from_i32(0));
+        let _ = shape.put_prop("Width", OwnedVariant::from_f32(width_pt));
+        let _ = shape.put_prop("Height", OwnedVariant::from_f32(height_pt));
+    }
+    if !graphic.alt_text.trim().is_empty() {
+        let _ = shape.put_prop(
+            "AlternativeText",
+            OwnedVariant::from_bstr(graphic.alt_text.trim()),
+        );
+    }
+    Ok(())
+}
+
+fn insert_graphic_into_powerpoint(
+    path_str: &str,
+    graphic: &GraphicPayload,
+) -> Result<(), AppError> {
+    let ppt = SafeDispatch::get_active_object(OfficeTarget::PowerPoint)?;
+    let presentations_count = read_collection_count_checked(&ppt, "Presentations")?;
+    if presentations_count <= 0 {
+        return Err(AppError::OfficeComError(
+            "Microsoft PowerPoint đang mở nhưng chưa có bài trình chiếu nào. Hãy mở một slide rồi thử lại."
+                .into(),
+        ));
+    }
+
+    let active_window = ppt.get_prop_dispatch("ActiveWindow").map_err(|_| {
+        AppError::OfficeComError(
+            "Không tìm thấy cửa sổ trình chiếu đang hoạt động trong Microsoft PowerPoint.".into(),
+        )
+    })?;
+    let view = active_window.get_prop_dispatch("View")?;
+    let slide = view.get_prop_dispatch("Slide").map_err(|_| {
+        AppError::OfficeComError(
+            "Không tìm thấy slide đang hoạt động trong Microsoft PowerPoint. Hãy chuyển sang chế độ sửa slide rồi thử lại."
+                .into(),
+        )
+    })?;
+    let shapes = slide.get_prop_dispatch("Shapes")?;
+
+    let (width_pt, height_pt) = sanitize_graphic_dimensions(graphic);
+    let (left_pt, top_pt) = compute_powerpoint_insert_origin(&ppt, width_pt, height_pt);
+
+    // PowerPoint `Shapes.AddPicture(FileName, LinkToFile, SaveWithDocument, Left, Top, Width, Height)` in reverse order.
+    let mut args = OwnedVariantList(vec![
+        VARIANT::from(height_pt),
+        VARIANT::from(width_pt),
+        VARIANT::from(top_pt),
+        VARIANT::from(left_pt),
+        VARIANT::from(MSO_TRUE),
+        VARIANT::from(0i32),
+        VARIANT::from(BSTR::from(path_str)),
+    ]);
+    let shape = shapes
+        .call_method_variants("AddPicture", &mut args)?
+        .as_dispatch(OfficeTarget::PowerPoint)?;
+
+    if !graphic.alt_text.trim().is_empty() {
+        let _ = shape.put_prop(
+            "AlternativeText",
+            OwnedVariant::from_bstr(graphic.alt_text.trim()),
+        );
+    }
+    let _ = shape.call_method_no_args("Select");
+    Ok(())
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn sanitize_graphic_dimensions(graphic: &GraphicPayload) -> (f32, f32) {
+    let valid_w = graphic.width_pt.is_finite() && graphic.width_pt > 0.0;
+    let valid_h = graphic.height_pt.is_finite() && graphic.height_pt > 0.0;
+    if valid_w && valid_h {
+        (
+            (graphic.width_pt as f32).clamp(1.0, 2000.0),
+            (graphic.height_pt as f32).clamp(1.0, 2000.0),
+        )
+    } else {
+        (-1.0, -1.0)
+    }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn compute_powerpoint_insert_origin(
+    ppt: &SafeDispatch,
+    width_pt: f32,
+    height_pt: f32,
+) -> (f32, f32) {
+    let page_setup = ppt
+        .get_prop_dispatch("ActivePresentation")
+        .and_then(|pres| pres.get_prop_dispatch("PageSetup"))
+        .ok();
+    let Some(setup) = page_setup else {
+        return (72.0, 72.0);
+    };
+    let slide_w = setup
+        .get_prop("SlideWidth")
+        .ok()
+        .and_then(|v| v.as_f64())
+        .map_or(720.0, |w| w as f32);
+    let slide_h = setup
+        .get_prop("SlideHeight")
+        .ok()
+        .and_then(|v| v.as_f64())
+        .map_or(540.0, |h| h as f32);
+
+    let est_w = if width_pt > 0.0 { width_pt } else { 240.0 };
+    let est_h = if height_pt > 0.0 { height_pt } else { 160.0 };
+    (
+        ((slide_w - est_w) * 0.5).max(24.0),
+        ((slide_h - est_h) * 0.5).max(24.0),
+    )
 }
 
 fn ensure_powerpoint_text_selection(

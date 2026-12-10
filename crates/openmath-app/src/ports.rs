@@ -1,6 +1,6 @@
 use openmath_domain::{
-    AppPreferences, ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode, OfficeContext,
-    OfficeTarget, OmmlPayload, RenderedPreview, Snippet,
+    AppPreferences, ExportOptions, GraphicPayload, HistoryEntry, InsertMode, LatexSource, MathNode,
+    OfficeContext, OfficeTarget, OmmlPayload, RenderedPreview, Snippet,
 };
 
 use crate::AppError;
@@ -34,6 +34,13 @@ pub trait OmmlCodecPort: Send + Sync {
     fn latex_to_pdf(&self, _src: &LatexSource, _opts: &ExportOptions) -> Result<Vec<u8>, AppError> {
         Err(AppError::ConversionFailed(
             "Chưa hỗ trợ xuất PDF trên codec này".to_string(),
+        ))
+    }
+
+    /// Rasterizes a standalone `SVG` document into `PNG` bytes at the given `HiDPI` scale factor.
+    fn svg_to_png(&self, _svg: &str, _scale: f32) -> Result<Vec<u8>, AppError> {
+        Err(AppError::ConversionFailed(
+            "Chưa hỗ trợ chuyển đổi SVG sang PNG trên codec này".to_string(),
         ))
     }
 
@@ -72,6 +79,17 @@ pub trait OfficeBridgePort: Send + Sync {
     ) -> Result<u64, AppError> {
         Err(AppError::OfficeComError(
             "Chưa hỗ trợ cập nhật công thức tại chỗ trên nền tảng này".to_string(),
+        ))
+    }
+
+    /// Inserts a rasterized `HiDPI` PNG graphic into the active Office document or slide.
+    fn insert_graphic(
+        &self,
+        _target: OfficeTarget,
+        _graphic: &GraphicPayload,
+    ) -> Result<(), AppError> {
+        Err(AppError::OfficeComError(
+            "Chưa hỗ trợ chèn hình ảnh trực tiếp trên nền tảng này".to_string(),
         ))
     }
 }

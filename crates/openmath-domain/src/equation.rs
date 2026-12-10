@@ -98,6 +98,16 @@ pub struct OmmlPayload {
     pub mathml: String,
 }
 
+/// Rasterized `HiDPI` PNG and vector SVG graphic payload ready for direct Office insertion.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct GraphicPayload {
+    pub png_bytes: Vec<u8>,
+    pub svg: String,
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub alt_text: String,
+}
+
 /// Context read from an active Office selection prior to insertion.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct OfficeContext {

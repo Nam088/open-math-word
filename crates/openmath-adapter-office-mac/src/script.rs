@@ -102,6 +102,26 @@ pub(crate) fn build_context_script(target: OfficeTarget) -> String {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn escape_applescript_string(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' | '\n' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn build_set_png_clipboard_script(png_path: &std::path::Path) -> String {
+    let escaped = escape_applescript_string(&png_path.to_string_lossy());
+    format!("set the clipboard to (read (POSIX file \"{escaped}\") as «class PNGf»)")
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn build_paste_script(target: OfficeTarget) -> String {
     let app = office_app_name(target);
     let doc_collection = match target {
@@ -365,5 +385,15 @@ mod tests {
         assert!(ppt_paste.contains("count of presentations"));
         assert!(ppt_paste.contains("NO_DOCUMENT"));
         assert!(ppt_paste.contains("tell process \"Microsoft PowerPoint\""));
+    }
+
+    #[test]
+    fn builds_escaped_png_clipboard_script() {
+        let path = std::path::Path::new("/tmp/openmath \"test\"\\img.png");
+        let script = build_set_png_clipboard_script(path);
+        assert_eq!(
+            script,
+            "set the clipboard to (read (POSIX file \"/tmp/openmath \\\"test\\\"\\\\img.png\") as «class PNGf»)"
+        );
     }
 }

@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use openmath_app::{AppError, OfficeBridgePort};
-use openmath_domain::{InsertMode, OfficeContext, OfficeTarget, OmmlPayload};
+use openmath_domain::{GraphicPayload, InsertMode, OfficeContext, OfficeTarget, OmmlPayload};
 
 const CHANNEL_CAPACITY: usize = 16;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,6 +29,11 @@ enum StaCommand {
         payload: OmmlPayload,
         mode: InsertMode,
         reply: mpsc::Sender<Result<u64, AppError>>,
+    },
+    InsertGraphic {
+        target: OfficeTarget,
+        graphic: GraphicPayload,
+        reply: mpsc::Sender<Result<(), AppError>>,
     },
     Shutdown,
 }
@@ -128,6 +133,28 @@ impl OfficeBridgePort for WindowsOfficeBridge {
         rx.recv_timeout(REQUEST_TIMEOUT)
             .map_err(map_recv_error)?
     }
+
+    fn insert_graphic(
+        &self,
+        target: OfficeTarget,
+        graphic: &GraphicPayload,
+    ) -> Result<(), AppError> {
+        if graphic.png_bytes.is_empty() {
+            return Err(AppError::ConversionFailed(
+                "Dữ liệu ảnh PNG trống, không thể chèn vào Microsoft Office".to_string(),
+            ));
+        }
+        let (tx, rx) = mpsc::channel();
+        self.sender
+            .try_send(StaCommand::InsertGraphic {
+                target,
+                graphic: graphic.clone(),
+                reply: tx,
+            })
+            .map_err(|err| map_send_error(&err))?;
+        rx.recv_timeout(REQUEST_TIMEOUT)
+            .map_err(map_recv_error)?
+    }
 }
 
 fn map_send_error<T>(err: &TrySendError<T>) -> AppError {
@@ -160,6 +187,9 @@ fn run_sta_loop(receiver: &mpsc::Receiver<StaCommand>) {
                     }
                     StaCommand::InsertOmml { reply, .. }
                     | StaCommand::UpdateSelectedOmml { reply, .. } => {
+                        let _ = reply.send(Err(err.clone()));
+                    }
+                    StaCommand::InsertGraphic { reply, .. } => {
                         let _ = reply.send(Err(err.clone()));
                     }
                     StaCommand::ReadSelectedOmml { reply, .. } => {
@@ -203,6 +233,13 @@ fn run_sta_loop(receiver: &mpsc::Receiver<StaCommand>) {
                     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
                 });
                 let _ = reply.send(res);
+            }
+            StaCommand::InsertGraphic {
+                target,
+                graphic,
+                reply,
+            } => {
+                let _ = reply.send(execute_insert_graphic(target, &graphic));
             }
             StaCommand::Shutdown => break,
         }
@@ -265,4 +302,51 @@ fn execute_update_selected_omml(
     _mode: InsertMode,
 ) -> Result<(), AppError> {
     Err(AppError::OfficeNotRunning)
+}
+
+#[cfg(windows)]
+fn execute_insert_graphic(
+    target: OfficeTarget,
+    graphic: &GraphicPayload,
+) -> Result<(), AppError> {
+    crate::com_dispatch::insert_graphic(target, graphic)
+}
+
+#[cfg(not(windows))]
+fn execute_insert_graphic(
+    _target: OfficeTarget,
+    _graphic: &GraphicPayload,
+) -> Result<(), AppError> {
+    Err(AppError::OfficeNotRunning)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_empty_png_payload_before_com_dispatch() {
+        let bridge = WindowsOfficeBridge::spawn_sta();
+        let err = bridge.insert_graphic(OfficeTarget::Word, &GraphicPayload::default());
+        assert!(matches!(err, Err(AppError::ConversionFailed(_))));
+        bridge.shutdown();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn returns_office_not_running_for_insert_graphic_on_non_windows() {
+        let bridge = WindowsOfficeBridge::spawn_sta();
+        let payload = GraphicPayload {
+            png_bytes: vec![0x89, b'P', b'N', b'G'],
+            svg: String::new(),
+            width_pt: 120.0,
+            height_pt: 80.0,
+            alt_text: "graph".to_string(),
+        };
+        assert_eq!(
+            bridge.insert_graphic(OfficeTarget::PowerPoint, &payload),
+            Err(AppError::OfficeNotRunning)
+        );
+        bridge.shutdown();
+    }
 }

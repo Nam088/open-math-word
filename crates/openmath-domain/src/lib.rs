@@ -13,8 +13,9 @@ pub use ast::{
     TextStyle,
 };
 pub use equation::{
-    AppPreferences, CopyFormat, ExportOptions, HistoryEntry, InsertMode, MathFontChoice,
-    OfficeContext, OfficeTarget, OmmlPayload, RenderedPreview, Snippet, SymbolCategory, SymbolItem,
+    AppPreferences, CopyFormat, ExportOptions, GraphicPayload, HistoryEntry, InsertMode,
+    MathFontChoice, OfficeContext, OfficeTarget, OmmlPayload, RenderedPreview, Snippet,
+    SymbolCategory, SymbolItem,
 };
 pub use error::DomainError;
 pub use latex::LatexSource;
