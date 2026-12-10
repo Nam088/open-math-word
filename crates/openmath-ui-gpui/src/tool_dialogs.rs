@@ -392,14 +392,14 @@ pub(crate) fn render_active_dialog(
                     .max_w(px(860.0))
                     .max_h(px(max_h))
                     .overflow_hidden()
-                    .rounded(px(8.0))
+                    .rounded(px(16.0))
                     .border_1()
                     .border_color(design.stroke)
                     .bg(design.surface)
                     .text_color(design.text)
                     .text_size(px(13.0))
                     .line_height(px(20.0))
-                    .shadow(design.shadow16())
+                    .when(!design.is_dark, |card| card.shadow(design.shadow16()))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         h_flex()
@@ -418,7 +418,7 @@ pub(crate) fn render_active_dialog(
                                     .min_w_0()
                                     .text_size(px(20.0))
                                     .line_height(px(28.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(design.text)
                                     .child(title),
                             )
@@ -505,25 +505,35 @@ fn render_save_template_body(
                 .role(Role::Button)
                 .h(px(24.0))
                 .px(px(8.0))
-                .rounded(px(12.0))
+                .rounded(px(6.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px(12.0))
+                .line_height(px(16.0))
+                .when(active, |chip| chip.font_weight(FontWeight::MEDIUM))
                 .cursor_pointer()
                 .border_1()
                 .border_color(if active {
-                    design.accent_line
+                    if design.is_hc {
+                        design.accent_line
+                    } else {
+                        design.stroke2
+                    }
                 } else {
                     design.stroke
                 })
-                .bg(if active {
-                    design.accent_soft
-                } else {
+                .bg(if active && !design.is_hc {
                     design.subtle
+                } else {
+                    design.surface
                 })
                 .text_color(if active {
-                    design.accent_text
+                    if design.is_hc {
+                        design.accent_text
+                    } else {
+                        design.text
+                    }
                 } else {
                     design.text2
                 })
@@ -556,7 +566,7 @@ fn render_save_template_body(
                 .h(px(72.0))
                 .px(px(12.0))
                 .items_center()
-                .rounded(px(6.0))
+                .rounded(px(8.0))
                 .bg(design.subtle)
                 .when(design.is_hc, |box_el| {
                     box_el.border_1().border_color(design.stroke)
@@ -567,17 +577,15 @@ fn render_save_template_body(
         .child(
             v_flex()
                 .w_full()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(field_label(m.dialogs.save_name_label.as_str(), design))
                 .child(
                     div()
                         .w_full()
                         .h(px(32.0))
-                        .rounded(px(4.0))
+                        .rounded(px(8.0))
                         .border_1()
                         .border_color(design.stroke2)
-                        .border_b_2()
-                        .border_color(design.accent_text)
                         .bg(design.surface)
                         .flex()
                         .items_center()
@@ -587,7 +595,7 @@ fn render_save_template_body(
                                 .aria_label(m.dialogs.save_name_label.as_str())
                                 .appearance(false)
                                 .size_full()
-                                .px(px(6.0))
+                                .px(px(8.0))
                                 .text_size(px(13.0))
                                 .text_color(design.text),
                         ),
@@ -596,7 +604,7 @@ fn render_save_template_body(
         .child(
             v_flex()
                 .w_full()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(field_label(m.dialogs.save_group_label.as_str(), design))
                 .child(
                     h_flex()
@@ -605,11 +613,11 @@ fn render_save_template_body(
                         .aria_label(m.dialogs.save_group_aria.as_str())
                         .w_full()
                         .h(px(32.0))
-                        .px(px(10.0))
+                        .px(px(12.0))
                         .pr(px(8.0))
                         .items_center()
                         .justify_between()
-                        .rounded(px(4.0))
+                        .rounded(px(8.0))
                         .border_1()
                         .border_color(design.stroke2)
                         .bg(design.surface)
@@ -631,7 +639,7 @@ fn render_save_template_body(
                         )
                         .child(
                             Icon::new(IconName::ChevronDown)
-                                .with_size(px(14.0))
+                                .with_size(px(16.0))
                                 .text_color(design.text2),
                         ),
                 )
@@ -640,7 +648,7 @@ fn render_save_template_body(
         .child(
             v_flex()
                 .w_full()
-                .gap(px(2.0))
+                .gap(px(4.0))
                 .child(
                     dialog_checkbox(
                         "save-opt-latex",
@@ -757,7 +765,7 @@ fn render_ocr_body(
     let draw_toolbar = h_flex()
         .w_full()
         .items_center()
-        .gap(px(2.0))
+        .gap(px(4.0))
         .child(
             ocr_tool_button(
                 "ocr-tool-pen",
@@ -817,8 +825,8 @@ fn render_ocr_body(
                 .role(Role::Button)
                 .aria_label(m.dialogs.ocr_clear_all_aria.as_str())
                 .h(px(32.0))
-                .px(px(10.0))
-                .rounded(px(4.0))
+                .px(px(12.0))
+                .rounded(px(6.0))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -839,7 +847,7 @@ fn render_ocr_body(
     let left_col = v_flex()
         .flex_1()
         .min_w(px(240.0))
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(left_surface)
         .child(draw_toolbar);
 
@@ -855,8 +863,9 @@ fn render_ocr_body(
     let confidence_row = if workspace.ocr_state.confidence_high {
         h_flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .text_size(px(12.0))
+            .line_height(px(16.0))
             .text_color(design.success)
             .child(
                 Icon::new(IconName::CircleCheck)
@@ -867,8 +876,9 @@ fn render_ocr_body(
     } else {
         h_flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .text_size(px(12.0))
+            .line_height(px(16.0))
             .text_color(design.warn)
             .child(
                 Icon::new(IconName::TriangleAlert)
@@ -878,7 +888,7 @@ fn render_ocr_body(
             .child(m.dialogs.ocr_confidence_medium.as_str())
     };
 
-    let alt_chips = h_flex().flex_wrap().gap(px(6.0)).children(
+    let alt_chips = h_flex().flex_wrap().gap(px(8.0)).children(
         workspace
             .ocr_state
             .alternatives
@@ -891,28 +901,37 @@ fn render_ocr_body(
                     .id(("ocr-alt-chip", idx))
                     .role(Role::Button)
                     .h(px(28.0))
-                    .px(px(10.0))
-                    .rounded(px(14.0))
+                    .px(px(12.0))
+                    .rounded(px(6.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .border_1()
                     .border_color(if is_current {
-                        design.accent_line
+                        if design.is_hc {
+                            design.accent_line
+                        } else {
+                            design.stroke2
+                        }
                     } else {
-                        design.stroke2
+                        design.stroke
                     })
-                    .bg(if is_current {
-                        design.accent_soft
+                    .bg(if is_current && !design.is_hc {
+                        design.subtle
                     } else {
                         design.surface
                     })
                     .font_family(MATH_FONT)
-                    .text_size(px(15.0))
+                    .text_size(px(14.0))
+                    .when(is_current, |chip| chip.font_weight(FontWeight::MEDIUM))
                     .text_color(if is_current {
-                        design.accent_text
+                        if design.is_hc {
+                            design.accent_text
+                        } else {
+                            design.text
+                        }
                     } else {
-                        design.text
+                        design.text2
                     })
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover).border_color(hover_border))
@@ -930,7 +949,7 @@ fn render_ocr_body(
     let right_col = v_flex()
         .flex_1()
         .min_w(px(240.0))
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(field_label(m.dialogs.ocr_result_label.as_str(), design))
         .child(
             h_flex()
@@ -939,9 +958,9 @@ fn render_ocr_body(
                 .w_full()
                 .min_w_0()
                 .h(px(72.0))
-                .px(px(10.0))
+                .px(px(12.0))
                 .items_center()
-                .rounded(px(6.0))
+                .rounded(px(8.0))
                 .bg(design.subtle)
                 .when(design.is_hc, |box_el| {
                     box_el.border_1().border_color(design.stroke)
@@ -953,11 +972,9 @@ fn render_ocr_body(
             div()
                 .w_full()
                 .h(px(32.0))
-                .rounded(px(4.0))
+                .rounded(px(8.0))
                 .border_1()
                 .border_color(design.stroke2)
-                .border_b_2()
-                .border_color(design.text3)
                 .bg(design.surface)
                 .flex()
                 .items_center()
@@ -967,7 +984,7 @@ fn render_ocr_body(
                         .aria_label(m.dialogs.ocr_latex_placeholder.as_str())
                         .appearance(false)
                         .size_full()
-                        .px(px(6.0))
+                        .px(px(8.0))
                         .font_family(MONO_FONT)
                         .text_size(px(12.0))
                         .text_color(design.text),
@@ -1090,7 +1107,7 @@ fn render_handwriting_pad(
         .relative()
         .w_full()
         .h(px(200.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(design.stroke2)
         .bg(design.paper)
@@ -1264,23 +1281,24 @@ fn render_ocr_image_dropzone(
         .w_full()
         .h(px(200.0))
         .p(px(16.0))
-        .gap(px(10.0))
+        .gap(px(8.0))
         .items_center()
         .justify_center()
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .border_1()
         .border_dashed()
         .border_color(design.stroke2)
         .bg(design.paper)
         .child(
             Icon::new(IconName::Image)
-                .with_size(px(28.0))
+                .with_size(px(24.0))
                 .text_color(design.text2),
         )
         .child(
             div()
                 .text_center()
                 .text_size(px(13.0))
+                .line_height(px(20.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(design.text)
                 .child(m.dialogs.ocr_drop_hint.as_str()),
@@ -1289,6 +1307,7 @@ fn render_ocr_image_dropzone(
             div()
                 .text_center()
                 .text_size(px(12.0))
+                .line_height(px(16.0))
                 .text_color(design.text3)
                 .child(m.dialogs.ocr_drop_sub.as_str()),
         )
@@ -1297,7 +1316,7 @@ fn render_ocr_image_dropzone(
                 .flex_wrap()
                 .justify_center()
                 .gap(px(8.0))
-                .mt(px(2.0))
+                .mt(px(4.0))
                 .child(
                     secondary_button(
                         "ocr-paste-run",
@@ -1408,8 +1427,8 @@ fn render_ocr_scanning_state(
         .w_full()
         .min_h(px(200.0))
         .p(px(12.0))
-        .gap(px(10.0))
-        .rounded(px(6.0))
+        .gap(px(12.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(design.stroke)
         .bg(design.surface)
@@ -1452,11 +1471,11 @@ fn render_ocr_scanning_state(
                 .child(
                     Icon::new(IconName::LoaderCircle)
                         .with_size(px(16.0))
-                        .text_color(design.accent_text),
+                        .text_color(design.text2),
                 )
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text)
                         .child(m.dialogs.ocr_scanning_title.as_str()),
                 )
@@ -1536,33 +1555,45 @@ fn render_welcome_body(
         .w_full()
         .flex_wrap()
         .items_stretch()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .children(cards.into_iter().map(|(icon, heading, body)| {
             v_flex()
                 .flex_1()
                 .min_w(px(160.0))
-                .p(px(14.0))
-                .gap(px(6.0))
-                .rounded(px(6.0))
+                .p(px(16.0))
+                .gap(px(8.0))
+                .rounded(px(8.0))
                 .border_1()
                 .border_color(design.stroke)
                 .bg(design.surface)
                 .child(
-                    Icon::new(icon)
-                        .with_size(px(24.0))
-                        .text_color(design.accent_text),
+                    div()
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .rounded(px(6.0))
+                        .bg(design.subtle)
+                        .when(design.is_hc, |b| b.border_1().border_color(design.stroke))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(icon)
+                                .with_size(px(16.0))
+                                .text_color(design.text2),
+                        ),
                 )
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_size(px(13.0))
+                        .line_height(px(20.0))
                         .text_color(design.text)
                         .child(heading),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .line_height(px(18.0))
+                        .line_height(px(16.0))
                         .text_color(design.text2)
                         .child(body),
                 )
@@ -1577,7 +1608,7 @@ fn render_welcome_body(
         .gap(px(20.0))
         .child(
             v_flex()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(field_label(m.dialogs.welcome_default_app.as_str(), design))
                 .child(
                     design
@@ -1618,7 +1649,7 @@ fn render_welcome_body(
         )
         .child(
             v_flex()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(field_label(m.dialogs.welcome_typing_mode.as_str(), design))
                 .child(
                     design
@@ -1639,7 +1670,7 @@ fn render_welcome_body(
         )
         .child(
             v_flex()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(field_label(m.dialogs.welcome_language.as_str(), design))
                 .child(
                     design
@@ -1719,14 +1750,12 @@ fn render_shortcuts_body(
     let search_bar = h_flex()
         .w_full()
         .h(px(32.0))
-        .px(px(10.0))
-        .gap(px(6.0))
+        .px(px(12.0))
+        .gap(px(8.0))
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(design.stroke2)
-        .border_b_2()
-        .border_color(design.text3)
         .bg(design.surface)
         .child(
             Icon::new(IconName::Search)
@@ -1740,7 +1769,7 @@ fn render_shortcuts_body(
                     .appearance(false)
                     .cleanable(true)
                     .size_full()
-                    .px(px(2.0))
+                    .px(px(4.0))
                     .text_size(px(13.0))
                     .text_color(design.text),
             ),
@@ -1755,13 +1784,14 @@ fn render_shortcuts_body(
             .gap(px(4.0))
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(design.text)
                     .child(m.dialogs.shortcuts_empty_title.as_str()),
             )
             .child(
                 div()
                     .text_size(px(12.0))
+                    .line_height(px(16.0))
                     .text_color(design.text2)
                     .child(fmt(
                         &m.dialogs.shortcuts_empty_desc_fmt,
@@ -1782,9 +1812,10 @@ fn render_shortcuts_body(
                         .min_w(px(200.0))
                         .child(
                             div()
-                                .mb(px(4.0))
+                                .mb(px(8.0))
                                 .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(design.text2)
                                 .child(group_title),
                         )
@@ -1792,10 +1823,10 @@ fn render_shortcuts_body(
                             h_flex()
                                 .w_full()
                                 .min_w_0()
-                                .min_h(px(30.0))
+                                .min_h(px(32.0))
                                 .items_center()
                                 .justify_between()
-                                .gap(px(10.0))
+                                .gap(px(12.0))
                                 .text_size(px(13.0))
                                 .child(
                                     div()
@@ -1807,7 +1838,7 @@ fn render_shortcuts_body(
                                 .child(
                                     h_flex()
                                         .flex_shrink_0()
-                                        .gap(px(3.0))
+                                        .gap(px(4.0))
                                         .children(entry.keys.iter().map(|&key| design.keycap(key))),
                                 )
                         }))
@@ -1891,7 +1922,7 @@ fn field_label(label: &'static str, design: &Design) -> Div {
     div()
         .text_size(px(12.0))
         .line_height(px(16.0))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(design.text2)
         .child(label)
 }
@@ -1910,11 +1941,11 @@ fn primary_button(
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(32.0))
-        .px(px(14.0))
-        .gap(px(6.0))
+        .px(px(16.0))
+        .gap(px(8.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(if is_hc {
             design.accent_line
@@ -1924,7 +1955,7 @@ fn primary_button(
         .bg(design.accent)
         .text_color(design.on_accent)
         .text_size(px(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |s| {
             let s = s.opacity(0.92);
@@ -1953,11 +1984,11 @@ fn secondary_button(
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(32.0))
-        .px(px(14.0))
-        .gap(px(6.0))
+        .px(px(16.0))
+        .gap(px(8.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(design.stroke2)
         .bg(design.surface)
@@ -1988,23 +2019,23 @@ fn modal_segment(
         .role(Role::Button)
         .aria_label(label)
         .h(px(28.0))
-        .px(px(10.0))
+        .px(px(12.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .text_size(px(13.0))
         .whitespace_nowrap()
         .cursor_pointer()
         .when(selected, |seg| {
             seg.bg(design.surface)
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if design.is_hc {
                     design.accent_text
                 } else {
                     design.text
                 })
                 .when(design.is_hc, |s| s.border_1().border_color(design.accent_line))
-                .when(!design.is_hc, |s| s.shadow(vec![design.drop_shadow(1.0, 3.0)]))
+                .when(!design.is_dark, |s| s.shadow(vec![design.drop_shadow(1.0, 2.0)]))
         })
         .when(!selected, |seg| {
             seg.text_color(design.text2)
@@ -2030,20 +2061,28 @@ fn ocr_tool_button(
         .h(px(32.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
-        .border_color(if active && design.is_hc {
-            design.accent_line
+        .border_color(if active {
+            if design.is_hc {
+                design.accent_line
+            } else {
+                design.stroke2
+            }
         } else {
             rgba(0x0000_0000)
         })
-        .bg(if active {
-            design.accent_soft
+        .bg(if active && !design.is_hc {
+            design.subtle
         } else {
             rgba(0x0000_0000)
         })
         .text_color(if active {
-            design.accent_text
+            if design.is_hc {
+                design.accent_text
+            } else {
+                design.text
+            }
         } else {
             design.text2
         })
@@ -2055,7 +2094,7 @@ fn ocr_tool_button(
                 s.bg(hover).border_color(hover_border)
             }
         })
-        .child(Icon::new(icon).with_size(px(18.0)))
+        .child(Icon::new(icon).with_size(px(16.0)))
 }
 
 fn dialog_checkbox(
@@ -2073,8 +2112,8 @@ fn dialog_checkbox(
         .gap(px(8.0))
         .items_center()
         .cursor_pointer()
-        .rounded(px(4.0))
-        .px(px(2.0))
+        .rounded(px(6.0))
+        .px(px(4.0))
         .hover(move |s| s.bg(hover))
         .child(
             h_flex()
@@ -2083,13 +2122,23 @@ fn dialog_checkbox(
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .rounded(px(3.0))
+                .rounded(px(4.0))
                 .when(checked, |box_el| {
-                    box_el.bg(design.accent).child(
-                        Icon::new(IconName::Check)
-                            .with_size(px(12.0))
-                            .text_color(design.on_accent),
-                    )
+                    box_el
+                        .bg(if design.is_hc {
+                            design.accent
+                        } else {
+                            design.text
+                        })
+                        .child(
+                            Icon::new(IconName::Check)
+                                .with_size(px(12.0))
+                                .text_color(if design.is_hc {
+                                    design.on_accent
+                                } else {
+                                    design.surface
+                                }),
+                        )
                 })
                 .when(!checked, |box_el| {
                     box_el.border_1().border_color(design.text3)

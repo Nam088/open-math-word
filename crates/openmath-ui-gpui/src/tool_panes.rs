@@ -690,11 +690,11 @@ pub(crate) fn render_tool_pane(
             h_flex()
                 .items_center()
                 .justify_between()
-                .gap(px(4.0))
+                .gap(px(8.0))
                 .flex_shrink_0()
-                .pl(px(14.0))
-                .pr(px(6.0))
-                .pt(px(10.0))
+                .pl(px(16.0))
+                .pr(px(8.0))
+                .pt(px(12.0))
                 .pb(px(8.0))
                 .border_b_1()
                 .border_color(design.stroke)
@@ -704,8 +704,8 @@ pub(crate) fn render_tool_pane(
                         .min_w_0()
                         .truncate()
                         .text_size(px(15.0))
-                        .line_height(px(22.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(px(20.0))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text)
                         .child(title),
                 )
@@ -733,8 +733,8 @@ pub(crate) fn render_tool_pane(
                 .min_h_0()
                 .w_full()
                 .min_w_0()
-                .gap(px(10.0))
-                .px(px(14.0))
+                .gap(px(12.0))
+                .px(px(16.0))
                 .py(px(12.0))
                 .overflow_y_scrollbar()
                 .id(("tool-pane-body", mode as usize))
@@ -770,7 +770,7 @@ fn render_batch_convert_body(
         .child(
             div()
                 .text_size(px(13.0))
-                .line_height(px(19.0))
+                .line_height(px(20.0))
                 .text_color(design.text2)
                 .child(m.tools.convert_desc.as_str()),
         )
@@ -779,7 +779,7 @@ fn render_batch_convert_body(
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     secondary_action_btn(
                         "batch-choose-file",
@@ -820,7 +820,7 @@ fn render_batch_convert_body(
                     Icon::new(IconName::FileText)
                         .with_size(px(16.0))
                         .text_color(if has_source {
-                            design.accent_text
+                            design.text2
                         } else {
                             design.text3
                         }),
@@ -830,7 +830,7 @@ fn render_batch_convert_body(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(if has_source {
                             design.text
                         } else {
@@ -843,14 +843,14 @@ fn render_batch_convert_body(
             col.child(
                 div()
                     .w_full()
-                    .px(px(10.0))
+                    .px(px(12.0))
                     .py(px(8.0))
-                    .rounded(px(6.0))
+                    .rounded(px(8.0))
                     .bg(design.danger_soft)
                     .border_1()
                     .border_color(design.danger_line)
                     .text_size(px(12.0))
-                    .line_height(px(17.0))
+                    .line_height(px(16.0))
                     .text_color(design.danger)
                     .child(err),
             )
@@ -862,7 +862,7 @@ fn render_batch_convert_body(
             .min_h_full()
             .w_full()
             .min_w_0()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(header_block)
             .child(render_batch_convert_empty_state(false, design, cx))
             .into_any_element();
@@ -872,7 +872,7 @@ fn render_batch_convert_body(
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(stat_card(
             m.tools.convert_stat_mathtype.as_str(),
             state.mathtype_count,
@@ -898,7 +898,7 @@ fn render_batch_convert_body(
             .min_h_full()
             .w_full()
             .min_w_0()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .child(header_block)
             .child(stat_cards)
             .child(render_batch_convert_empty_state(true, design, cx))
@@ -935,7 +935,7 @@ fn render_batch_convert_body(
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .gap(px(2.0))
+        .gap(px(4.0))
         .child(
             fluent_checkbox(
                 "batch-opt-vni",
@@ -965,7 +965,7 @@ fn render_batch_convert_body(
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(
             h_flex()
                 .w_full()
@@ -974,7 +974,12 @@ fn render_batch_convert_body(
                 .line_height(px(16.0))
                 .text_color(design.text2)
                 .child(progress_label)
-                .child(format!("{done} / {total}")),
+                .child(
+                    div()
+                        .font_family(MONO_FONT)
+                        .text_color(design.text2)
+                        .child(format!("{done} / {total}")),
+                ),
         )
         .child(
             div()
@@ -1028,10 +1033,10 @@ fn render_batch_convert_body(
                 .id(("batch-item-row", idx))
                 .w_full()
                 .min_w_0()
-                .px(px(6.0))
-                .py(px(5.0))
-                .gap(px(3.0))
-                .rounded(px(4.0))
+                .px(px(8.0))
+                .py(px(8.0))
+                .gap(px(4.0))
+                .rounded(px(6.0))
                 .when(is_converted, |row| {
                     row.cursor_pointer().hover(move |s| s.bg(design.hover))
                 })
@@ -1041,20 +1046,22 @@ fn render_batch_convert_body(
                         .min_w_0()
                         .items_center()
                         .gap(px(8.0))
-                        .child(Icon::new(icon).with_size(px(15.0)).text_color(icon_color))
+                        .child(Icon::new(icon).with_size(px(16.0)).text_color(icon_color))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
+                                .line_height(px(20.0))
                                 .text_color(design.text)
                                 .child(loc),
                         )
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.5))
+                                .text_size(px(12.0))
+                                .line_height(px(16.0))
                                 .text_color(design.text2)
                                 .whitespace_nowrap()
                                 .child(status_text),
@@ -1067,16 +1074,20 @@ fn render_batch_convert_body(
                                     .role(Role::Button)
                                     .aria_label(tip)
                                     .flex_shrink_0()
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .bg(design.accent_soft)
+                                    .h(px(24.0))
+                                    .px(px(8.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(6.0))
+                                    .bg(design.surface)
                                     .border_1()
-                                    .border_color(design.accent_line)
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(design.accent_text)
+                                    .border_color(design.stroke2)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(design.text)
                                     .cursor_pointer()
+                                    .hover(move |s| s.bg(design.hover))
                                     .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
                                     .child(m.tools.convert_btn_load_latex.as_str())
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1089,12 +1100,13 @@ fn render_batch_convert_body(
                 .when_some(detail_text, |row, detail| {
                     row.child(
                         div()
-                            .pl(px(23.0))
+                            .pl(px(24.0))
                             .w_full()
                             .min_w_0()
                             .truncate()
                             .font_family(MONO_FONT)
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
                             .text_color(if is_converted {
                                 design.text2
                             } else {
@@ -1122,19 +1134,19 @@ fn render_batch_convert_body(
             .flex_shrink_0()
             .w_full()
             .min_w_0()
-            .gap(px(6.0))
-            .p(px(10.0))
-            .rounded(px(6.0))
+            .gap(px(8.0))
+            .p(px(12.0))
+            .rounded(px(8.0))
             .bg(design.success_soft)
             .border_1()
             .border_color(design.success_line)
             .child(
                 h_flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         Icon::new(IconName::CircleCheck)
-                            .with_size(px(15.0))
+                            .with_size(px(16.0))
                             .text_color(design.success),
                     )
                     .child(
@@ -1143,7 +1155,8 @@ fn render_batch_convert_body(
                             .min_w_0()
                             .truncate()
                             .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(px(16.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(design.text)
                             .child(fmt(
                                 &m.tools.convert_output_saved_fmt,
@@ -1154,7 +1167,7 @@ fn render_batch_convert_body(
             .child(
                 h_flex()
                     .flex_wrap()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         secondary_action_btn(
                             "batch-open-output",
@@ -1187,7 +1200,7 @@ fn render_batch_convert_body(
         .items_center()
         .gap(px(8.0))
         .mt_auto()
-        .pt(px(6.0))
+        .pt(px(8.0))
         .flex_wrap()
         .child(
             primary_action_btn(
@@ -1217,7 +1230,7 @@ fn render_batch_convert_body(
         .min_h_full()
         .w_full()
         .min_w_0()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(header_block)
         .child(stat_cards)
         .child(checkboxes)
@@ -1244,10 +1257,10 @@ fn render_batch_convert_empty_state(
         .flex()
         .items_center()
         .justify_center()
-        .mb(px(6.0))
+        .mb(px(8.0))
         .child(
             Icon::new(IconName::FileSearch)
-                .with_size(px(32.0))
+                .with_size(px(24.0))
                 .text_color(design.text2),
         );
 
@@ -1269,7 +1282,7 @@ fn render_batch_convert_empty_state(
         .w_full()
         .items_center()
         .justify_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .px(px(12.0))
         .child(badge)
         .child(
@@ -1277,7 +1290,7 @@ fn render_batch_convert_empty_state(
                 .text_center()
                 .text_size(px(14.0))
                 .line_height(px(20.0))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(design.text)
                 .child(title),
         )
@@ -1292,7 +1305,7 @@ fn render_batch_convert_empty_state(
         )
         .child(
             h_flex()
-                .mt(px(10.0))
+                .mt(px(8.0))
                 .gap(px(8.0))
                 .child(
                     secondary_action_btn(
@@ -1331,18 +1344,19 @@ fn stat_card(
     v_flex()
         .flex_1()
         .min_w_0()
-        .px(px(10.0))
+        .px(px(12.0))
         .py(px(8.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(design.subtle)
         .when(design.is_hc, |card| {
             card.border_1().border_color(design.stroke)
         })
         .child(
             div()
+                .font_family(MONO_FONT)
                 .text_size(px(20.0))
-                .line_height(px(26.0))
-                .font_weight(FontWeight::SEMIBOLD)
+                .line_height(px(24.0))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(value_color)
                 .child(count.to_string()),
         )
@@ -1380,7 +1394,7 @@ fn render_numbering_body(
         .w_full()
         .min_w_0()
         .p(px(2.0))
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(design.seg)
         .when(design.is_hc, |track| {
             track.border_1().border_color(design.stroke)
@@ -1405,7 +1419,7 @@ fn render_numbering_body(
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .gap(px(2.0))
+        .gap(px(4.0))
         .child(
             fluent_toggle_switch(
                 "num-toggle-chapter",
@@ -1466,7 +1480,7 @@ fn render_numbering_body(
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .gap(px(2.0))
+        .gap(px(4.0))
         .children(state.equations.iter().enumerate().map(|(idx, entry)| {
             let selected = idx == state.selected_idx;
             let formatted_num = format.format_number(idx + 1, by_chapter);
@@ -1476,8 +1490,8 @@ fn render_numbering_body(
                 entry.preview.clone()
             };
             let location = entry.format_location(m);
-            let row_bg = if selected {
-                design.accent_soft
+            let row_bg = if selected && !design.is_hc {
+                design.subtle
             } else {
                 rgba(0x0000_0000)
             };
@@ -1487,26 +1501,36 @@ fn render_numbering_body(
                 .role(Role::Button)
                 .aria_selected(selected)
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .min_h(px(36.0))
                 .px(px(8.0))
-                .rounded(px(4.0))
+                .rounded(px(6.0))
                 .bg(row_bg)
                 .border_1()
-                .border_color(if selected && design.is_hc {
-                    design.accent_line
+                .border_color(if selected {
+                    if design.is_hc {
+                        design.accent_line
+                    } else {
+                        design.stroke2
+                    }
                 } else {
                     rgba(0x0000_0000)
                 })
                 .cursor_pointer()
                 .hover(move |s| {
-                    let next_bg = if selected {
-                        design.accent_soft
+                    let next_bg = if selected && !design.is_hc {
+                        design.subtle
+                    } else if selected {
+                        design.surface
                     } else {
                         design.hover
                     };
-                    s.bg(next_bg).border_color(if selected && design.is_hc {
-                        design.accent_line
+                    s.bg(next_bg).border_color(if selected {
+                        if design.is_hc {
+                            design.accent_line
+                        } else {
+                            design.stroke2
+                        }
                     } else if design.is_hc {
                         design.hover_border()
                     } else {
@@ -1515,12 +1539,17 @@ fn render_numbering_body(
                 })
                 .child(
                     div()
-                        .min_w(px(32.0))
+                        .min_w(px(36.0))
                         .flex_shrink_0()
-                        .font_family(MATH_FONT)
-                        .text_size(px(14.0))
-                        .text_color(if selected && design.is_hc {
-                            design.accent_text
+                        .font_family(MONO_FONT)
+                        .text_size(px(13.0))
+                        .when(selected, |el| el.font_weight(FontWeight::MEDIUM))
+                        .text_color(if selected {
+                            if design.is_hc {
+                                design.accent_text
+                            } else {
+                                design.text
+                            }
                         } else {
                             design.text2
                         })
@@ -1532,13 +1561,14 @@ fn render_numbering_body(
                         .min_w_0()
                         .truncate()
                         .font_family(MATH_FONT)
-                        .text_size(px(15.0))
+                        .text_size(px(14.0))
                         .text_color(design.text)
                         .child(preview_text),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
+                        .font_family(MONO_FONT)
                         .text_size(px(12.0))
                         .text_color(design.text3)
                         .whitespace_nowrap()
@@ -1578,11 +1608,11 @@ fn render_numbering_body(
         )
         .w_full()
         .h(px(32.0))
-        .pl(px(10.0))
+        .pl(px(12.0))
         .pr(px(8.0))
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
-        .border_color(if focus_cross_ref {
+        .border_color(if focus_cross_ref && design.is_hc {
             design.accent_line
         } else {
             design.stroke2
@@ -1596,7 +1626,7 @@ fn render_numbering_body(
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .flex_1()
@@ -1609,7 +1639,7 @@ fn render_numbering_body(
                 )
                 .child(
                     Icon::new(IconName::ChevronDown)
-                        .with_size(px(14.0))
+                        .with_size(px(16.0))
                         .text_color(design.text2),
                 ),
         );
@@ -1626,13 +1656,13 @@ fn render_numbering_body(
             let menu_m = tr(cx);
             v_flex()
                 .id("cross-ref-target-menu")
-                .w(px(230.0))
+                .w(px(232.0))
                 .p(px(4.0))
-                .rounded(px(8.0))
+                .rounded(px(12.0))
                 .border_1()
                 .border_color(menu_design.stroke)
                 .bg(menu_design.surface)
-                .shadow(menu_design.shadow8())
+                .when(!menu_design.is_dark, |menu| menu.shadow(menu_design.shadow8()))
                 .role(Role::Menu)
                 .aria_label(menu_m.tools.numbers_ref_list_aria.as_str())
                 .child(
@@ -1659,19 +1689,29 @@ fn render_numbering_body(
                                 .px(px(8.0))
                                 .gap(px(8.0))
                                 .items_center()
-                                .rounded(px(4.0))
+                                .rounded(px(6.0))
                                 .cursor_pointer()
-                                .when(is_current, |row| row.bg(menu_design.accent_soft))
+                                .when(is_current, |row| {
+                                    row.bg(if menu_design.is_hc {
+                                        menu_design.accent_soft
+                                    } else {
+                                        menu_design.subtle
+                                    })
+                                })
                                 .hover(move |s| {
                                     s.bg(if is_current {
-                                        menu_design.accent_soft
+                                        if menu_design.is_hc {
+                                            menu_design.accent_soft
+                                        } else {
+                                            menu_design.subtle
+                                        }
                                     } else {
                                         menu_design.hover
                                     })
                                 })
                                 .child(
                                     div()
-                                        .w(px(14.0))
+                                        .w(px(16.0))
                                         .flex_shrink_0()
                                         .flex()
                                         .items_center()
@@ -1680,7 +1720,11 @@ fn render_numbering_body(
                                             slot.child(
                                                 Icon::new(IconName::Check)
                                                     .with_size(px(14.0))
-                                                    .text_color(menu_design.accent_text),
+                                                    .text_color(if menu_design.is_hc {
+                                                        menu_design.accent_text
+                                                    } else {
+                                                        menu_design.text
+                                                    }),
                                             )
                                         }),
                                 )
@@ -1690,12 +1734,14 @@ fn render_numbering_body(
                                         .min_w_0()
                                         .truncate()
                                         .text_size(px(13.0))
+                                        .when(is_current, |el| el.font_weight(FontWeight::MEDIUM))
                                         .text_color(menu_design.text)
                                         .child(label_text),
                                 )
                                 .child(
                                     div()
                                         .flex_shrink_0()
+                                        .font_family(MONO_FONT)
                                         .text_size(px(12.0))
                                         .text_color(menu_design.text3)
                                         .child(loc_text),
@@ -1745,7 +1791,7 @@ fn render_numbering_body(
         .w_full()
         .min_w_0()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(ref_selector)
         .child(insert_ref_btn);
 
@@ -1756,9 +1802,9 @@ fn render_numbering_body(
         .flex_wrap()
         .items_baseline()
         .gap_x(px(4.0))
-        .px(px(10.0))
+        .px(px(12.0))
         .py(px(8.0))
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .bg(design.subtle)
         .when(design.is_hc, |box_el| {
             box_el.border_1().border_color(design.stroke)
@@ -1769,6 +1815,7 @@ fn render_numbering_body(
         .child(m.tools.numbers_preview_before.as_str())
         .child(
             div()
+                .font_family(MONO_FONT)
                 .text_color(design.accent_text)
                 .underline()
                 .child(ref_num_for_preview),
@@ -1784,7 +1831,7 @@ fn render_numbering_body(
         .min_h_full()
         .w_full()
         .min_w_0()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(section_label(m.tools.numbers_format_label.as_str(), design))
         .child(format_control)
         .child(toggles)
@@ -1869,7 +1916,7 @@ fn render_a11y_body(
             } else {
                 IconName::Play
             })
-            .with_size(px(18.0))
+            .with_size(px(16.0))
             .text_color(design.on_accent),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1968,16 +2015,17 @@ fn render_a11y_body(
         .id("a11y-speed-btn")
         .role(Role::Button)
         .aria_label(fmt(&m.tools.a11y_speed_aria_fmt, &[("speed", speed_label)]))
-        .px(px(6.0))
+        .px(px(8.0))
         .h(px(24.0))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(transparent_black())
         .cursor_pointer()
+        .font_family(MONO_FONT)
         .text_size(px(12.0))
         .text_color(design.text2)
         .hover(move |s| s.bg(design.hover).border_color(design.hover_border()))
@@ -2010,7 +2058,7 @@ fn render_a11y_body(
             .w_full()
             .min_w_0()
             .p(px(2.0))
-            .rounded(px(6.0))
+            .rounded(px(8.0))
             .bg(design.seg)
             .when(design.is_hc, |track| {
                 track.border_1().border_color(design.stroke)
@@ -2023,8 +2071,8 @@ fn render_a11y_body(
                     ("a11y-lang", idx),
                     choice.label(m),
                     selected,
-                    24.0,
-                    12.0,
+                    28.0,
+                    13.0,
                     design,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2047,26 +2095,26 @@ fn render_a11y_body(
         .min_w_0()
         .flex_wrap()
         .gap_x(px(4.0))
-        .gap_y(px(2.0))
-        .p(px(10.0))
-        .rounded(px(4.0))
+        .gap_y(px(4.0))
+        .p(px(12.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(design.stroke)
         .bg(design.surface)
         .text_size(px(13.0))
-        .line_height(px(21.0))
+        .line_height(px(20.0))
         .text_color(design.text)
         .children(words.into_iter().enumerate().map(|(idx, word)| {
             let is_active = idx == active_word_idx;
             div()
                 .id(("a11y-word", idx))
                 .cursor_pointer()
-                .rounded(px(2.0))
+                .rounded(px(4.0))
                 .when(is_active, |el| {
-                    el.px(px(3.0))
+                    el.px(px(4.0))
                         .bg(design.accent_soft)
                         .text_color(design.accent_text)
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .when(design.is_hc, |hc_el| {
                             hc_el.border_1().border_color(design.accent_line)
                         })
@@ -2096,25 +2144,16 @@ fn render_a11y_body(
         .w_full()
         .min_w_0()
         .min_h(px(72.0))
-        .px(px(10.0))
+        .px(px(12.0))
         .py(px(8.0))
-        .rounded(px(4.0))
+        .rounded(px(8.0))
         .border_1()
-        .border_color(design.stroke2)
-        .bg(design.surface)
+        .border_color(design.stroke)
+        .bg(design.subtle)
         .text_size(px(13.0))
-        .line_height(px(19.0))
+        .line_height(px(20.0))
         .text_color(design.text)
-        .child(effective_alt.clone())
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(2.0))
-                .bg(design.text3),
-        );
+        .child(effective_alt.clone());
 
     let alt_input_field = div()
         .relative()
@@ -2128,13 +2167,12 @@ fn render_a11y_body(
                 .small()
                 .size_full()
                 .px(px(8.0))
-                .rounded(px(4.0))
+                .rounded(px(8.0))
                 .border_color(design.stroke2)
                 .bg(design.surface)
                 .text_size(px(13.0))
                 .cleanable(true),
-        )
-;
+        );
 
     let auto_alt_for_fill = auto_alt.clone();
     let auto_gen_row = h_flex()
@@ -2143,19 +2181,19 @@ fn render_a11y_body(
         .role(Role::Button)
         .aria_label(m.tools.a11y_auto_gen_aria.as_str())
         .items_center()
-        .gap(px(6.0))
-        .px(px(4.0))
-        .py(px(2.0))
-        .rounded(px(4.0))
+        .gap(px(8.0))
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
         .cursor_pointer()
         .text_size(px(12.0))
         .line_height(px(16.0))
         .text_color(design.text2)
-        .hover(move |s| s.bg(design.hover).text_color(design.accent_text))
+        .hover(move |s| s.bg(design.hover).text_color(design.text))
         .child(
             Icon::new(IconName::Sparkles)
                 .with_size(px(14.0))
-                .text_color(design.accent_text),
+                .text_color(design.text2),
         )
         .child(m.tools.a11y_auto_gen_note.as_str())
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -2191,7 +2229,7 @@ fn render_a11y_body(
         .items_center()
         .gap(px(8.0))
         .mt_auto()
-        .pt(px(6.0))
+        .pt(px(8.0))
         .flex_wrap()
         .child(
             secondary_action_btn(
@@ -2226,7 +2264,7 @@ fn render_a11y_body(
         .min_h_full()
         .w_full()
         .min_w_0()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(section_label(m.tools.a11y_read_aloud.as_str(), design))
         .child(player_bar)
         .child(lang_switch)
@@ -2249,7 +2287,7 @@ fn section_label(text: &'static str, design: Design) -> AnyElement {
         .flex_shrink_0()
         .text_size(px(12.0))
         .line_height(px(16.0))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(design.text2)
         .child(text)
         .into_any_element()
@@ -2269,10 +2307,10 @@ fn segmented_pill(
         .aria_selected(selected)
         .flex_1()
         .h(px(height_px))
-        .px(px(10.0))
+        .px(px(12.0))
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .cursor_pointer()
         .text_size(px(font_size_px))
         .whitespace_nowrap();
@@ -2285,12 +2323,14 @@ fn segmented_pill(
             } else {
                 design.text
             })
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::MEDIUM)
             .child(label);
         if design.is_hc {
             active.border_1().border_color(design.accent_line)
+        } else if !design.is_dark {
+            active.shadow(vec![design.drop_shadow(1.0, 2.0)])
         } else {
-            active.shadow(vec![design.drop_shadow(1.0, 3.0)])
+            active
         }
     } else {
         base.border_1()
@@ -2312,22 +2352,30 @@ fn fluent_checkbox(
             .w(px(16.0))
             .h(px(16.0))
             .flex_shrink_0()
-            .rounded(px(3.0))
-            .bg(design.accent)
+            .rounded(px(4.0))
+            .bg(if design.is_hc {
+                design.accent
+            } else {
+                design.text
+            })
             .flex()
             .items_center()
             .justify_center()
             .child(
                 Icon::new(IconName::Check)
                     .with_size(px(12.0))
-                    .text_color(design.on_accent),
+                    .text_color(if design.is_hc {
+                        design.on_accent
+                    } else {
+                        design.surface
+                    }),
             )
     } else {
         div()
             .w(px(16.0))
             .h(px(16.0))
             .flex_shrink_0()
-            .rounded(px(3.0))
+            .rounded(px(4.0))
             .border_1()
             .border_color(design.text3)
             .bg(design.surface)
@@ -2341,8 +2389,8 @@ fn fluent_checkbox(
         .items_center()
         .gap(px(8.0))
         .min_h(px(28.0))
-        .px(px(2.0))
-        .rounded(px(4.0))
+        .px(px(4.0))
+        .rounded(px(6.0))
         .cursor_pointer()
         .hover(move |s| s.bg(design.hover))
         .child(check_box)
@@ -2364,7 +2412,11 @@ fn fluent_toggle_switch(
     design: Design,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let knob_color = if checked {
-        design.on_accent
+        if design.is_hc {
+            design.on_accent
+        } else {
+            design.surface
+        }
     } else {
         design.text2
     };
@@ -2381,7 +2433,11 @@ fn fluent_toggle_switch(
             .flex_shrink_0()
             .px(px(4.0))
             .rounded(px(10.0))
-            .bg(design.accent)
+            .bg(if design.is_hc {
+                design.accent
+            } else {
+                design.text
+            })
             .items_center()
             .justify_end()
             .child(knob)
@@ -2407,9 +2463,9 @@ fn fluent_toggle_switch(
         .items_center()
         .justify_between()
         .gap(px(8.0))
-        .min_h(px(30.0))
-        .px(px(2.0))
-        .rounded(px(4.0))
+        .min_h(px(32.0))
+        .px(px(4.0))
+        .rounded(px(6.0))
         .cursor_pointer()
         .hover(move |s| s.bg(design.hover))
         .child(
@@ -2436,15 +2492,15 @@ fn primary_action_btn(
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(32.0))
-        .px(px(14.0))
+        .px(px(16.0))
         .items_center()
         .justify_center()
-        .gap(px(6.0))
-        .rounded(px(4.0))
+        .gap(px(8.0))
+        .rounded(px(6.0))
         .bg(design.accent)
         .text_color(design.on_accent)
         .text_size(px(13.0))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(move |s| s.opacity(0.92))
@@ -2471,11 +2527,11 @@ fn secondary_action_btn(
         .role(Role::Button)
         .aria_label(label.clone())
         .h(px(32.0))
-        .px(px(14.0))
+        .px(px(16.0))
         .items_center()
         .justify_center()
-        .gap(px(6.0))
-        .rounded(px(4.0))
+        .gap(px(8.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(design.stroke2)
         .bg(design.surface)
@@ -2511,7 +2567,7 @@ fn subtle_icon_btn(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(transparent_black())
         .cursor_pointer()
