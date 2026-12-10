@@ -1,10 +1,14 @@
-//! Real `.docx` scanner and batch OLE2 (MathType / Equation 3.0) to native Word OMML converter.
+//! Real `.docx` scanner and batch OLE2 (`MathType` / Equation 3.0) + `$...$` / `$$...$$`
+//! LaTeX to native Word OMML converter (with optional OMML -> LaTeX reverse pass).
 //!
 //! Opens standard OOXML `.docx` ZIP archives, inspects `word/_rels/document.xml.rels` and
-//! `word/document.xml` for embedded `Equation.DSMT4` (MathType) and `Equation.3` (Equation 3.0)
-//! OLE objects as well as formula images, decodes embedded `"Equation Native"` MTEF binary streams
-//! via [`crate::mtef`], converts the resulting [`openmath_domain::MathNode`] AST into native Word
-//! `<m:oMath>` XML, and writes a valid output `.docx` archive with all other entries preserved.
+//! `word/document.xml` for embedded `Equation.DSMT4` (`MathType`) and `Equation.3` (Equation 3.0)
+//! OLE objects, formula images, and `$...$` / `$$...$$` LaTeX runs, converts them into native
+//! Word `<m:oMath>` / `<m:oMathPara>` XML (or back to `$...$` / `$$...$$`), and writes a valid
+//! output `.docx` archive with all other entries preserved.
+
+#[path = "docx_latex.rs"]
+pub mod docx_latex;
 
 use std::collections::HashMap;
 use std::fs;
@@ -24,15 +28,17 @@ use crate::omml_writer::serialize_omath_fragment;
 const OMML_NS_DECL: &str = "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"";
 const DEFAULT_OMML_FONT_SIZE_PT: f64 = 12.0;
 
-/// Classification of a legacy equation object discovered in a `.docx` document.
+/// Classification of a legacy or text-delimited equation item discovered in a `.docx` document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyEquationKind {
-    /// Embedded MathType OLE object (`ProgID` such as `Equation.DSMT4`).
+    /// Embedded `MathType` OLE object (`ProgID` such as `Equation.DSMT4`).
     MathType,
     /// Embedded Microsoft Equation Editor 3.0 OLE object (`ProgID` `Equation.3`).
     Equation3,
     /// Raster or vector formula image (e.g. `.wmf` / `.emf` or equation-labeled drawing).
     FormulaImage,
+    /// Text-delimited LaTeX expression (`$...$` / `$$...$$`) or reverse-converted OMML equation.
+    DollarLatex,
 }
 
 /// A single legacy equation item found during [`scan_docx`].
@@ -52,16 +58,23 @@ pub struct DocxScanReport {
     pub mathtype_count: usize,
     pub equation3_count: usize,
     pub image_count: usize,
+    pub dollar_latex_count: usize,
+    pub omml_count: usize,
     pub items: Vec<ScannedLegacyEquation>,
 }
 
 /// Batch conversion options passed to [`convert_docx`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct DocxConvertOptions {
-    /// Convert legacy Vietnamese VNI-Windows text runs inside MTEF equations to Unicode NFC.
+    /// Convert legacy Vietnamese VNI-Windows text runs inside MTEF/LaTeX equations to Unicode NFC.
     pub convert_vni: bool,
-    /// Keep original legacy `<w:object>` elements alongside the inserted native `<m:oMath>`.
+    /// Keep original legacy `<w:object>` / text / OMML elements alongside the converted output.
     pub keep_originals: bool,
+    /// Convert `$...$` (inline) and `$$...$$` (display) LaTeX runs into native Word OMML.
+    pub convert_dollar_latex: bool,
+    /// Convert existing native Word OMML (`<m:oMath>` / `<m:oMathPara>`) into `$...$` / `$$...$$`.
+    pub reverse_omml_to_latex: bool,
 }
 
 impl Default for DocxConvertOptions {
@@ -69,6 +82,8 @@ impl Default for DocxConvertOptions {
         Self {
             convert_vni: true,
             keep_originals: false,
+            convert_dollar_latex: true,
+            reverse_omml_to_latex: false,
         }
     }
 }
@@ -113,8 +128,8 @@ struct LocatedLegacyItem {
     shared_parent_run: bool,
 }
 
-/// Scans a `.docx` file for embedded MathType (`Equation.DSMT4`), Equation 3.0 (`Equation.3`),
-/// and formula image items without modifying the file.
+/// Scans a `.docx` file for embedded `MathType` (`Equation.DSMT4`), Equation 3.0 (`Equation.3`),
+/// formula images, and `$...$` / `$$...$$` LaTeX expressions without modifying the file.
 pub fn scan_docx(path: &Path) -> Result<DocxScanReport, String> {
     let raw_bytes =
         fs::read(path).map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
@@ -124,12 +139,21 @@ pub fn scan_docx(path: &Path) -> Result<DocxScanReport, String> {
     let rels = read_relationships(&mut archive)?;
     let doc_xml = read_zip_entry_string(&mut archive, "word/document.xml")?;
     let located = scan_document_xml(&doc_xml, &rels)?;
+    let dollar_items = docx_latex::scan_latex_paragraphs(&doc_xml)?;
+    let omml_count = docx_latex::count_omml_equations(&doc_xml)?;
 
-    Ok(build_scan_report(path.to_path_buf(), located))
+    Ok(build_scan_report(
+        path.to_path_buf(),
+        located,
+        dollar_items,
+        omml_count,
+    ))
 }
 
-/// Converts embedded MathType / Equation 3.0 OLE objects in `input_path` into native Word OMML
-/// (`<m:oMath>`) and writes the resulting `.docx` file to `output_path`.
+/// Converts embedded `MathType` / Equation 3.0 OLE objects and `$...$` / `$$...$$` LaTeX runs in
+/// `input_path` into native Word OMML (and optionally converts existing OMML back to `$...$` /
+/// `$$...$$`), writing the resulting `.docx` file to `output_path`.
+#[allow(clippy::too_many_lines)]
 pub fn convert_docx(
     input_path: &Path,
     output_path: &Path,
@@ -145,11 +169,17 @@ pub fn convert_docx(
     let located = scan_document_xml(&doc_xml, &rels)?;
 
     let mut replacements: Vec<(usize, usize, String)> = Vec::new();
-    let mut results: Vec<DocxConvertItemResult> = Vec::with_capacity(located.len());
+    let mut sortable_results: Vec<(usize, DocxConvertItemResult)> = Vec::with_capacity(located.len());
     let mut converted_count = 0usize;
     let mut review_count = 0usize;
+    let mut forward_omml_emitted = false;
 
     for loc in located {
+        let sort_offset = loc
+            .exclusive_run_span
+            .or(loc.object_span)
+            .map_or(usize::MAX, |(s, _)| s);
+
         let entry_res = match loc.item.kind {
             LegacyEquationKind::FormulaImage => {
                 review_count += 1;
@@ -166,10 +196,11 @@ pub fn convert_docx(
                 match convert_ole_entry(&mut archive, &loc.item.target, options.convert_vni) {
                     Ok((omath_xml, latex)) => {
                         if let Some(replacement) =
-                            build_xml_replacement(&doc_xml, &loc, &omath_xml, options)
+                            build_xml_replacement(&doc_xml, &loc, &omath_xml, *options)
                         {
                             replacements.push(replacement);
                             converted_count += 1;
+                            forward_omml_emitted = true;
                             DocxConvertItemResult {
                                 index: loc.item.index,
                                 location_hint: loc.item.location_hint,
@@ -199,12 +230,62 @@ pub fn convert_docx(
                     }
                 }
             }
+            LegacyEquationKind::DollarLatex => unreachable!("OLE scan never emits DollarLatex"),
         };
-        results.push(entry_res);
+        sortable_results.push((sort_offset, entry_res));
     }
 
+    if options.convert_dollar_latex {
+        let latex_out = docx_latex::convert_latex_paragraphs(&doc_xml, options)?;
+        if latex_out.converted_count > 0 {
+            forward_omml_emitted = true;
+        }
+        converted_count += latex_out.converted_count;
+        review_count += latex_out.review_count;
+        replacements.extend(latex_out.replacements);
+        for item in latex_out.items {
+            sortable_results.push((
+                item.sort_offset,
+                DocxConvertItemResult {
+                    index: 0,
+                    location_hint: item.location_hint,
+                    kind: LegacyEquationKind::DollarLatex,
+                    status: item.status,
+                },
+            ));
+        }
+    }
+
+    if options.reverse_omml_to_latex {
+        let omml_out = docx_latex::convert_omml_paragraphs(&doc_xml, options)?;
+        converted_count += omml_out.converted_count;
+        review_count += omml_out.review_count;
+        replacements.extend(omml_out.replacements);
+        for item in omml_out.items {
+            sortable_results.push((
+                item.sort_offset,
+                DocxConvertItemResult {
+                    index: 0,
+                    location_hint: item.location_hint,
+                    kind: LegacyEquationKind::DollarLatex,
+                    status: item.status,
+                },
+            ));
+        }
+    }
+
+    sortable_results.sort_by_key(|(offset, _)| *offset);
+    let results: Vec<DocxConvertItemResult> = sortable_results
+        .into_iter()
+        .enumerate()
+        .map(|(index, (_, mut res))| {
+            res.index = index;
+            res
+        })
+        .collect();
+
     let mut updated_xml = apply_replacements(&doc_xml, replacements)?;
-    if converted_count > 0 {
+    if forward_omml_emitted {
         updated_xml = ensure_omml_namespace(&updated_xml);
     }
 
@@ -238,7 +319,7 @@ fn build_xml_replacement(
     doc_xml: &str,
     loc: &LocatedLegacyItem,
     omath_xml: &str,
-    options: &DocxConvertOptions,
+    options: DocxConvertOptions,
 ) -> Option<(usize, usize, String)> {
     if let Some((r_start, r_end)) = loc.exclusive_run_span {
         let replacement = if options.keep_originals {
@@ -390,26 +471,63 @@ fn write_converted_docx(
     Ok(())
 }
 
-fn build_scan_report(source_path: PathBuf, located: Vec<LocatedLegacyItem>) -> DocxScanReport {
+fn build_scan_report(
+    source_path: PathBuf,
+    located: Vec<LocatedLegacyItem>,
+    dollar_items: Vec<docx_latex::ScannedLatexItem>,
+    omml_count: usize,
+) -> DocxScanReport {
     let mut mathtype_count = 0usize;
     let mut equation3_count = 0usize;
     let mut image_count = 0usize;
-    let mut items = Vec::with_capacity(located.len());
+    let dollar_latex_count = dollar_items.len();
+    let mut sortable_items: Vec<(usize, ScannedLegacyEquation)> =
+        Vec::with_capacity(located.len() + dollar_latex_count);
 
     for loc in located {
         match loc.item.kind {
             LegacyEquationKind::MathType => mathtype_count += 1,
             LegacyEquationKind::Equation3 => equation3_count += 1,
             LegacyEquationKind::FormulaImage => image_count += 1,
+            LegacyEquationKind::DollarLatex => {}
         }
-        items.push(loc.item);
+        let sort_offset = loc
+            .exclusive_run_span
+            .or(loc.object_span)
+            .map_or(usize::MAX, |(s, _)| s);
+        sortable_items.push((sort_offset, loc.item));
     }
+
+    for item in dollar_items {
+        sortable_items.push((
+            item.xml_offset,
+            ScannedLegacyEquation {
+                index: 0,
+                rel_id: String::new(),
+                target: item.raw_delimited,
+                kind: LegacyEquationKind::DollarLatex,
+                location_hint: item.location_hint,
+            },
+        ));
+    }
+
+    sortable_items.sort_by_key(|(offset, _)| *offset);
+    let items: Vec<ScannedLegacyEquation> = sortable_items
+        .into_iter()
+        .enumerate()
+        .map(|(index, (_, mut item))| {
+            item.index = index;
+            item
+        })
+        .collect();
 
     DocxScanReport {
         source_path,
         mathtype_count,
         equation3_count,
         image_count,
+        dollar_latex_count,
+        omml_count,
         items,
     }
 }
@@ -498,24 +616,35 @@ struct ImageContainerState {
     rel_id: Option<String>,
 }
 
+struct XmlScanCtx<'a> {
+    rels: &'a HashMap<String, String>,
+    paragraph_num: usize,
+    run_stack: Vec<RunState>,
+    object_stack: Vec<ObjectState>,
+    image_stack: Vec<ImageContainerState>,
+    items: Vec<LocatedLegacyItem>,
+}
+
 fn scan_document_xml(
     xml: &str,
     rels: &HashMap<String, String>,
 ) -> Result<Vec<LocatedLegacyItem>, String> {
     let mut reader = Reader::from_str(xml);
-    let mut items: Vec<LocatedLegacyItem> = Vec::new();
-
-    let mut paragraph_num = 0usize;
-    let mut run_stack: Vec<RunState> = Vec::new();
-    let mut object_stack: Vec<ObjectState> = Vec::new();
-    let mut image_stack: Vec<ImageContainerState> = Vec::new();
+    let mut ctx = XmlScanCtx {
+        rels,
+        paragraph_num: 0,
+        run_stack: Vec::new(),
+        object_stack: Vec::new(),
+        image_stack: Vec::new(),
+        items: Vec::new(),
+    };
 
     loop {
-        let event_start = reader.buffer_position() as usize;
+        let event_start = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
         let event = reader
             .read_event()
             .map_err(|e| format!("failed to parse word/document.xml: {e}"))?;
-        let event_end = reader.buffer_position() as usize;
+        let event_end = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
 
         match event {
             Event::Start(e) => {
@@ -523,28 +652,28 @@ fn scan_document_xml(
                 let raw_name = name.as_ref();
 
                 if local_name_eq(raw_name, b"p") && is_word_tag(raw_name) {
-                    paragraph_num += 1;
+                    ctx.paragraph_num += 1;
                 } else if local_name_eq(raw_name, b"r") && is_word_tag(raw_name) {
-                    run_stack.push(RunState {
+                    ctx.run_stack.push(RunState {
                         start_pos: event_start,
                         has_other_content: false,
                         ole_item_indices: Vec::new(),
                     });
                 } else if local_name_eq(raw_name, b"object") && is_word_tag(raw_name) {
-                    object_stack.push(ObjectState {
+                    ctx.object_stack.push(ObjectState {
                         start_pos: event_start,
                         ole_info: None,
                     });
-                } else if object_stack.is_empty()
+                } else if ctx.object_stack.is_empty()
                     && (local_name_eq(raw_name, b"drawing") || local_name_eq(raw_name, b"pict"))
                 {
-                    image_stack.push(ImageContainerState {
+                    ctx.image_stack.push(ImageContainerState {
                         hint_text: String::new(),
                         rel_id: None,
                     });
                 } else {
-                    mark_run_other_content(&mut run_stack, &object_stack, raw_name);
-                    inspect_element(&e, &mut object_stack, &mut image_stack);
+                    mark_run_other_content(&mut ctx.run_stack, &ctx.object_stack, raw_name);
+                    inspect_element(&e, &mut ctx.object_stack, &mut ctx.image_stack);
                 }
             }
             Event::Empty(e) => {
@@ -552,84 +681,82 @@ fn scan_document_xml(
                 let raw_name = name.as_ref();
 
                 if local_name_eq(raw_name, b"p") && is_word_tag(raw_name) {
-                    paragraph_num += 1;
+                    ctx.paragraph_num += 1;
                 } else {
-                    mark_run_other_content(&mut run_stack, &object_stack, raw_name);
-                    inspect_element(&e, &mut object_stack, &mut image_stack);
+                    mark_run_other_content(&mut ctx.run_stack, &ctx.object_stack, raw_name);
+                    inspect_element(&e, &mut ctx.object_stack, &mut ctx.image_stack);
                 }
             }
-            Event::End(e) => {
-                let name = e.name();
-                let raw_name = name.as_ref();
-
-                if local_name_eq(raw_name, b"object") && is_word_tag(raw_name) {
-                    if let Some(obj) = object_stack.pop() {
-                        if let Some((kind, rel_id)) = obj.ole_info {
-                            let target = rels.get(&rel_id).cloned().unwrap_or_default();
-                            let idx = items.len();
-                            let p_num = paragraph_num.max(1);
-                            let location_hint = format!("Paragraph {p_num}, Eq {}", idx + 1);
-                            let in_run = !run_stack.is_empty();
-                            items.push(LocatedLegacyItem {
-                                item: ScannedLegacyEquation {
-                                    index: idx,
-                                    rel_id,
-                                    target,
-                                    kind,
-                                    location_hint,
-                                },
-                                object_span: Some((obj.start_pos, event_end)),
-                                exclusive_run_span: None,
-                                shared_parent_run: in_run,
-                            });
-                            if let Some(run) = run_stack.last_mut() {
-                                run.ole_item_indices.push(idx);
-                            }
-                        } else if let Some(run) = run_stack.last_mut() {
-                            // Non-equation OLE object counts as other run content.
-                            run.has_other_content = true;
-                        }
-                    }
-                } else if local_name_eq(raw_name, b"r") && is_word_tag(raw_name) {
-                    if let Some(run) = run_stack.pop()
-                        && !run.has_other_content
-                        && run.ole_item_indices.len() == 1
-                        && let Some(&item_idx) = run.ole_item_indices.first()
-                        && let Some(loc) = items.get_mut(item_idx)
-                    {
-                        loc.exclusive_run_span = Some((run.start_pos, event_end));
-                        loc.shared_parent_run = false;
-                    }
-                } else if object_stack.is_empty()
-                    && (local_name_eq(raw_name, b"drawing") || local_name_eq(raw_name, b"pict"))
-                    && let Some(img) = image_stack.pop()
-                    && let Some(rel_id) = img.rel_id
-                {
-                    let target = rels.get(&rel_id).cloned().unwrap_or_default();
-                    if is_likely_formula_image(&target, &img.hint_text) {
-                        let idx = items.len();
-                        let p_num = paragraph_num.max(1);
-                        items.push(LocatedLegacyItem {
-                            item: ScannedLegacyEquation {
-                                index: idx,
-                                rel_id,
-                                target,
-                                kind: LegacyEquationKind::FormulaImage,
-                                location_hint: format!("Paragraph {p_num}, Img {}", idx + 1),
-                            },
-                            object_span: None,
-                            exclusive_run_span: None,
-                            shared_parent_run: false,
-                        });
-                    }
-                }
-            }
+            Event::End(e) => handle_scan_end_tag(e.name().as_ref(), event_end, &mut ctx),
             Event::Eof => break,
             _ => {}
         }
     }
 
-    Ok(items)
+    Ok(ctx.items)
+}
+
+fn handle_scan_end_tag(raw_name: &[u8], event_end: usize, ctx: &mut XmlScanCtx<'_>) {
+    if local_name_eq(raw_name, b"object") && is_word_tag(raw_name) {
+        if let Some(obj) = ctx.object_stack.pop() {
+            if let Some((kind, rel_id)) = obj.ole_info {
+                let target = ctx.rels.get(&rel_id).cloned().unwrap_or_default();
+                let idx = ctx.items.len();
+                let p_num = ctx.paragraph_num.max(1);
+                let location_hint = format!("Paragraph {p_num}, Eq {}", idx + 1);
+                let in_run = !ctx.run_stack.is_empty();
+                ctx.items.push(LocatedLegacyItem {
+                    item: ScannedLegacyEquation {
+                        index: idx,
+                        rel_id,
+                        target,
+                        kind,
+                        location_hint,
+                    },
+                    object_span: Some((obj.start_pos, event_end)),
+                    exclusive_run_span: None,
+                    shared_parent_run: in_run,
+                });
+                if let Some(run) = ctx.run_stack.last_mut() {
+                    run.ole_item_indices.push(idx);
+                }
+            } else if let Some(run) = ctx.run_stack.last_mut() {
+                run.has_other_content = true;
+            }
+        }
+    } else if local_name_eq(raw_name, b"r") && is_word_tag(raw_name) {
+        if let Some(run) = ctx.run_stack.pop()
+            && !run.has_other_content
+            && run.ole_item_indices.len() == 1
+            && let Some(&item_idx) = run.ole_item_indices.first()
+            && let Some(loc) = ctx.items.get_mut(item_idx)
+        {
+            loc.exclusive_run_span = Some((run.start_pos, event_end));
+            loc.shared_parent_run = false;
+        }
+    } else if ctx.object_stack.is_empty()
+        && (local_name_eq(raw_name, b"drawing") || local_name_eq(raw_name, b"pict"))
+        && let Some(img) = ctx.image_stack.pop()
+        && let Some(rel_id) = img.rel_id
+    {
+        let target = ctx.rels.get(&rel_id).cloned().unwrap_or_default();
+        if is_likely_formula_image(&target, &img.hint_text) {
+            let idx = ctx.items.len();
+            let p_num = ctx.paragraph_num.max(1);
+            ctx.items.push(LocatedLegacyItem {
+                item: ScannedLegacyEquation {
+                    index: idx,
+                    rel_id,
+                    target,
+                    kind: LegacyEquationKind::FormulaImage,
+                    location_hint: format!("Paragraph {p_num}, Img {}", idx + 1),
+                },
+                object_span: None,
+                exclusive_run_span: None,
+                shared_parent_run: false,
+            });
+        }
+    }
 }
 
 fn mark_run_other_content(
@@ -716,8 +843,9 @@ fn classify_ole_prog_id(prog_id: &str) -> Option<LegacyEquationKind> {
 }
 
 fn is_likely_formula_image(target: &str, hint_text: &str) -> bool {
-    let lower_target = target.to_ascii_lowercase();
-    if lower_target.ends_with(".wmf") || lower_target.ends_with(".emf") {
+    if Path::new(target).extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("wmf") || ext.eq_ignore_ascii_case("emf")
+    }) {
         return true;
     }
     let lower_hint = hint_text.to_ascii_lowercase();
@@ -763,8 +891,7 @@ mod tests {
     fn unique_temp_path(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_nanos());
         std::env::temp_dir().join(format!(
             "openmath_{label}_{}_{nanos}.docx",
             std::process::id()
@@ -794,7 +921,7 @@ mod tests {
         eqn_native.extend_from_slice(&28u16.to_le_bytes());
         eqn_native.extend_from_slice(&0x0002_0000u32.to_le_bytes());
         eqn_native.extend_from_slice(&0xC100u16.to_le_bytes());
-        eqn_native.extend_from_slice(&(mtef.len() as u32).to_le_bytes());
+        eqn_native.extend_from_slice(&u32::try_from(mtef.len()).unwrap_or(0).to_le_bytes());
         eqn_native.extend_from_slice(&[0u8; 16]);
         eqn_native.extend_from_slice(&mtef);
 
@@ -881,6 +1008,7 @@ mod tests {
         assert_eq!(scan.mathtype_count, 1);
         assert_eq!(scan.equation3_count, 0);
         assert_eq!(scan.image_count, 0);
+        assert_eq!(scan.dollar_latex_count, 0);
         assert_eq!(scan.items.len(), 1);
         assert_eq!(scan.items[0].rel_id, "rId5");
         assert_eq!(scan.items[0].target, "embeddings/oleObject1.bin");
@@ -893,6 +1021,7 @@ mod tests {
             &DocxConvertOptions {
                 convert_vni: true,
                 keep_originals: false,
+                ..DocxConvertOptions::default()
             },
         )?;
         assert_eq!(report.converted_count, 1);
@@ -940,6 +1069,7 @@ mod tests {
             &DocxConvertOptions {
                 convert_vni: true,
                 keep_originals: true,
+                ..DocxConvertOptions::default()
             },
         )?;
         assert_eq!(report.converted_count, 1);
@@ -1033,6 +1163,172 @@ mod tests {
         ));
         assert!(matches!(
             report.results[1].status,
+            ConvertedItemStatus::NeedsReview { .. }
+        ));
+
+        let _ = fs::remove_file(&input_path);
+        let _ = fs::remove_file(&output_path);
+        Ok(())
+    }
+
+    fn build_custom_docx(path: &Path, document_xml: &str) -> Result<(), String> {
+        let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+
+        let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+
+        let file = fs::File::create(path).map_err(|e| format!("create custom docx failed: {e}"))?;
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, data) in [
+            ("[Content_Types].xml", content_types.as_bytes()),
+            ("_rels/.rels", root_rels.as_bytes()),
+            ("word/document.xml", document_xml.as_bytes()),
+        ] {
+            zip.start_file(name, opts)
+                .map_err(|e| format!("zip start '{name}' failed: {e}"))?;
+            zip.write_all(data)
+                .map_err(|e| format!("zip write '{name}' failed: {e}"))?;
+        }
+        zip.finish().map_err(|e| format!("zip finish failed: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn docx_end_to_end_dollar_latex_currency_malformed_and_omml_round_trip() -> Result<(), String> {
+        let input_path = unique_temp_path("latex_in");
+        let omml_path = unique_temp_path("latex_omml");
+        let reversed_path = unique_temp_path("latex_rev");
+        let roundtrip_path = unique_temp_path("latex_rt");
+
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr><w:pStyle w:val="Normal"/></w:pPr>
+      <w:r><w:t xml:space="preserve">Split: </w:t></w:r>
+      <w:r><w:t>$</w:t></w:r>
+      <w:r><w:t>a</w:t></w:r>
+      <w:r><w:t>/b$</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> costs $50 or \$100.</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>$$\frac{x}{y}$$</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>Broken: $\frac{a}{$</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+
+        build_custom_docx(&input_path, document_xml)?;
+
+        // 1. Scan detects 3 DollarLatex items ($a/b$, $$\frac{x}{y}$$, $\frac{a}{$) and ignores $50 / \$100.
+        let scan = scan_docx(&input_path)?;
+        assert_eq!(scan.dollar_latex_count, 3);
+        assert_eq!(scan.omml_count, 0);
+        assert_eq!(scan.items.len(), 3);
+        assert!(
+            scan.items
+                .iter()
+                .all(|item| item.kind == LegacyEquationKind::DollarLatex)
+        );
+
+        // 2. Forward convert: 2 converted, 1 malformed flagged NeedsReview.
+        let fwd = convert_docx(&input_path, &omml_path, &DocxConvertOptions::default())?;
+        assert_eq!(fwd.converted_count, 2);
+        assert_eq!(fwd.review_count, 1);
+        assert!(matches!(
+            fwd.results[2].status,
+            ConvertedItemStatus::NeedsReview { .. }
+        ));
+
+        let omml_scan = scan_docx(&omml_path)?;
+        assert_eq!(omml_scan.omml_count, 2);
+        // Only the unconvertible malformed `$\frac{a}{$` remains as DollarLatex.
+        assert_eq!(omml_scan.dollar_latex_count, 1);
+
+        let out_bytes = fs::read(&omml_path).map_err(|e| format!("read omml docx failed: {e}"))?;
+        let mut out_zip = ZipArchive::new(Cursor::new(out_bytes))
+            .map_err(|e| format!("open omml zip failed: {e}"))?;
+        let omml_doc_xml = read_zip_entry_string(&mut out_zip, "word/document.xml")?;
+        assert!(omml_doc_xml.contains(OMML_NS_DECL));
+        assert!(omml_doc_xml.contains("<m:oMath"));
+        assert!(omml_doc_xml.contains("<m:oMathPara"));
+        assert!(omml_doc_xml.contains(r"costs $50 or \$100."));
+        assert!(omml_doc_xml.contains(r"Broken: $\frac{a}{$"));
+
+        // 3. Reverse convert OMML -> $...$ / $$...$$ (with convert_dollar_latex disabled).
+        let rev_opts = DocxConvertOptions {
+            convert_dollar_latex: false,
+            reverse_omml_to_latex: true,
+            ..DocxConvertOptions::default()
+        };
+        let rev = convert_docx(&omml_path, &reversed_path, &rev_opts)?;
+        assert_eq!(rev.converted_count, 2);
+        assert_eq!(rev.review_count, 0);
+
+        let rev_bytes =
+            fs::read(&reversed_path).map_err(|e| format!("read reversed docx failed: {e}"))?;
+        let mut rev_zip = ZipArchive::new(Cursor::new(rev_bytes))
+            .map_err(|e| format!("open reversed zip failed: {e}"))?;
+        let rev_doc_xml = read_zip_entry_string(&mut rev_zip, "word/document.xml")?;
+        assert!(!rev_doc_xml.contains("<m:oMath"));
+        assert!(rev_doc_xml.contains("$$\\frac{x}{y}$$"));
+
+        // 4. Round-trip back from reversed $...$ / $$...$$ -> OMML.
+        let rt = convert_docx(
+            &reversed_path,
+            &roundtrip_path,
+            &DocxConvertOptions::default(),
+        )?;
+        assert_eq!(rt.converted_count, 2);
+        assert_eq!(rt.review_count, 1); // broken `$\frac{a}{$` still flagged
+        let rt_scan = scan_docx(&roundtrip_path)?;
+        assert_eq!(rt_scan.omml_count, 2);
+
+        let _ = fs::remove_file(&input_path);
+        let _ = fs::remove_file(&omml_path);
+        let _ = fs::remove_file(&reversed_path);
+        let _ = fs::remove_file(&roundtrip_path);
+        Ok(())
+    }
+
+    #[test]
+    fn docx_flags_empty_omml_as_needs_review_when_reversing() -> Result<(), String> {
+        let input_path = unique_temp_path("bad_omml_in");
+        let output_path = unique_temp_path("bad_omml_out");
+
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <w:body>
+    <w:p>
+      <m:oMath/>
+    </w:p>
+  </w:body>
+</w:document>"#;
+
+        build_custom_docx(&input_path, document_xml)?;
+        let report = convert_docx(
+            &input_path,
+            &output_path,
+            &DocxConvertOptions {
+                convert_dollar_latex: false,
+                reverse_omml_to_latex: true,
+                ..DocxConvertOptions::default()
+            },
+        )?;
+        assert_eq!(report.converted_count, 0);
+        assert_eq!(report.review_count, 1);
+        assert!(matches!(
+            report.results[0].status,
             ConvertedItemStatus::NeedsReview { .. }
         ));
 
