@@ -22,6 +22,7 @@ use openmath_domain::{
 };
 
 use crate::design::{Design, MONO_FONT};
+use crate::redox_overlay::{self, RedoxAnchors};
 use crate::visual_editor::{
     EditorAlign, InlineCommandState, PathStep, VisualCursor, VisualRange, is_bb_placeholder,
     is_editable_text_node,
@@ -71,6 +72,13 @@ pub(crate) struct MathRenderStyle {
     base_px: f32,
     font_family: &'static str,
     editor_align: EditorAlign,
+    icon_slots: bool,
+    /// Face for large operators (∫ ∑ ∏). Same as `font_family` except in icon mode, where the
+    /// letters use the UI sans but the operators keep their math-font shapes.
+    symbol_font: &'static str,
+    /// Script and limit sizes: TeX drops the medium and thick spaces around binary operators
+    /// and relations there, so `b^{n+1}` and `\sum_{i=1}` stay compact.
+    tight_ops: bool,
 }
 
 impl MathRenderStyle {
@@ -91,7 +99,26 @@ impl MathRenderStyle {
             base_px,
             font_family,
             editor_align: EditorAlign::Left,
+            icon_slots: false,
+            // STIX Two Text has no display-size integral; the system fallback drew a truncated
+            // `∫` in library cards, so large operators come from the matching math face.
+            symbol_font: if matches!(font_family.as_bytes(), b"STIX Two Text") {
+                "STIX Two Math"
+            } else {
+                font_family
+            },
+            tight_ops: false,
         }
+    }
+
+    /// Ribbon-icon mode: empty slots become small hollow boxes proportional to the font, so a
+    /// button glyph is drawn by the same typesetter as the formula it inserts.
+    /// `text_font` sets letters, digits and `lim`; large operators stay in the current face.
+    pub(crate) const fn for_icon(mut self, text_font: &'static str) -> Self {
+        self.icon_slots = true;
+        self.symbol_font = self.font_family;
+        self.font_family = text_font;
+        self
     }
 
     pub(crate) const fn with_align(mut self, align: EditorAlign) -> Self {
@@ -100,10 +127,19 @@ impl MathRenderStyle {
     }
 
     fn scaled(self, factor: f32) -> Self {
+        // Scripts keep a 10px floor for legibility in the editor, but tiny previews (library
+        // thumbnails at 8px) scale them proportionally so they stay inside their box.
         Self {
-            base_px: (self.base_px * factor).max(10.0),
+            base_px: (self.base_px * factor).max(10.0_f32.min(self.base_px * 0.8)),
+            tight_ops: self.tight_ops || factor <= 0.8,
             ..self
         }
+    }
+
+    /// OpenType math fonts ship a single upright face: italic and bold come from the Unicode
+    /// Mathematical Alphanumeric block instead of synthesized CSS styles (as Word does).
+    fn uses_math_alphanumerics(self) -> bool {
+        matches!(self.font_family, "STIX Two Math" | "Cambria Math")
     }
 
     fn apply_font_to(self, el: gpui_kit::Div) -> gpui_kit::Div {
@@ -142,7 +178,9 @@ fn is_compound_child_step(step: PathStep) -> bool {
 }
 
 fn immediate_compound_scope(row_path: &[PathStep]) -> Option<&[PathStep]> {
-    let idx = row_path.iter().rposition(|&step| is_compound_child_step(step))?;
+    let idx = row_path
+        .iter()
+        .rposition(|&step| is_compound_child_step(step))?;
     Some(&row_path[..idx])
 }
 
@@ -158,6 +196,7 @@ struct InteractiveCtx<'a> {
     on_triple_click: Option<&'a VisualCursorClick>,
     matrix_toolbar: Option<MatrixToolbar<'a>>,
     chemistry: Option<ChemistryInteraction<'a>>,
+    redox: Option<RedoxAnchors>,
     next_id: Cell<usize>,
 }
 
@@ -175,6 +214,7 @@ impl<'a> InteractiveCtx<'a> {
             on_triple_click: None,
             matrix_toolbar: None,
             chemistry: None,
+            redox: None,
             next_id: Cell::new(0),
         }
     }
@@ -196,6 +236,7 @@ impl<'a> InteractiveCtx<'a> {
             on_triple_click: Some(interaction.triple_click),
             matrix_toolbar: interaction.matrix_toolbar,
             chemistry: Some(interaction.chemistry),
+            redox: None,
             next_id: Cell::new(0),
         }
     }
@@ -215,8 +256,7 @@ impl<'a> InteractiveCtx<'a> {
     }
 
     fn is_active_scope(&self, path: &[PathStep]) -> bool {
-        self.active_scope_path
-            .is_some_and(|scope| scope == path)
+        self.active_scope_path.is_some_and(|scope| scope == path)
     }
 
     fn cell_is_active(&self, path: &[PathStep]) -> bool {
@@ -244,7 +284,26 @@ impl<'a> InteractiveCtx<'a> {
 /// Renders a parsed [`MathNode`] AST into a passive 2D `GPUI` element tree.
 #[allow(dead_code)]
 pub(crate) fn render_math_ast(node: &MathNode, style: MathRenderStyle) -> AnyElement {
-    render_node(node, style, &[], &InteractiveCtx::passive())
+    render_root(node, style, InteractiveCtx::passive())
+}
+
+/// Renders the whole equation, adding the redox bracket layer when it has any brackets.
+fn render_root(node: &MathNode, style: MathRenderStyle, mut ctx: InteractiveCtx<'_>) -> AnyElement {
+    let links = redox_overlay::collect_links(node);
+    if links.is_empty() {
+        return render_node(node, style, &[], &ctx);
+    }
+    let anchors = RedoxAnchors::default();
+    ctx.redox = Some(Rc::clone(&anchors));
+    let inner = render_node(node, style, &[], &ctx);
+    redox_overlay::wrap_with_overlay(
+        inner,
+        links,
+        anchors,
+        style.ink,
+        style.base_px,
+        style.font_family,
+    )
 }
 
 /// Renders an interactive 2D AST tree with clickable slots and an optional WYSIWYG caret.
@@ -253,14 +312,10 @@ pub(crate) fn render_interactive_math_ast(
     style: MathRenderStyle,
     interaction: MathInteraction<'_>,
 ) -> AnyElement {
-    let ctx = InteractiveCtx::interactive(interaction);
-    render_node(node, style, &[], &ctx)
+    render_root(node, style, InteractiveCtx::interactive(interaction))
 }
 
-fn render_caret(
-    style: MathRenderStyle,
-    inline_command: Option<&InlineCommandState>,
-) -> AnyElement {
+fn render_caret(style: MathRenderStyle, inline_command: Option<&InlineCommandState>) -> AnyElement {
     render_caret_sized(style, (style.base_px * 1.12).max(14.0), inline_command)
 }
 
@@ -536,7 +591,9 @@ fn render_node(
             .child(num.clone())
             .into_any_element(),
         MathNode::Operator(op) => render_operator(op, style),
-        MathNode::Text { content, style: ts } => render_text_run(node, content, *ts, style, path, ctx),
+        MathNode::Text { content, style: ts } => {
+            render_text_run(node, content, *ts, style, path, ctx)
+        }
         MathNode::Fraction {
             numerator,
             denominator,
@@ -597,6 +654,8 @@ fn render_node(
             numerator,
             denominator,
         } => render_bevelled_fraction(numerator, denominator, style, path, ctx),
+        // Anchors and brackets take no room: the overlay from `render_root` draws them.
+        MathNode::RedoxMark(_) | MathNode::RedoxLink { .. } => div().into_any_element(),
         MathNode::Chemistry(expr) => {
             if let Some(chemistry) = &ctx.chemistry {
                 if let Some(field) = (chemistry.render_field)(path) {
@@ -745,10 +804,7 @@ fn render_row(
 
     // Root-level multi-line document array: render full-width directly so line gutters,
     // active-line highlight bands, and right-margin clicks target each exact line cleanly.
-    if path.is_empty()
-        && items.len() == 1
-        && matches!(&items[0], MathNode::AlignedArray { .. })
-    {
+    if path.is_empty() && items.len() == 1 && matches!(&items[0], MathNode::AlignedArray { .. }) {
         let item_path = child_path(path, PathStep::RowChild(0));
         return div()
             .w_full()
@@ -770,13 +826,37 @@ fn render_row(
     if ctx.matches(path, 0) {
         row = row.child(render_caret(style, ctx.inline_command));
     }
+    let mut pending_anchor: Option<&str> = None;
     for (idx, item) in items.iter().enumerate() {
         let mut child_wrap = div().flex().items_center();
         if idx > 0 && needs_gap_between(&items[idx - 1], item) {
-            child_wrap = child_wrap.ml(px((style.base_px * 0.18).max(2.0)));
+            child_wrap = child_wrap.ml(px(style.base_px * 0.167));
         }
         let item_path = child_path(path, PathStep::RowChild(idx));
-        let item_el = render_node(item, style, &item_path, ctx);
+        let item_el = match item {
+            MathNode::Operator(op) if is_unary_sign(items, idx) => {
+                render_operator_spaced(op, style, false)
+            }
+            _ => render_node(item, style, &item_path, ctx),
+        };
+        // A `\redoxmark` names the atom right after it: that atom records where it landed.
+        let item_el = match (item, pending_anchor.take(), &ctx.redox) {
+            (MathNode::RedoxMark(id), _, _) => {
+                pending_anchor = Some(id.as_str());
+                item_el
+            }
+            (_, Some(id), Some(anchors)) => div()
+                .relative()
+                .flex()
+                .items_center()
+                .child(item_el)
+                .child(redox_overlay::anchor_recorder(
+                    id.to_owned(),
+                    Rc::clone(anchors),
+                ))
+                .into_any_element(),
+            _ => item_el,
+        };
         row = row.child(attach_slot_click(
             child_wrap.child(item_el),
             path.to_vec(),
@@ -796,6 +876,19 @@ fn render_placeholder_slot(
     path: &[PathStep],
     ctx: &InteractiveCtx<'_>,
 ) -> AnyElement {
+    if style.icon_slots {
+        // Scripts already arrive with a scaled-down style, so one ratio fits every slot.
+        // Floors keep limit/script slots readable when the icon font is small.
+        return div()
+            .w(px((style.base_px * 0.5).max(5.0)))
+            .h(px((style.base_px * 0.62).max(6.5)))
+            .mx(px(style.base_px * 0.07))
+            .flex_shrink_0()
+            .rounded(px(1.5))
+            .border_1()
+            .border_color(style.muted_ink.opacity(0.8))
+            .into_any_element();
+    }
     let is_compact_slot = matches!(
         path.last(),
         Some(
@@ -873,72 +966,202 @@ fn render_identifier(
         };
         return render_placeholder_slot(style, &slot_path, ctx);
     }
-    let should_italic = text.chars().all(char::is_alphabetic);
-    let el = apply_font(div(), style)
-        .text_size(px(style.base_px))
-        .text_color(style.ink)
-        .child(text.to_string());
-    if should_italic {
-        el.italic().into_any_element()
-    } else {
-        el.into_any_element()
+    // Icon mode sets letters in the UI sans, which ships no italic face (the fallback picked a
+    // heavy weight), so variables stay upright there as icon glyphs usually are.
+    let should_italic = !style.icon_slots && text.chars().all(char::is_alphabetic);
+    // `f'` parses the apostrophe as an identifier; typeset it as a real prime (same char count,
+    // so caret offsets are unaffected).
+    let shown: String = text
+        .chars()
+        .map(|c| if c == '\'' { '′' } else { c })
+        .collect();
+    let (shown, css_style) = math_styled_text(
+        &shown,
+        if should_italic {
+            TextStyle::Italic
+        } else {
+            TextStyle::Normal
+        },
+        style,
+    );
+    apply_text_style(
+        apply_font(div(), style)
+            .text_size(px(style.base_px))
+            .text_color(style.ink)
+            .child(shown),
+        css_style,
+    )
+    .into_any_element()
+}
+
+/// Returns the text to draw and the CSS style still to apply. With a math font the style is
+/// baked into the characters (`x` → `𝑥`, `M` → `𝐌`), one char for one char so caret offsets hold.
+/// Rule and stroke width for fraction bars, radicals, brackets and arrows: STIX Two Math's
+/// FractionRuleThickness (0.068 em, close to a regular letter stem) scaled down a little to
+/// match text rendering, with a hairline floor so small icons are not drawn heavier than
+/// their letters.
+fn rule_px(style: MathRenderStyle) -> f32 {
+    (style.base_px * 0.056).clamp(0.9, 2.2)
+}
+
+fn math_styled_text(
+    text: &str,
+    text_style: TextStyle,
+    style: MathRenderStyle,
+) -> (String, TextStyle) {
+    if !style.uses_math_alphanumerics() {
+        return (text.to_string(), text_style);
     }
+    let (bold, italic) = match text_style {
+        TextStyle::Bold => (true, false),
+        TextStyle::Italic => (false, true),
+        TextStyle::BoldItalic => (true, true),
+        TextStyle::Normal | TextStyle::Monospace => return (text.to_string(), text_style),
+    };
+    let mapped = text
+        .chars()
+        .map(|c| math_alphanumeric(c, bold, italic))
+        .collect();
+    (mapped, TextStyle::Normal)
+}
+
+/// Maps a letter, digit or Greek letter to its Mathematical Alphanumeric Symbol (U+1D400 block).
+/// Capital Greek stays upright in italic, following TeX; anything unmapped is returned as is.
+fn math_alphanumeric(c: char, bold: bool, italic: bool) -> char {
+    let (base, offset) = match (c, bold, italic) {
+        ('h', false, true) => return 'ℎ', // Planck constant fills the italic h hole.
+        ('A'..='Z', true, false) => (0x1D400, c as u32 - 'A' as u32),
+        ('a'..='z', true, false) => (0x1D41A, c as u32 - 'a' as u32),
+        ('A'..='Z', false, true) => (0x1D434, c as u32 - 'A' as u32),
+        ('a'..='z', false, true) => (0x1D44E, c as u32 - 'a' as u32),
+        ('A'..='Z', true, true) => (0x1D468, c as u32 - 'A' as u32),
+        ('a'..='z', true, true) => (0x1D482, c as u32 - 'a' as u32),
+        ('0'..='9', true, _) => (0x1D7CE, c as u32 - '0' as u32),
+        ('Α'..='Ω', true, false) => (0x1D6A8, c as u32 - 'Α' as u32),
+        ('α'..='ω', true, false) => (0x1D6C2, c as u32 - 'α' as u32),
+        ('α'..='ω', false, true) => (0x1D6FC, c as u32 - 'α' as u32),
+        ('Α'..='Ω', true, true) => (0x1D71C, c as u32 - 'Α' as u32),
+        ('α'..='ω', true, true) => (0x1D736, c as u32 - 'α' as u32),
+        _ => return c,
+    };
+    char::from_u32(base + offset).unwrap_or(c)
 }
 
 fn render_operator(op: &str, style: MathRenderStyle) -> AnyElement {
-    let is_binary_or_rel = matches!(
-        op,
-        "+" | "-"
-            | "="
-            | "<"
-            | ">"
-            | "×"
-            | "·"
-            | "÷"
-            | "±"
-            | "∓"
-            | "∗"
-            | "⊕"
-            | "⊗"
-            | "≤"
-            | "≥"
-            | "≠"
-            | "≈"
-            | "≡"
-            | "≃"
-            | "≅"
-            | "∝"
-            | "→"
-            | "←"
-            | "↔"
-            | "⇒"
-            | "⇐"
-            | "⇔"
-            | "⟺"
-            | "⟹"
-            | "⟸"
-            | "↦"
-            | "∈"
-            | "∉"
-            | "⊂"
-            | "⊆"
-            | "⊃"
-            | "⊇"
-            | "∪"
-            | "∩"
-            | "∖"
-            | "∧"
-            | "∨"
-            | "∴"
-            | "∵"
-    );
+    render_operator_spaced(op, style, true)
+}
+
+/// Returns true when a `+`/`-`/`±`/`∓` at `idx` acts as a unary sign (start of a row, or
+/// right after another operator / opening bracket), so it must not get binary spacing.
+fn is_unary_sign(items: &[MathNode], idx: usize) -> bool {
+    let MathNode::Operator(op) = &items[idx] else {
+        return false;
+    };
+    if !matches!(op.as_str(), "+" | "-" | "−" | "±" | "∓") {
+        return false;
+    }
+    match idx.checked_sub(1).map(|i| &items[i]) {
+        None => true,
+        Some(MathNode::Operator(prev)) => !matches!(
+            prev.as_str(),
+            ")" | "]" | "}" | "|" | "!" | "'" | "′" | "″" | "°" | "⋯" | "…" | "⋮" | "⋱"
+        ),
+        Some(_) => false,
+    }
+}
+
+fn render_operator_spaced(op: &str, style: MathRenderStyle, spaced: bool) -> AnyElement {
+    // Typeset ASCII hyphen-minus as the real minus sign (U+2212) and an apostrophe as prime.
+    let glyph = match op {
+        "-" => "−",
+        "'" => "′",
+        "''" => "″",
+        other => other,
+    };
+    let is_binary_or_rel = spaced
+        && matches!(
+            op,
+            "+" | "-"
+                | "="
+                | "<"
+                | ">"
+                | "×"
+                | "·"
+                | "÷"
+                | "±"
+                | "∓"
+                | "∗"
+                | "⊕"
+                | "⊗"
+                | "≤"
+                | "≥"
+                | "≠"
+                | "≈"
+                | "≡"
+                | "≃"
+                | "≅"
+                | "∝"
+                | "→"
+                | "←"
+                | "↔"
+                | "⇒"
+                | "⇐"
+                | "⇔"
+                | "⟺"
+                | "⟹"
+                | "⟸"
+                | "↦"
+                | "↗"
+                | "↘"
+                | "↖"
+                | "↙"
+                | "∈"
+                | "∉"
+                | "⊂"
+                | "⊆"
+                | "⊃"
+                | "⊇"
+                | "∪"
+                | "∩"
+                | "∖"
+                | "∧"
+                | "∨"
+                | "∴"
+                | "∵"
+                | "∣"
+        );
+    if op == "\u{200B}" {
+        // `\!`: a negative thin space.
+        return div().ml(px(-style.base_px * 0.17)).into_any_element();
+    }
     let mut el = apply_font(div(), style)
         .text_size(px(style.base_px))
         .text_color(style.ink)
-        .child(op.to_string());
+        .child(glyph.to_string());
     if is_binary_or_rel {
-        let spacing = if op == "·" { 0.38 } else { 0.22 };
-        el = el.mx(px((style.base_px * spacing).max(3.0)));
+        // TeX math spacing: medium space (4/18 em) around binary operators, thick space
+        // (5/18 em) around relations and arrows.
+        let is_binary = matches!(
+            op,
+            "+" | "-" | "×" | "·" | "÷" | "±" | "∓" | "∗" | "⊕" | "⊗" | "∪" | "∩" | "∖" | "∧" | "∨"
+        );
+        let spacing = match (style.tight_ops, is_binary) {
+            // A hair of space: a fully set-solid `n+1` touched in the UI font.
+            (true, _) => 0.08,
+            (false, true) => 0.222,
+            (false, false) => 0.278,
+        };
+        // The 3px floor keeps body text airy, but it must shrink with the font: at thumbnail
+        // sizes a fixed 3px outgrew the glyphs and pushed formulas out of their box.
+        let floor = if style.tight_ops {
+            1.0
+        } else {
+            3.0_f32.min(style.base_px * 0.3)
+        };
+        el = el.mx(px((style.base_px * spacing).max(floor)));
+    } else if spaced && matches!(op, "," | ";") {
+        // TeX punctuation: thin space after commas in lists (`1, 2, \cdots, n`).
+        el = el.mr(px((style.base_px * 0.17).max(2.0)));
     }
     el.into_any_element()
 }
@@ -971,17 +1194,17 @@ fn render_text_run(
                 row = row.child(render_caret(style, ctx.inline_command));
             }
             for (char_idx, ch) in content.chars().enumerate() {
-                let display = if ch == ' ' {
-                    "\u{00A0}".to_string()
+                let (display, css_style) = if ch == ' ' {
+                    ("\u{00A0}".to_string(), text_style)
                 } else {
-                    ch.to_string()
+                    math_styled_text(&ch.to_string(), text_style, style)
                 };
                 let glyph = apply_text_style(
                     apply_font(div(), style)
                         .text_size(px(style.base_px))
                         .text_color(style.ink)
                         .child(display),
-                    text_style,
+                    css_style,
                 );
                 row = row.child(attach_slot_click(
                     glyph,
@@ -1001,12 +1224,13 @@ fn render_text_run(
     if content.is_empty() {
         return render_placeholder_slot(style, path, ctx);
     }
+    let (shown, css_style) = math_styled_text(content, text_style, style);
     apply_text_style(
         apply_font(div(), style)
             .text_size(px(style.base_px))
             .text_color(style.ink)
-            .child(content.to_string()),
-        text_style,
+            .child(shown),
+        css_style,
     )
     .into_any_element()
 }
@@ -1020,8 +1244,9 @@ fn render_fraction(
     ctx: &InteractiveCtx<'_>,
 ) -> AnyElement {
     let sub_style = style.scaled(0.95);
-    let pad_x = (style.base_px * 0.16).max(4.0);
-    let pad_y = (style.base_px * 0.14).max(3.0);
+    // The bar overhangs its numerator and denominator by about a tenth of an em, as in TeX.
+    let pad_x = (style.base_px * 0.1).max(2.0);
+    let pad_y = (style.base_px * 0.12).max(2.0);
     let num_path = child_path(path, PathStep::FracNum);
     let den_path = child_path(path, PathStep::FracDen);
 
@@ -1035,7 +1260,7 @@ fn render_fraction(
     );
 
     if show_bar {
-        col = col.child(div().w_full().h(px(1.5)).bg(style.ink));
+        col = col.child(div().w_full().h(px(rule_px(style))).bg(style.ink));
     }
 
     col.child(
@@ -1059,7 +1284,7 @@ fn render_radical(
     let inner_style = style.scaled(0.95);
     let idx_style = style.scaled(0.60);
     let hook_w = (style.base_px * 0.56).clamp(11.0, 24.0);
-    let stroke_w = (style.base_px * 0.068).clamp(1.3, 2.6);
+    let stroke_w = rule_px(style);
     let ink = style.ink;
 
     let mut row = div().flex().flex_row().items_end().mx(px(2.0));
@@ -1068,8 +1293,11 @@ fn render_radical(
         let deg_path = child_path(path, PathStep::RadIndex);
         row = row.child(
             div()
-                .mb(px(style.base_px * 0.44))
-                .mr(px(-hook_w * 0.36))
+                // Sit above the radical's short left tick instead of on top of it. The tick
+                // peaks halfway up the sign, so a tall radicand (`\sqrt[n]{\frac{a}{b}}`)
+                // needs the index raised with it or it lands on the stroke.
+                .mb(px(style.base_px * (0.62 + 0.53 * fraction_levels(radicand))))
+                .mr(px(-hook_w * 0.22))
                 .child(render_node(deg, idx_style, &deg_path, ctx)),
         );
     }
@@ -1114,7 +1342,7 @@ fn render_radical(
                     }
 
                     // Typographic downstroke accent for crisp radical weight.
-                    let mut down = PathBuilder::stroke(px(stroke_w * 1.38));
+                    let mut down = PathBuilder::stroke(px(stroke_w * 1.2));
                     down.move_to(p1);
                     down.line_to(p2);
                     if let Ok(built) = down.build() {
@@ -1186,9 +1414,56 @@ fn render_script(
         return col.into_any_element();
     }
 
-    let mut scripts_col = div().flex().flex_col().justify_between().ml(px(1.0));
+    // `60^\circ`: the ring operator shrunk to script size read as a stray dot. Draw the
+    // degree sign at full size instead, which already sits at superscript height.
+    if subscript.is_none() && superscript.is_some_and(is_degree_ring) {
+        return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .child(render_node(base, style, &base_path, ctx))
+            .child(render_node(
+                &MathNode::Operator("°".into()),
+                style,
+                &sup_path,
+                ctx,
+            ))
+            .into_any_element();
+    }
+
+    // With both scripts the stacked pair already straddles the base; the single-script
+    // offsets would push them too far apart (`x_i^2`).
+    let both = superscript.is_some() && subscript.is_some();
+    // The column is centered on the base, so a margin only moves a lone script by half its
+    // size: a subscript needs ~0.6em to drop below the baseline (`a_1 x`, not `a1x`).
+    let tall_base = contains_tall_node(base) || matches!(base, MathNode::Radical { .. });
+    let (sup_mb, sub_mt) = if both || tall_base {
+        (0.02, 0.0)
+    } else {
+        (0.30, 0.60)
+    };
+    // TeX placement: a lone subscript tucks under the italic overhang (no gap after `a`), and
+    // every script column ends with ~0.1em of script space so it never touches the next glyph
+    // (`b_1 y` used to render as `b ₁y` with the `₁` against the `y`).
+    let radical_base = matches!(base, MathNode::Radical { .. });
+    let tuck = if subscript.is_some() && superscript.is_none() {
+        -style.base_px * 0.07
+    } else if radical_base {
+        // The overbar runs past the radicand; TeX hangs the exponent right at its end.
+        -style.base_px * 0.12
+    } else {
+        style.base_px * 0.02
+    };
+    let mut scripts_col = div()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .ml(px(tuck))
+        // TeX's script space (0.05 em): a wider gap made `b^2 - 4ac` look loose.
+        .mr(px(style.base_px * 0.06));
     if let Some(sup) = superscript {
-        scripts_col = scripts_col.child(div().mb(px(style.base_px * 0.26)).child(render_node(
+        let lift = if radical_base { -style.base_px * 0.22 } else { 0.0 };
+        scripts_col = scripts_col.child(div().mt(px(lift)).mb(px(style.base_px * sup_mb)).child(render_node(
             sup,
             script_style,
             &sup_path,
@@ -1196,7 +1471,7 @@ fn render_script(
         )));
     }
     if let Some(sub) = subscript {
-        scripts_col = scripts_col.child(div().mt(px(style.base_px * 0.22)).child(render_node(
+        scripts_col = scripts_col.child(div().mt(px(style.base_px * sub_mt)).child(render_node(
             sub,
             script_style,
             &sub_path,
@@ -1204,13 +1479,33 @@ fn render_script(
         )));
     }
 
-    div()
+    // A tall base (`\left( … \frac12 \right)^4`): centering the scripts on it left the
+    // exponent floating halfway up the bracket. TeX hangs a superscript off the top corner
+    // and a subscript off the bottom one, so pin the column to the matching edge.
+    let row = div()
         .flex()
         .flex_row()
-        .items_center()
-        .child(render_node(base, style, &base_path, ctx))
-        .child(scripts_col)
-        .into_any_element()
+        .child(render_node(base, style, &base_path, ctx));
+    // A radical's overbar makes it taller than its letters, so `\sqrt{x}^3` also hangs its
+    // exponent off the top corner instead of floating beside the middle.
+    let row = if !contains_tall_node(base) && !matches!(base, MathNode::Radical { .. }) {
+        row.items_center()
+    } else if both {
+        row.items_stretch()
+    } else if superscript.is_some() {
+        row.items_start()
+    } else {
+        row.items_end()
+    };
+    row.child(scripts_col).into_any_element()
+}
+
+fn is_degree_ring(node: &MathNode) -> bool {
+    match node {
+        MathNode::Operator(op) | MathNode::Identifier(op) => op == "∘" || op == "°",
+        MathNode::Row(items) => items.len() == 1 && is_degree_ring(&items[0]),
+        _ => false,
+    }
 }
 
 fn render_nary(
@@ -1245,41 +1540,68 @@ fn render_nary(
     let upper_path = child_path(path, PathStep::NaryUpper);
     let body_path = child_path(path, PathStep::NaryBody);
 
+    // With STIX Two Math, draw the font's display-size variant (normal stroke weight, as Word
+    // and TeX do). Other faces fall back to the scaled text glyph.
+    let display = if style.symbol_font == "STIX Two Math" {
+        sym.chars()
+            .next()
+            .and_then(crate::math_glyphs::display_glyph)
+    } else {
+        None
+    };
+    let glyph_el = || match &display {
+        Some(g) => crate::math_glyphs::render_display_glyph(g, style.base_px, style.ink),
+        None => apply_font(div(), style)
+            .font_family(style.symbol_font)
+            // The glyph's ink overshoots a 1.2 line box; size the box to the ink so an
+            // `overflow_hidden` parent (library cards, thumbnails) doesn't cut its tails.
+            .line_height(relative(1.4))
+            .text_size(px(glyph_px))
+            .text_color(style.ink)
+            .child(sym)
+            .into_any_element(),
+    };
+    let glyph_h = display
+        .as_ref()
+        .map_or(style.base_px * 2.4, |g| g.height_px(style.base_px));
+    let italic = display
+        .as_ref()
+        .map_or(style.base_px * 0.2, |g| g.italic_px(style.base_px));
+
     let op_block = if stacked_limits {
         let mut col = div().flex().flex_col().items_center().mr(px(4.0));
         if let Some(u) = upper {
             col = col.child(render_node(u, limit_style, &upper_path, ctx));
         }
-        col = col.child(
-            apply_font(div(), style)
-                .text_size(px(glyph_px))
-                .text_color(style.ink)
-                .child(sym),
-        );
+        col = col.child(div().my(px(style.base_px * 0.08)).child(glyph_el()));
         if let Some(l) = lower {
             col = col.child(render_node(l, limit_style, &lower_path, ctx));
         }
         col.into_any_element()
     } else {
-        let mut row = div().flex().flex_row().items_center().mr(px(4.0)).child(
-            apply_font(div(), style)
-                .text_size(px(glyph_px))
-                .text_color(style.ink)
-                .child(sym),
-        );
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .mr(px(style.base_px * 0.12))
+            .child(glyph_el());
         if upper.is_some() || lower.is_some() {
+            // Limits span the glyph's ink: the top one sits past the slanted top by the italic
+            // correction, the bottom one tucks in at the glyph's foot (TeX placement).
             let mut limits = div()
                 .flex()
                 .flex_col()
-                .h(px(style.base_px * 2.7))
+                .h(px(glyph_h))
                 .justify_between()
-                .ml(px(-style.base_px * 0.19));
-            if let Some(u) = upper {
-                limits = limits.child(div().child(render_node(u, limit_style, &upper_path, ctx)));
-            }
-            if let Some(l) = lower {
-                limits = limits.child(div().child(render_node(l, limit_style, &lower_path, ctx)));
-            }
+                .ml(px(style.base_px * 0.02));
+            // Half the italic correction: the full value left the top limit floating far from
+            // the integral's slanted top.
+            limits = limits.child(div().ml(px(italic * 0.45)).when_some(upper, |el, u| {
+                el.child(render_node(u, limit_style, &upper_path, ctx))
+            }));
+            limits = limits.child(div().ml(px(-italic * 0.35)).when_some(lower, |el, l| {
+                el.child(render_node(l, limit_style, &lower_path, ctx))
+            }));
             row = row.child(limits);
         }
         row.into_any_element()
@@ -1294,6 +1616,17 @@ fn render_nary(
         .into_any_element()
 }
 
+fn starts_with_relation(cell: &MathNode) -> bool {
+    let first = match cell {
+        MathNode::Row(items) => items.first(),
+        other => Some(other),
+    };
+    matches!(first, Some(MathNode::Operator(op)) if matches!(
+        op.as_str(),
+        "=" | "<" | ">" | "≤" | "≥" | "≠" | "≈" | "≡" | "∼" | "≃" | "≅" | "∝" | "→" | "⇒" | "⇔" | "↔"
+    ))
+}
+
 fn render_aligned_grid(
     rows: &[Vec<MathNode>],
     alignments: &[ColumnAlign],
@@ -1303,14 +1636,38 @@ fn render_aligned_grid(
     path: &[PathStep],
     ctx: &InteractiveCtx<'_>,
 ) -> AnyElement {
+    render_aligned_grid_gap(
+        rows,
+        alignments,
+        default_align,
+        is_array,
+        1.08,
+        style,
+        path,
+        ctx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_aligned_grid_gap(
+    rows: &[Vec<MathNode>],
+    alignments: &[ColumnAlign],
+    default_align: ColumnAlign,
+    is_array: bool,
+    col_gap_em: f32,
+    style: MathRenderStyle,
+    path: &[PathStep],
+    ctx: &InteractiveCtx<'_>,
+) -> AnyElement {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut grid = div()
         .grid()
         .grid_cols_max_content(u16::try_from(columns).unwrap_or(u16::MAX))
-        .gap_x(px(style.base_px * 1.08))
+        .gap_x(px(style.base_px * col_gap_em))
         .gap_y(px(style.base_px * 0.31))
-        .px(px(9.0))
-        .py(px(7.0));
+        // Brackets hug the cells closely, as in TeX and Word.
+        .px(px((style.base_px * 0.14).max(3.0)))
+        .py(px((style.base_px * 0.12).max(2.0)));
     for (r_idx, row) in rows.iter().enumerate() {
         for (c_idx, cell) in row.iter().enumerate() {
             let align = alignments.get(c_idx).copied().unwrap_or(default_align);
@@ -1373,7 +1730,28 @@ fn render_matrix(
     } else {
         ColumnAlign::Center
     };
-    let grid = render_aligned_grid(rows, &[], default_align, false, style, path, ctx);
+    // `aligned`/`align` parse to a plain matrix; when every column after the first starts
+    // with a relation (`x &= 2`), lay it out like TeX: right/left pairs with no column gap.
+    let is_alignment = matches!(kind, MatrixKind::Plain)
+        && rows.iter().any(|r| r.len() > 1)
+        && rows
+            .iter()
+            .all(|r| r.iter().skip(1).step_by(2).all(starts_with_relation));
+    let grid = if is_alignment {
+        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+        let aligns: Vec<ColumnAlign> = (0..columns)
+            .map(|c| {
+                if c % 2 == 0 {
+                    ColumnAlign::Right
+                } else {
+                    ColumnAlign::Left
+                }
+            })
+            .collect();
+        render_aligned_grid_gap(rows, &aligns, default_align, false, 0.12, style, path, ctx)
+    } else {
+        render_aligned_grid(rows, &[], default_align, false, style, path, ctx)
+    };
     let (left_delim, right_delim) = match kind {
         MatrixKind::Plain => (DelimiterKind::Empty, DelimiterKind::Empty),
         MatrixKind::Parentheses => (DelimiterKind::ParenOpen, DelimiterKind::ParenClose),
@@ -1438,14 +1816,10 @@ fn render_aligned_array(
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
 
     if is_root_doc {
-        let show_line_numbers = rows.len() >= 2;
+        // Line numbers are an editor gutter, not math: only show them in the live editor.
+        let show_line_numbers = rows.len() >= 2 && ctx.cursor.is_some();
         let line_min_h = (style.base_px * 1.25).max(26.0);
-        let mut lines_col = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(12.0));
+        let mut lines_col = div().w_full().min_w_0().flex().flex_col().gap(px(12.0));
 
         for (r_idx, row) in rows.iter().enumerate() {
             let is_active_line = ctx.focused
@@ -1509,16 +1883,12 @@ fn render_aligned_array(
                 let right_id = ctx.next_slot_id();
                 match style.editor_align {
                     EditorAlign::Left => {
-                        line_band = line_band.child(math_content).child(
-                            render_line_margin_click_zone(
-                                right_id,
-                                c_path,
-                                end_index,
-                                line_min_h,
-                                true,
-                                ctx,
-                            ),
-                        );
+                        line_band =
+                            line_band
+                                .child(math_content)
+                                .child(render_line_margin_click_zone(
+                                    right_id, c_path, end_index, line_min_h, true, ctx,
+                                ));
                     }
                     EditorAlign::Center => {
                         line_band = line_band
@@ -1532,12 +1902,7 @@ fn render_aligned_array(
                             ))
                             .child(math_content)
                             .child(render_line_margin_click_zone(
-                                right_id,
-                                c_path,
-                                end_index,
-                                line_min_h,
-                                true,
-                                ctx,
+                                right_id, c_path, end_index, line_min_h, true, ctx,
                             ));
                     }
                     EditorAlign::Right => {
@@ -1552,12 +1917,7 @@ fn render_aligned_array(
                             ))
                             .child(math_content)
                             .child(render_line_margin_click_zone(
-                                right_id,
-                                c_path,
-                                end_index,
-                                line_min_h,
-                                false,
-                                ctx,
+                                right_id, c_path, end_index, line_min_h, false, ctx,
                             ));
                     }
                 }
@@ -1571,7 +1931,10 @@ fn render_aligned_array(
                 let mut last_cell_path = child_path(path, PathStep::ArrayCell(r_idx, 0));
                 let mut last_end_idx = 0usize;
                 for (c_idx, cell) in row.iter().enumerate() {
-                    let align = alignments.get(c_idx).copied().unwrap_or(ColumnAlign::Center);
+                    let align = alignments
+                        .get(c_idx)
+                        .copied()
+                        .unwrap_or(ColumnAlign::Center);
                     let cell_box = div().min_w(px(style.base_px * 0.9)).flex().items_center();
                     let cell_box = match align {
                         ColumnAlign::Left => cell_box.justify_start(),
@@ -1614,26 +1977,22 @@ fn render_aligned_array(
                 let left_id = ctx.next_slot_id();
                 match style.editor_align {
                     EditorAlign::Left => {
-                        line_band = line_band.child(cells_row).child(
-                            render_line_margin_click_zone(
-                                right_id,
-                                last_cell_path,
-                                last_end_idx,
-                                line_min_h,
-                                true,
-                                ctx,
-                            ),
-                        );
+                        line_band =
+                            line_band
+                                .child(cells_row)
+                                .child(render_line_margin_click_zone(
+                                    right_id,
+                                    last_cell_path,
+                                    last_end_idx,
+                                    line_min_h,
+                                    true,
+                                    ctx,
+                                ));
                     }
                     EditorAlign::Center => {
                         line_band = line_band
                             .child(render_line_margin_click_zone(
-                                left_id,
-                                first_path,
-                                0,
-                                line_min_h,
-                                true,
-                                ctx,
+                                left_id, first_path, 0, line_min_h, true, ctx,
                             ))
                             .child(cells_row)
                             .child(render_line_margin_click_zone(
@@ -1648,12 +2007,7 @@ fn render_aligned_array(
                     EditorAlign::Right => {
                         line_band = line_band
                             .child(render_line_margin_click_zone(
-                                left_id,
-                                first_path,
-                                0,
-                                line_min_h,
-                                true,
-                                ctx,
+                                left_id, first_path, 0, line_min_h, true, ctx,
                             ))
                             .child(cells_row)
                             .child(render_line_margin_click_zone(
@@ -1737,6 +2091,30 @@ fn render_delimited(
         row_scale,
         style,
     )
+}
+
+/// How many fraction bars are stacked inside `node` (0 for a flat row, 2 for a continued
+/// fraction `\frac{1}{1+\frac{1}{x}}`): a rough height in units of one fraction.
+fn fraction_levels(node: &MathNode) -> f32 {
+    match node {
+        MathNode::Fraction {
+            numerator,
+            denominator,
+            ..
+        }
+        | MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => (1.0 + fraction_levels(numerator).max(fraction_levels(denominator))).min(4.0),
+        MathNode::Matrix { .. } | MathNode::AlignedArray { .. } | MathNode::Nary { .. } => 1.0,
+        MathNode::Row(items) => items.iter().map(fraction_levels).fold(0.0, f32::max),
+        MathNode::Delimiter { body, .. }
+        | MathNode::Radical { radicand: body, .. }
+        | MathNode::Enclosure { body, .. }
+        | MathNode::Stacked { base: body, .. }
+        | MathNode::Colored { body, .. } => fraction_levels(body),
+        _ => 0.0,
+    }
 }
 
 fn contains_tall_node(node: &MathNode) -> bool {
@@ -1862,10 +2240,26 @@ fn paint_delimiter_path(
             path.line_to(point(px(x_stem), px(bot_y)));
         }
         DelimiterKind::BraceOpen => {
-            paint_curly_brace(&mut path, x0 + w * 0.86, x0 + w * 0.50, x0 + w * 0.14, top_y, bot_y, mid_y);
+            paint_curly_brace(
+                &mut path,
+                x0 + w * 0.86,
+                x0 + w * 0.50,
+                x0 + w * 0.14,
+                top_y,
+                bot_y,
+                mid_y,
+            );
         }
         DelimiterKind::BraceClose => {
-            paint_curly_brace(&mut path, x0 + w * 0.14, x0 + w * 0.50, x0 + w * 0.86, top_y, bot_y, mid_y);
+            paint_curly_brace(
+                &mut path,
+                x0 + w * 0.14,
+                x0 + w * 0.50,
+                x0 + w * 0.86,
+                top_y,
+                bot_y,
+                mid_y,
+            );
         }
         DelimiterKind::AngleOpen => {
             let x_tip = x0 + w * 0.82;
@@ -1901,6 +2295,56 @@ fn paint_delimiter_path(
     }
 }
 
+/// A horizontal curly brace spanning its parent's width (`\overbrace` tip up, `\underbrace`
+/// tip down), drawn on a canvas so it stretches like the TeX glyph instead of a bracket box.
+fn horizontal_brace_el(style: MathRenderStyle, tip_up: bool) -> AnyElement {
+    let ink = style.ink;
+    let stroke_w = rule_px(style);
+    let h = (style.base_px * 0.38).clamp(6.0, 14.0);
+    let gap = (style.base_px * 0.08).max(1.5);
+    let el = div()
+        .w_full()
+        .min_w(px(style.base_px * 0.9))
+        .h(px(h))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    let inset = stroke_w * 0.5;
+                    let x0 = f32::from(bounds.left()) + inset;
+                    let x1 = f32::from(bounds.right()) - inset;
+                    let top = f32::from(bounds.top()) + inset;
+                    let bot = f32::from(bounds.bottom()) - inset;
+                    let (y_edge, y_tip) = if tip_up { (bot, top) } else { (top, bot) };
+                    let y_stem = f32::midpoint(top, bot);
+                    let cx = f32::midpoint(x0, x1);
+                    let r = ((x1 - x0) * 0.18).min((bot - top) * 1.2).max(1.0);
+                    let mut path = PathBuilder::stroke(px(stroke_w));
+                    path.move_to(point(px(x0), px(y_edge)));
+                    path.curve_to(point(px(x0 + r), px(y_stem)), point(px(x0), px(y_stem)));
+                    path.line_to(point(px((cx - r).max(x0 + r)), px(y_stem)));
+                    path.curve_to(point(px(cx), px(y_tip)), point(px(cx), px(y_stem)));
+                    path.curve_to(
+                        point(px((cx + r).min(x1 - r)), px(y_stem)),
+                        point(px(cx), px(y_stem)),
+                    );
+                    path.line_to(point(px(x1 - r), px(y_stem)));
+                    path.curve_to(point(px(x1), px(y_edge)), point(px(x1), px(y_stem)));
+                    if let Ok(built) = path.build() {
+                        window.paint_path(built, ink);
+                    }
+                },
+            )
+            .size_full(),
+        );
+    if tip_up {
+        el.mb(px(gap))
+    } else {
+        el.mt(px(gap))
+    }
+    .into_any_element()
+}
+
 fn paint_curly_brace(
     path: &mut PathBuilder,
     x_outer: f32,
@@ -1912,7 +2356,10 @@ fn paint_curly_brace(
 ) {
     let r = ((bot_y - top_y) * 0.16).clamp(2.5, 9.0);
     path.move_to(point(px(x_outer), px(top_y)));
-    path.curve_to(point(px(x_stem), px(top_y + r)), point(px(x_stem), px(top_y)));
+    path.curve_to(
+        point(px(x_stem), px(top_y + r)),
+        point(px(x_stem), px(top_y)),
+    );
     path.line_to(point(px(x_stem), px((mid_y - r).max(top_y + r))));
     path.curve_to(point(px(x_cusp), px(mid_y)), point(px(x_stem), px(mid_y)));
     path.curve_to(
@@ -1929,7 +2376,7 @@ fn render_stretchy_delimiter(
     style: MathRenderStyle,
 ) -> AnyElement {
     let tall = height_rows >= 2;
-    let stroke_w = (style.base_px * 0.066).clamp(1.3, 2.5);
+    let stroke_w = rule_px(style) * 0.9;
     let width_px = match kind {
         DelimiterKind::Empty => return div().into_any_element(),
         DelimiterKind::ParenOpen | DelimiterKind::ParenClose => {
@@ -1985,10 +2432,36 @@ fn render_accent(
     path: &[PathStep],
     ctx: &InteractiveCtx<'_>,
 ) -> AnyElement {
+    // Rows center their items, so a mark stacked on top pushed the base half its height below
+    // the baseline (`\dot{x} + 1` had the x sitting low). Balance it with the same space below.
+    let em = style.base_px;
+    let balance = match symbol {
+        "\u{0332}" | "\u{0305}" => 0.0,
+        "\u{0302}" => (em * 0.30).max(7.0) + 1.0,
+        "⌒" => (em * 0.34).max(7.0) + 1.0,
+        "\u{0304}" => rule_px(style) + em * 0.06,
+        "\u{20D7}" | "\u{20D6}" => (em * 0.32).max(7.0),
+        _ if matches!(base, MathNode::Row(items) if items.is_empty()) => 0.0,
+        _ => em * 0.62,
+    };
+    let inner = render_accent_mark(symbol, base, style, path, ctx);
+    if balance <= 0.0 {
+        return inner;
+    }
+    div().pb(px(balance)).child(inner).into_any_element()
+}
+
+fn render_accent_mark(
+    symbol: &str,
+    base: &MathNode,
+    style: MathRenderStyle,
+    path: &[PathStep],
+    ctx: &InteractiveCtx<'_>,
+) -> AnyElement {
     let base_path = child_path(path, PathStep::AccentBase);
     if symbol == "\u{0332}" {
         return div()
-            .border_b_2()
+            .border_b_1()
             .border_color(style.ink)
             .pb(px(1.0))
             .child(render_node(base, style, &base_path, ctx))
@@ -1996,7 +2469,7 @@ fn render_accent(
     }
     if symbol == "\u{0305}" {
         return div()
-            .border_t_2()
+            .border_t_1()
             .border_color(style.ink)
             .pt(px(1.0))
             .child(render_node(base, style, &base_path, ctx))
@@ -2005,7 +2478,7 @@ fn render_accent(
     if symbol == "\u{0302}" || symbol == "⌒" {
         let is_arc = symbol == "⌒";
         let ink = style.ink;
-        let stroke_w = (style.base_px * 0.062).clamp(1.2, 2.2);
+        let stroke_w = rule_px(style);
         let mark_h = (style.base_px * if is_arc { 0.34 } else { 0.30 }).max(7.0);
         return div()
             .flex()
@@ -2035,12 +2508,86 @@ fn render_accent(
                                 if is_arc {
                                     let ctrl_y = y0 - (y1 - y0) * 0.45;
                                     path.move_to(point(px(x0), px(y1)));
-                                    path.curve_to(point(px(x1), px(y1)), point(px(mid_x), px(ctrl_y)));
+                                    path.curve_to(
+                                        point(px(x1), px(y1)),
+                                        point(px(mid_x), px(ctrl_y)),
+                                    );
                                 } else {
                                     path.move_to(point(px(x0), px(y1)));
                                     path.line_to(point(px(mid_x), px(y0)));
                                     path.line_to(point(px(x1), px(y1)));
                                 }
+                                if let Ok(built) = path.build() {
+                                    window.paint_path(built, ink);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
+            .child(render_node(base, style, &base_path, ctx))
+            .into_any_element();
+    }
+
+    if symbol == "\u{0304}" {
+        // Macron: a thin rule a little narrower than the base, not a floating hyphen glyph.
+        let stroke_w = rule_px(style);
+        return div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(style.base_px * 0.45))
+                    .px(px(style.base_px * 0.08))
+                    .mb(px(style.base_px * 0.06))
+                    .child(div().w_full().h(px(stroke_w)).bg(style.ink)),
+            )
+            .child(render_node(base, style, &base_path, ctx))
+            .into_any_element();
+    }
+    if symbol == "\u{20D7}" || symbol == "\u{20D6}" {
+        // Vector arrows stretch across the whole base (`\vec{AB}`), drawn as a path.
+        let points_right = symbol == "\u{20D7}";
+        let ink = style.ink;
+        let stroke_w = rule_px(style);
+        let mark_h = (style.base_px * 0.32).max(7.0);
+        return div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w(px(style.base_px * 0.6))
+                    .h(px(mark_h))
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, (), window, _| {
+                                let x0 = f32::from(bounds.left()) + 1.0;
+                                let x1 = f32::from(bounds.right()) - 1.0;
+                                if x1 <= x0 {
+                                    return;
+                                }
+                                let top = f32::from(bounds.top());
+                                let bottom = f32::from(bounds.bottom());
+                                let mid_y = f32::midpoint(top, bottom);
+                                let head = ((bottom - top) * 0.45).min((x1 - x0) * 0.5);
+                                let (tip, back) = if points_right {
+                                    (x1, x1 - head)
+                                } else {
+                                    (x0, x0 + head)
+                                };
+                                let mut path = PathBuilder::stroke(px(stroke_w));
+                                path.move_to(point(px(x0), px(mid_y)));
+                                path.line_to(point(px(x1), px(mid_y)));
+                                path.move_to(point(px(back), px(mid_y - head * 0.75)));
+                                path.line_to(point(px(tip), px(mid_y)));
+                                path.line_to(point(px(back), px(mid_y + head * 0.75)));
                                 if let Ok(built) = path.build() {
                                     window.paint_path(built, ink);
                                 }
@@ -2068,7 +2615,7 @@ fn render_accent(
     let mark_mb = if base_is_empty {
         -2.0
     } else {
-        -style.base_px * 0.25
+        -style.base_px * 0.34
     };
 
     div()
@@ -2129,19 +2676,9 @@ fn render_enclosure(
             if let Some(lbl) = label {
                 col = col.child(render_node(lbl, label_style, &label_path, ctx));
             }
-            col.child(
-                div()
-                    .w_full()
-                    .h(px(4.0))
-                    .border_t_2()
-                    .border_l_2()
-                    .border_r_2()
-                    .border_color(style.ink)
-                    .rounded_t(px(4.0))
-                    .mb(px(2.0)),
-            )
-            .child(body_el)
-            .into_any_element()
+            col.child(horizontal_brace_el(style, true))
+                .child(body_el)
+                .into_any_element()
         }
         EnclosureKind::Underbrace => {
             let mut col = div()
@@ -2150,17 +2687,7 @@ fn render_enclosure(
                 .items_center()
                 .mx(px(3.0))
                 .child(body_el)
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(4.0))
-                        .border_b_2()
-                        .border_l_2()
-                        .border_r_2()
-                        .border_color(style.ink)
-                        .rounded_b(px(4.0))
-                        .mt(px(2.0)),
-                );
+                .child(horizontal_brace_el(style, false));
             if let Some(lbl) = label {
                 col = col.child(render_node(lbl, label_style, &label_path, ctx));
             }
@@ -2255,7 +2782,7 @@ fn render_labeled_arrow(
     let above_path = child_path(path, PathStep::ArrowAbove);
     let below_path = child_path(path, PathStep::ArrowBelow);
     let ink = style.ink;
-    let stroke_w = (style.base_px * 0.062).clamp(1.2, 2.2);
+    let stroke_w = rule_px(style);
     let min_arrow_w = (style.base_px * 1.55).max(28.0);
     let arrow_h = (style.base_px * 0.56).max(12.0);
     let is_double = matches!(arrow, "⇒" | "⇐" | "⇔");
@@ -2326,12 +2853,12 @@ fn render_labeled_arrow(
         .child(arrow_track);
 
     if let Some(low) = below {
-        col = col.child(
-            div()
-                .px(px(6.0))
-                .mt(px(1.0))
-                .child(render_node(low, sub_style, &below_path, ctx)),
-        );
+        col = col.child(div().px(px(6.0)).mt(px(1.0)).child(render_node(
+            low,
+            sub_style,
+            &below_path,
+            ctx,
+        )));
     }
 
     col.into_any_element()
@@ -2349,7 +2876,7 @@ fn render_bevelled_fraction(
     let den_path = child_path(path, PathStep::BevelDen);
     let slash_w = (style.base_px * 0.44).max(9.0);
     let slash_h = (style.base_px * 1.18).max(20.0);
-    let stroke_w = (style.base_px * 0.068).clamp(1.2, 2.4);
+    let stroke_w = rule_px(style);
     let ink = style.ink;
 
     let slash = div()
@@ -2400,7 +2927,8 @@ fn render_bevelled_fraction(
 
 /// Lightweight visual renderer for `\ce{...}` chemistry formulas.
 fn render_chemistry(expr: &str, style: MathRenderStyle) -> AnyElement {
-    let mut row = div().flex().flex_row().items_center().flex_wrap();
+    // One line like every other formula: wrapping split `2NH₃` across lines in narrow boxes.
+    let mut row = div().flex().flex_row().items_center().flex_shrink_0();
     let chars: Vec<char> = expr.chars().collect();
     let mut idx = 0usize;
 
@@ -2411,6 +2939,11 @@ fn render_chemistry(expr: &str, style: MathRenderStyle) -> AnyElement {
             continue;
         }
         if let Some((el, next_idx)) = try_render_chem_arrow(expr, &chars, idx, style) {
+            row = row.child(el);
+            idx = next_idx;
+            continue;
+        }
+        if let Some((el, next_idx)) = try_render_chem_latex(&chars, idx, style) {
             row = row.child(el);
             idx = next_idx;
             continue;
@@ -2438,6 +2971,50 @@ fn render_chemistry(expr: &str, style: MathRenderStyle) -> AnyElement {
     row.into_any_element()
 }
 
+/// A LaTeX command inside `\ce{…}` (e.g. the `\frac{3n+1}{2}` stoichiometric coefficient)
+/// is typeset by the math renderer instead of being printed character by character.
+fn try_render_chem_latex(
+    chars: &[char],
+    idx: usize,
+    style: MathRenderStyle,
+) -> Option<(AnyElement, usize)> {
+    if chars.get(idx) != Some(&'\\') {
+        return None;
+    }
+    let name_end = idx
+        + 1
+        + chars[idx + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .count();
+    if name_end == idx + 1 {
+        return None;
+    }
+    // Swallow the command's brace groups so `\frac{a}{b}` parses as a whole.
+    let mut end = name_end;
+    while chars.get(end) == Some(&'{') {
+        let mut depth = 0usize;
+        let mut close = None;
+        for (off, c) in chars[end..].iter().enumerate() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(end + off);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        end = close? + 1;
+    }
+    let src: String = chars[idx..end].iter().collect();
+    let ast = openmath_adapter_omml::parse_latex_ast(&src).ok()?;
+    Some((render_math_ast(&ast, style), end))
+}
+
 fn try_render_chem_arrow(
     expr: &str,
     chars: &[char],
@@ -2445,34 +3022,34 @@ fn try_render_chem_arrow(
     style: MathRenderStyle,
 ) -> Option<(AnyElement, usize)> {
     let rest = &expr[char_byte_offset(chars, idx)..];
-    if rest.starts_with("<=>") {
-        return Some((chem_arrow_el("⇌", None, style), idx + 3));
+    // Longest spelling first, so `<=>` is not read as `<-`.
+    let (arrow, len) = [("<=>", "⇌"), ("<->", "↔"), ("->", "→"), ("<-", "←")]
+        .into_iter()
+        .find(|(pat, _)| rest.starts_with(pat))
+        .map(|(pat, glyph)| (glyph, pat.len()))?;
+    // Any arrow may carry reaction conditions: `->[t^\circ]`, `<=>[t^\circ, p, xt]`, and a
+    // second bracket goes under the arrow (`->[\text{men}][30-35^\circ C]`).
+    let mut next = idx + len;
+    let mut conds: Vec<String> = Vec::new();
+    while conds.len() < 2 && chars.get(next) == Some(&'[') {
+        let start = next + 1;
+        let Some(end_rel) = chars[start..].iter().position(|c| *c == ']') else {
+            break;
+        };
+        let raw_cond: String = chars[start..start + end_rel].iter().collect();
+        conds.push(
+            raw_cond
+                .replace("\\text{", "")
+                .replace('}', "")
+                .replace("^\\circ", "°")
+                .replace("^{o}", "°")
+                .replace("^o", "°"),
+        );
+        next = start + end_rel + 1;
     }
-    if rest.starts_with("<->") {
-        return Some((chem_arrow_el("↔", None, style), idx + 3));
-    }
-    if rest.starts_with("->") {
-        let mut next = idx + 2;
-        let mut cond = None;
-        if next < chars.len() && chars[next] == '[' {
-            let start = next + 1;
-            if let Some(end_rel) = chars[start..].iter().position(|c| *c == ']') {
-                let raw_cond: String = chars[start..start + end_rel].iter().collect();
-                cond = Some(
-                    raw_cond
-                        .replace("\\text{", "")
-                        .replace('}', "")
-                        .replace("^\\circ", "°"),
-                );
-                next = start + end_rel + 1;
-            }
-        }
-        return Some((chem_arrow_el("→", cond, style), next));
-    }
-    if rest.starts_with("<-") {
-        return Some((chem_arrow_el("←", None, style), idx + 2));
-    }
-    None
+    let mut conds = conds.into_iter();
+    let (above, below) = (conds.next(), conds.next());
+    Some((chem_arrow_el(arrow, above, below, style), next))
 }
 
 fn try_render_chem_special(
@@ -2500,6 +3077,21 @@ fn try_render_chem_special(
                 .text_size(px(style.base_px))
                 .text_color(style.ink)
                 .child("↑")
+                .into_any_element(),
+            idx + 1,
+        ));
+    }
+
+    // A trailing `+` glued to a species is its charge (`H+`, `NH4+`), not a plus sign.
+    let glued = idx > 0 && (chars[idx - 1].is_ascii_alphanumeric() || chars[idx - 1] == ')');
+    let ends_species = chars.get(idx + 1).is_none_or(|c| c.is_whitespace());
+    if ch == '+' && glued && ends_species {
+        return Some((
+            div()
+                .text_size(px((style.base_px * 0.68).max(9.0)))
+                .text_color(style.ink)
+                .mb(px(style.base_px * 0.38))
+                .child("+")
                 .into_any_element(),
             idx + 1,
         ));
@@ -2535,7 +3127,10 @@ fn try_render_chem_script(
         let is_sup = ch == '^';
         let start = idx + 2;
         if let Some(end_rel) = chars[start..].iter().position(|c| *c == '}') {
-            let text: String = chars[start..start + end_rel].iter().collect();
+            let text: String = chars[start..start + end_rel]
+                .iter()
+                .map(|c| if *c == '-' { '−' } else { *c })
+                .collect();
             let mut el = div().text_size(px(script_px)).text_color(style.ink);
             if is_sup {
                 el = el.mb(px(style.base_px * 0.38));
@@ -2543,6 +3138,33 @@ fn try_render_chem_script(
                 el = el.mt(px(style.base_px * 0.34));
             }
             return Some((el.child(text).into_any_element(), start + end_rel + 1));
+        }
+    }
+
+    // Unbraced mhchem charge: `SO4^2-`, `Fe^3+`, `Cl^-` -> superscript "2−", "3+", "−".
+    if ch == '^' && idx > 0 && !chars[idx - 1].is_whitespace() {
+        let start = idx + 1;
+        let mut end = start;
+        while end < chars.len() && chars[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end < chars.len() && matches!(chars[end], '+' | '-') {
+            end += 1;
+        }
+        if end > start {
+            let charge: String = chars[start..end]
+                .iter()
+                .map(|c| if *c == '-' { '−' } else { *c })
+                .collect();
+            return Some((
+                div()
+                    .text_size(px(script_px))
+                    .text_color(style.ink)
+                    .mb(px(style.base_px * 0.38))
+                    .child(charge)
+                    .into_any_element(),
+                end,
+            ));
         }
     }
 
@@ -2575,7 +3197,7 @@ fn try_render_chem_script(
                 .text_size(px(script_px))
                 .text_color(style.ink)
                 .mb(px(style.base_px * 0.38))
-                .child(ch.to_string())
+                .child(if ch == '-' { "−" } else { "+" })
                 .into_any_element(),
             idx + 1,
         ));
@@ -2584,46 +3206,181 @@ fn try_render_chem_script(
     None
 }
 
-fn chem_arrow_el(arrow: &str, cond: Option<String>, style: MathRenderStyle) -> AnyElement {
+fn chem_arrow_el(
+    arrow: &str,
+    above: Option<String>,
+    below: Option<String>,
+    style: MathRenderStyle,
+) -> AnyElement {
+    let above = above.filter(|s| !s.trim().is_empty());
+    let below = below.filter(|s| !s.trim().is_empty());
+    let cond_el = |text: &str, color: Hsla| {
+        div()
+            .text_size(px((style.base_px * 0.65).max(9.0)))
+            .text_color(color)
+            .line_height(relative(1.0))
+            .child(text.to_string())
+    };
+    let hidden = style.ink.opacity(0.0);
     let mut col = div().flex().flex_col().items_center().mx(px(6.0));
-    if let Some(c) = cond.filter(|s| !s.trim().is_empty()) {
-        col = col.child(
-            div()
-                .text_size(px((style.base_px * 0.65).max(9.0)))
-                .text_color(style.muted_ink)
-                .mb(px(-3.0))
-                .child(c),
-        );
+    // Each side shows its own condition, or an invisible copy of the other one, so the arrow
+    // stays on the formula's center line whichever labels are present.
+    match (above.as_deref(), below.as_deref()) {
+        (Some(a), _) => col = col.child(cond_el(a, style.muted_ink)),
+        (None, Some(b)) => col = col.child(cond_el(b, hidden)),
+        (None, None) => {}
     }
-    col.child(
+    col = col.child(
         div()
             .text_size(px(style.base_px * 1.1))
             .text_color(style.ink)
+            .line_height(relative(1.0))
             .child(arrow.to_string()),
-    )
-    .into_any_element()
+    );
+    match (below.as_deref(), above.as_deref()) {
+        (Some(b), _) => col = col.child(cond_el(b, style.muted_ink)),
+        (None, Some(a)) => col = col.child(cond_el(a, hidden)),
+        (None, None) => {}
+    }
+    col.into_any_element()
 }
 
 fn char_byte_offset(chars: &[char], char_idx: usize) -> usize {
     chars.iter().take(char_idx).map(|c| c.len_utf8()).sum()
 }
 
+/// Rough rendered width of `node` in em, used to shrink a formula so it fits a fixed-width
+/// box (compact canvas, 84px library thumbnails) instead of being clipped. Errs a little wide.
+pub(crate) fn approx_width_em(node: &MathNode) -> f32 {
+    const SCRIPT: f32 = 0.7;
+    let opt = |n: Option<&MathNode>| n.map_or(0.0, approx_width_em);
+    #[allow(clippy::cast_precision_loss)]
+    let chars = |s: &str| s.chars().count() as f32;
+    match node {
+        MathNode::Row(items) => items.iter().map(approx_width_em).sum(),
+        MathNode::Identifier(t) | MathNode::Number(t) => chars(t) * 0.55,
+        MathNode::Text { content, .. } => chars(content) * 0.5,
+        // Spaced `+` and wide arrows make mhchem runs wider per source char than plain text.
+        MathNode::Chemistry(src) => chars(src) * 0.72,
+        MathNode::Operator(op) => match op.as_str() {
+            "(" | ")" | "[" | "]" | "," | ";" | "!" | "'" => 0.35,
+            // Binary/relation glyphs carry ~0.22em of margin on each side (`render_operator_spaced`).
+            "+" | "-" | "−" | "=" | "±" | "∓" | "×" | "÷" | "<" | ">" | "≤" | "≥" | "≠" | "≈"
+            | "→" | "⇌" | "⇒" | "⇔" => 1.3,
+            _ => 1.0,
+        },
+        MathNode::Fraction {
+            numerator,
+            denominator,
+            ..
+        } => approx_width_em(numerator).max(approx_width_em(denominator)) * 0.85 + 0.4,
+        MathNode::RedoxMark(_) | MathNode::RedoxLink { .. } => 0.0,
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => (approx_width_em(numerator) + approx_width_em(denominator)) * SCRIPT + 0.5,
+        MathNode::Radical { index, radicand } => {
+            approx_width_em(radicand) + 0.9 + opt(index.as_deref()) * 0.5
+        }
+        MathNode::Script {
+            base,
+            subscript,
+            superscript,
+        } => {
+            approx_width_em(base)
+                + opt(subscript.as_deref()).max(opt(superscript.as_deref())) * SCRIPT
+                + 0.1
+        }
+        MathNode::Nary {
+            lower, upper, body, ..
+        } => {
+            1.3 + opt(lower.as_deref()).max(opt(upper.as_deref())) * SCRIPT * 0.6
+                + approx_width_em(body)
+        }
+        MathNode::Matrix { rows, .. } | MathNode::AlignedArray { rows, .. } => {
+            let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+            let widths: f32 = (0..cols)
+                .map(|c| {
+                    rows.iter()
+                        .filter_map(|r| r.get(c))
+                        .map(approx_width_em)
+                        .fold(0.0, f32::max)
+                })
+                .sum();
+            #[allow(clippy::cast_precision_loss)]
+            let gaps = cols.saturating_sub(1) as f32 * 1.1;
+            widths + gaps + 1.4
+        }
+        MathNode::Delimiter { body, .. } => approx_width_em(body) + 0.9,
+        MathNode::Accent { base, .. } | MathNode::Colored { body: base, .. } => {
+            approx_width_em(base)
+        }
+        MathNode::Enclosure { body, label, .. } => {
+            approx_width_em(body).max(opt(label.as_deref()) * SCRIPT) + 0.5
+        }
+        MathNode::Stacked {
+            base, annotation, ..
+        } => approx_width_em(base).max(approx_width_em(annotation) * SCRIPT),
+        MathNode::LabeledArrow { above, below, .. } => {
+            (approx_width_em(above).max(opt(below.as_deref())) * SCRIPT).max(1.5) + 0.6
+        }
+    }
+}
+
+/// Font size that makes `node` fit `available_px`, never larger than `max_px` nor below `min_px`.
+pub(crate) fn fit_font_px(node: &MathNode, available_px: f32, max_px: f32, min_px: f32) -> f32 {
+    // The estimate runs ~20% narrow for math fonts (wide italic glyphs, script padding).
+    let em = approx_width_em(node).max(0.5) * 1.25;
+    (available_px / em).clamp(min_px, max_px)
+}
+
 fn needs_gap_between(prev: &MathNode, next: &MathNode) -> bool {
-    if matches!(prev, MathNode::Operator(op) if matches!(op.as_str(), "(" | "[" | "{"))
-        || matches!(
-            next,
-            MathNode::Operator(op) if matches!(op.as_str(), ")" | "]" | "}" | "," | ";" | ":" | "!" | "°")
-        )
-    {
+    // Operators carry their own TeX spacing, and letters set side by side (`4ac`, `dx`) touch,
+    // as in TeX and Word. Only a fraction or a large operator next to an ordinary atom gets a
+    // thin space, which keeps `\frac{a}{b}x` and `\sum x` from colliding.
+    if matches!(prev, MathNode::Operator(_)) || matches!(next, MathNode::Operator(_)) {
         return false;
     }
-    matches!(
-        prev,
-        MathNode::Text { .. } | MathNode::Fraction { .. } | MathNode::Nary { .. }
-    ) || matches!(
-        next,
-        MathNode::Text { .. } | MathNode::Fraction { .. } | MathNode::Nary { .. }
-    )
+    let roomy = |n: &MathNode| matches!(n, MathNode::Fraction { .. } | MathNode::Nary { .. });
+    // TeX treats `\sin` as an operator atom: a thin space before an argument (`\sin x`,
+    // `\log_2 x`) and after an ordinary atom (`A\cos`), but none before a bracket (`\sin(x)`).
+    if is_function_atom(prev) {
+        return !matches!(next, MathNode::Delimiter { .. });
+    }
+    roomy(prev) || roomy(next) || is_function_atom(next)
+}
+
+fn is_function_atom(node: &MathNode) -> bool {
+    match node {
+        MathNode::Text {
+            content,
+            style: TextStyle::Normal,
+        } => matches!(
+            content.as_str(),
+            "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan"
+                | "sinh" | "cosh" | "tanh" | "ln" | "log" | "exp" | "lim" | "limsup" | "liminf"
+                | "max" | "min" | "sup" | "inf" | "det" | "gcd" | "argmax" | "argmin"
+        ),
+        MathNode::Script { base, .. } => is_function_atom(base),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod math_alphanumeric_tests {
+    use super::math_alphanumeric;
+
+    #[test]
+    fn maps_to_unicode_math_letters() {
+        assert_eq!(math_alphanumeric('x', false, true), '𝑥');
+        assert_eq!(math_alphanumeric('h', false, true), 'ℎ');
+        assert_eq!(math_alphanumeric('M', true, false), '𝐌');
+        assert_eq!(math_alphanumeric('λ', false, true), '𝜆');
+        assert_eq!(math_alphanumeric('2', true, false), '𝟐');
+        // Upright capital Greek in italic, untouched symbols.
+        assert_eq!(math_alphanumeric('Δ', false, true), 'Δ');
+        assert_eq!(math_alphanumeric('+', true, true), '+');
+    }
 }
 
 #[cfg(test)]
@@ -2648,7 +3405,13 @@ mod tests {
         ];
         assert_eq!(
             immediate_compound_scope(&nested),
-            Some(&[PathStep::RowChild(0), PathStep::FracNum, PathStep::RowChild(1)][..])
+            Some(
+                &[
+                    PathStep::RowChild(0),
+                    PathStep::FracNum,
+                    PathStep::RowChild(1)
+                ][..]
+            )
         );
     }
 

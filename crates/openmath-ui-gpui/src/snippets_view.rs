@@ -20,7 +20,7 @@ use openmath_domain::{HistoryEntry, MathNode, OfficeTarget, Snippet};
 
 use crate::design::{Design, MATH_FONT, MONO_FONT};
 use crate::i18n::{Messages, fmt, tr};
-use crate::math_render::{MathRenderStyle, render_math_ast};
+use crate::math_render::{MathRenderStyle, fit_font_px, render_math_ast};
 use crate::palette_view::{RibbonTab, ensure_preset_preview_cache};
 use crate::preview_view::WorkspaceChromeSnapshot;
 use crate::text_util::truncate_chars;
@@ -98,6 +98,17 @@ impl SidebarPreviews {
     }
 
     fn render(&mut self, latex: &str, services: &AppServices, design: Design) -> AnyElement {
+        self.render_sized(latex, services, design, None)
+    }
+
+    /// Like `render`, but shrinks the formula to fit `fit_px` when given (library cards).
+    fn render_sized(
+        &mut self,
+        latex: &str,
+        services: &AppServices,
+        design: Design,
+        fit_px: Option<f32>,
+    ) -> AnyElement {
         if !self.formulas.contains_key(latex) {
             let ast = services
                 .build_live_preview(latex)
@@ -107,7 +118,10 @@ impl SidebarPreviews {
         }
 
         let preview = match self.formulas.get(latex).and_then(Option::as_ref) {
-            Some(ast) => render_math_ast(ast, MathRenderStyle::new(design, 17.0, MATH_FONT)),
+            Some(ast) => {
+                let font_px = fit_px.map_or(17.0, |w| fit_font_px(ast, w, 15.0, 9.5));
+                render_math_ast(ast, MathRenderStyle::new(design, font_px, MATH_FONT))
+            }
             None => div()
                 .font_family(MONO_FONT)
                 .text_size(px(12.0))
@@ -118,8 +132,13 @@ impl SidebarPreviews {
         div()
             .w_full()
             .min_w_0()
+            // Clips long formulas horizontally; the vertical padding leaves room for glyph ink
+            // (integral tails, radical hooks) that overshoots its layout box.
             .overflow_hidden()
+            .py(px(3.0))
             .font_family(MATH_FONT)
+            .flex()
+            .when(fit_px.is_some(), |el| el.justify_center())
             .child(preview)
             .into_any_element()
     }
@@ -255,18 +274,32 @@ pub(crate) fn render_sidebar_panel<T: Render>(
                             .into_any_element()
                     }
                 } else {
+                    // Two-column grid of formula cards (AxMath-style gallery).
                     sidebar_list("snippets-scroll")
-                        .children(matches.into_iter().map(|snippet| {
-                            render_snippet_row(
-                                snippet,
-                                selected_id == Some(snippet.id.as_str()),
-                                &selected_snippet,
-                                previews.render(&snippet.latex, services, design),
-                                handlers,
-                                design,
-                                cx,
-                            )
-                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap(px(6.0))
+                                .children(matches.into_iter().map(|snippet| {
+                                    render_snippet_row(
+                                        snippet,
+                                        selected_id == Some(snippet.id.as_str()),
+                                        &selected_snippet,
+                                        previews.render_sized(
+                                            &snippet.latex,
+                                            services,
+                                            design,
+                                            Some(CARD_FORMULA_PX),
+                                        ),
+                                        handlers,
+                                        design,
+                                        cx,
+                                    )
+                                })),
+                        )
                         .into_any_element()
                 };
                 v_flex()
@@ -621,15 +654,7 @@ fn search_input(
                 )
                 .cleanable(true),
         )
-        .child(
-            div()
-                .absolute()
-                .left(px(4.0))
-                .right(px(4.0))
-                .bottom_0()
-                .h(px(1.0))
-                .bg(design.text3),
-        )
+
 }
 
 fn render_save_control<T: Render>(
@@ -1083,6 +1108,10 @@ fn render_history_row<T: Render>(
         )
 }
 
+/// Width a library card gives its formula preview, in pixels.
+const CARD_FORMULA_PX: f32 = 128.0;
+
+#[allow(clippy::too_many_arguments)]
 fn render_snippet_row<T: Render>(
     snippet: &Snippet,
     selected: bool,
@@ -1109,55 +1138,52 @@ fn render_snippet_row<T: Render>(
 
     v_flex()
         .id(format!("snippet-{}", snippet.id))
-        .flex_shrink_0()
-        .w_full()
+        // Two cards per row: each takes at least 40% and they share what is left.
+        .flex_basis(gpui_kit::relative(0.4))
+        .flex_grow(1.0)
         .min_w_0()
         .overflow_hidden()
         .rounded(px(6.0))
-        .gap(px(if selected { 4.0 } else { 2.0 }))
-        .py(px(8.0))
-        .pl(px(10.0))
-        .pr(px(8.0))
+        .border_1()
+        .border_color(if selected { design.accent } else { design.stroke })
+        .bg(design.surface)
         .cursor_pointer()
-        .when(selected, |row| {
-            row.bg(design.accent_soft).when(design.is_hc, |r| {
-                r.border_1().border_color(design.accent_line)
-            })
-        })
-        .when(!selected && design.is_hc, |row| {
-            row.border_1().border_color(design.bg)
-        })
-        .hover(move |row| {
-            let hovered = row.bg(if selected {
-                design.accent_soft
-            } else {
-                design.hover
-            });
-            if design.is_hc {
-                hovered.border_color(design.hover_border())
-            } else {
-                hovered
-            }
-        })
+        .hover(move |card| card.border_color(design.accent_line))
         .on_click(cx.listener(move |this, _, window, cx| {
             selection.replace(Some(id_to_load.clone()));
             load(this, &latex_to_load, window, cx);
         }))
         .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .h(px(54.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(preview),
+        )
+        .child(
             h_flex()
                 .w_full()
                 .min_w_0()
+                .h(px(24.0))
+                .px(px(6.0))
+                .gap(px(4.0))
                 .items_center()
-                .gap(px(6.0))
+                .border_t_1()
+                .border_color(design.stroke)
+                .bg(design.surface)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0))
-                        .line_height(px(if selected { 24.0 } else { 20.0 }))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(design.text)
+                        .text_size(px(11.0))
+                        .text_color(if selected { design.accent_text } else { design.text2 })
+                        .when(selected, |t| t.font_weight(FontWeight::SEMIBOLD))
                         .child(snippet.title.clone()),
                 )
                 .when(selected, |row| {
@@ -1165,17 +1191,15 @@ fn render_snippet_row<T: Render>(
                         Button::new(format!("snippet-use-{}", snippet.id))
                             .primary()
                             .flex_shrink_0()
-                            .with_size(px(24.0))
-                            .h(px(24.0))
-                            .px(px(8.0))
-                            .rounded(px(4.0))
+                            .h(px(18.0))
+                            .px(px(6.0))
+                            .rounded(px(3.0))
                             .bg(design.accent)
                             .text_color(design.on_accent)
-                            .text_size(px(12.0))
                             .accessibility_label(use_aria.clone())
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(m.common.use_btn.as_str()),
                             )
@@ -1190,7 +1214,7 @@ fn render_snippet_row<T: Render>(
                             format!("snippet-delete-{}", snippet.id),
                             include_bytes!("snippets_view/icons/delete.svg"),
                             m.snippets.delete_template.as_str(),
-                            24.0,
+                            18.0,
                             design,
                             cx,
                         )
@@ -1201,14 +1225,6 @@ fn render_snippet_row<T: Render>(
                         })),
                     )
                 }),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
-                .mt(px(2.0))
-                .child(preview),
         )
 }
 

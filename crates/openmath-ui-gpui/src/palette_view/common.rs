@@ -9,8 +9,9 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, transparent_black,
 };
 
-use crate::design::{Design, MATH_FONT};
+use crate::design::{Design, MATH_FONT, MATH_FONT_STIX_MATH, UI_FONT};
 use crate::i18n::{Messages, fmt};
+use crate::math_render::{MathRenderStyle, render_math_ast};
 
 pub(super) type InsertFn = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 pub(super) type ClickFn = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -26,6 +27,7 @@ pub(super) struct PresetActions {
 pub(super) struct ToolsActions {
     pub(super) open_variation_table: ClickFn,
     pub(super) open_sign_table: ClickFn,
+    pub(super) open_circuit: ClickFn,
     pub(super) open_ocr_image: ClickFn,
     pub(super) open_ocr_handwriting: ClickFn,
     pub(super) open_batch_convert: ClickFn,
@@ -84,13 +86,7 @@ pub(super) fn ribbon_group(
         .gap(px(4.0))
         .px(px(if compact_px { 6.0 } else { 10.0 }))
         .py(px(2.0))
-        .child(
-            h_flex()
-                .flex_1()
-                .items_center()
-                .gap(px(2.0))
-                .child(content),
-        )
+        .child(h_flex().flex_1().items_center().gap(px(2.0)).child(content))
         .child(
             div()
                 .text_size(px(11.0))
@@ -122,8 +118,11 @@ pub(super) fn large_struct_btn(
         .h(px(62.0))
         .flex_shrink_0()
         .items_center()
-        .justify_center()
-        .gap(px(4.0))
+        // Top-anchored with a fixed two-line caption slot: centring let a wrapped caption
+        // ("Phân số chéo") push its icon up, so a row of buttons had ragged icons and labels.
+        .justify_start()
+        .pt(px(2.0))
+        .gap(px(2.0))
         .rounded(px(4.0))
         .border_1()
         .border_color(transparent_black())
@@ -133,7 +132,9 @@ pub(super) fn large_struct_btn(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(
             div()
-                .h(px(30.0))
+                // Caption shrinks to 11px so the icon gets 32px: at 30px with 12px captions the
+                // typeset icons read too small next to their labels.
+                .h(px(32.0))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -145,9 +146,10 @@ pub(super) fn large_struct_btn(
         .child(
             div()
                 .w_full()
+                .h(px(26.0))
                 .text_center()
-                .text_size(px(12.0))
-                .line_height(px(14.0))
+                .text_size(px(11.0))
+                .line_height(px(13.0))
                 .text_color(design.text)
                 .child(label),
         )
@@ -177,7 +179,9 @@ pub(super) fn sym_btn(
         .justify_center()
         .rounded(px(4.0))
         .cursor_pointer()
-        .font_family(MATH_FONT)
+        // STIX Two Math covers every operator/relation glyph; the text face lacks many (≅ ∝ ≙ ∡)
+        // and the system fallback drew them visibly smaller than their neighbours.
+        .font_family(MATH_FONT_STIX_MATH)
         .text_size(px(16.0))
         .line_height(px(16.0))
         .text_color(design.text)
@@ -273,32 +277,58 @@ pub(super) fn stacked_row_btn(
         .into_any_element()
 }
 
-/// 8x10 dashed placeholder box used inside visual ribbon icons.
-#[allow(dead_code)]
-pub(super) fn dashed_slot(design: Design) -> AnyElement {
+thread_local! {
+    /// Parsed ribbon icon templates; the ribbon re-renders every frame, the LaTeX never changes.
+    static ICON_ASTS: std::cell::RefCell<std::collections::HashMap<&'static str, Option<openmath_domain::MathNode>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Ribbon icon typeset from `latex` by the 2D formula renderer (empty `{}` become hollow
+/// slots), with letters in the UI sans for a cleaner look and ∫ ∑ kept in STIX Two Math.
+pub(super) fn math_icon(latex: &'static str, design: Design, base_px: f32) -> AnyElement {
+    let ast = ICON_ASTS.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(latex)
+            .or_insert_with(|| openmath_adapter_omml::parse_latex_ast(latex).ok())
+            .clone()
+    });
+    match ast {
+        Some(ast) => render_math_ast(
+            &ast,
+            MathRenderStyle::new(design, base_px, MATH_FONT_STIX_MATH).for_icon(UI_FONT),
+        ),
+        None => div().child(latex).into_any_element(),
+    }
+}
+
+/// Hollow light-grey box standing for an empty slot in a ribbon icon. A dashed outline broke
+/// into loose dots at these sizes, and a filled block read as a heavy dark square.
+fn slot_block(design: Design, w: f32, h: f32) -> AnyElement {
+    let ink: gpui_kit::Hsla = design.text2.into();
     div()
-        .w(px(8.0))
-        .h(px(10.0))
+        .w(px(w))
+        .h(px(h))
         .flex_shrink_0()
+        .rounded(px(1.5))
         .border_1()
-        .border_dashed()
-        .border_color(design.text2)
-        .rounded(px(1.0))
+        .border_color(gpui_kit::Hsla {
+            a: ink.a * 0.6,
+            ..ink
+        })
         .into_any_element()
 }
 
-/// 5x6 compact dashed placeholder box used for scripts, limits, and bracket previews.
+/// 8x10 placeholder slot used inside visual ribbon icons.
+#[allow(dead_code)]
+pub(super) fn dashed_slot(design: Design) -> AnyElement {
+    slot_block(design, 8.0, 10.0)
+}
+
+/// 5x6 compact placeholder slot used for scripts, limits, and bracket previews.
 #[allow(dead_code)]
 pub(super) fn dashed_slot_sm(design: Design) -> AnyElement {
-    div()
-        .w(px(5.0))
-        .h(px(6.0))
-        .flex_shrink_0()
-        .border_1()
-        .border_dashed()
-        .border_color(design.text2)
-        .rounded(px(1.0))
-        .into_any_element()
+    slot_block(design, 5.0, 6.0)
 }
 
 /// Lays out row-major `items` into `cols` aligned columns (2-row convenience alias).
@@ -427,8 +457,7 @@ fn is_italic_math_glyph(display: &str) -> bool {
     if chars.next().is_some() {
         return false;
     }
-    ('\u{03B1}'..='\u{03C9}').contains(&ch)
-        || matches!(ch, 'ϵ' | 'ϑ' | 'ϰ' | 'ϖ' | 'ϱ' | 'ϕ')
+    ('\u{03B1}'..='\u{03C9}').contains(&ch) || matches!(ch, 'ϵ' | 'ϑ' | 'ϰ' | 'ϖ' | 'ϱ' | 'ϕ')
 }
 
 fn resolve_recent_entries(
@@ -512,8 +541,11 @@ pub(super) fn render_graph_group(
         .h(px(62.0))
         .flex_shrink_0()
         .items_center()
-        .justify_center()
-        .gap(px(4.0))
+        // Top-anchored with a fixed two-line caption slot: centring let a wrapped caption
+        // ("Phân số chéo") push its icon up, so a row of buttons had ragged icons and labels.
+        .justify_start()
+        .pt(px(2.0))
+        .gap(px(2.0))
         .rounded(px(4.0))
         .border_1()
         .cursor_pointer()
@@ -538,7 +570,7 @@ pub(super) fn render_graph_group(
     let button = styled
         .child(
             Icon::new(IconName::ChartSpline)
-                .with_size(px(28.0))
+                .with_size(px(22.0))
                 .text_color(icon_color),
         )
         .child(
@@ -566,7 +598,10 @@ pub(super) fn render_recent_group(
         .enumerate()
         .map(|(index, entry)| {
             let content = if entry.italic {
-                div().italic().child(entry.display.clone()).into_any_element()
+                div()
+                    .italic()
+                    .child(entry.display.clone())
+                    .into_any_element()
             } else {
                 div().child(entry.display.clone()).into_any_element()
             };
@@ -629,9 +664,6 @@ mod tests {
         assert_eq!(entries[1].display, "θ");
         assert_eq!(entries[1].tooltip, "theta");
         assert!(entries[1].italic);
-        assert_eq!(
-            entries.iter().filter(|e| e.display == "θ").count(),
-            1
-        );
+        assert_eq!(entries.iter().filter(|e| e.display == "θ").count(), 1);
     }
 }

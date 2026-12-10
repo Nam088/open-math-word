@@ -5,7 +5,7 @@ use crate::design::{Design, MATH_FONT};
 use crate::i18n::Messages;
 
 use super::common::{
-    InsertFn, dashed_slot, dashed_slot_sm, grid_2_rows, insert_cb, large_struct_btn, rb_btn,
+    InsertFn, dashed_slot_sm, grid_2_rows, insert_cb, large_struct_btn, math_icon, rb_btn,
     ribbon_divider, ribbon_group, stacked_row_btn,
 };
 
@@ -111,31 +111,8 @@ fn render_auto_scale_group(
     design: Design,
     m: &'static Messages,
 ) -> AnyElement {
-    let preview = h_flex()
-        .items_center()
-        .gap(px(1.0))
-        .child(
-            div()
-                .text_size(px(30.0))
-                .line_height(px(30.0))
-                .text_color(design.text)
-                .child("("),
-        )
-        .child(
-            v_flex()
-                .items_center()
-                .gap(px(2.0))
-                .child(dashed_slot(design))
-                .child(div().w(px(14.0)).h(px(1.2)).bg(design.text))
-                .child(dashed_slot(design)),
-        )
-        .child(
-            div()
-                .text_size(px(30.0))
-                .line_height(px(30.0))
-                .text_color(design.text)
-                .child(")"),
-        );
+    // Typeset by the formula renderer, so the brackets stretch exactly as on the canvas.
+    let preview = math_icon(r"\left(\frac{}{}\right)", design, 15.0);
 
     let button = large_struct_btn(
         "delim-auto-scale",
@@ -149,17 +126,13 @@ fn render_auto_scale_group(
     ribbon_group(design, m.ribbon.grp_auto_scale.as_str(), false, button)
 }
 
-fn render_pairs_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_pairs_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     let items: Vec<AnyElement> = DELIMITER_PAIRS
         .iter()
         .map(|pair| {
             let preview = h_flex()
                 .items_center()
-                .gap(px(1.0))
+                .gap(px(4.0))
                 .text_size(px(15.0))
                 .line_height(px(16.0))
                 .child(pair.open)
@@ -198,6 +171,7 @@ fn render_one_sided_group(
         .text_size(px(14.0))
         .line_height(px(16.0))
         .text_color(design.text)
+        .gap(px(2.0))
         .child(dashed_slot_sm(design))
         .child("|")
         .child(
@@ -217,6 +191,7 @@ fn render_one_sided_group(
         .text_size(px(14.0))
         .line_height(px(16.0))
         .text_color(design.text)
+        .gap(px(2.5))
         .child("{")
         .child(dashed_slot_sm(design));
 
@@ -228,6 +203,7 @@ fn render_one_sided_group(
         .text_size(px(14.0))
         .line_height(px(16.0))
         .text_color(design.text)
+        .gap(px(2.5))
         .child(dashed_slot_sm(design))
         .child("}");
 

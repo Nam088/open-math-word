@@ -52,6 +52,8 @@ fn write_node(w: &mut Writer<Cursor<Vec<u8>>>, node: &MathNode) -> Result<(), Ap
             write_node(w, denominator)?;
             write_end(w, "mfrac")
         }
+        // MathML has no connector between atoms: the anchors vanish and the bracket is dropped.
+        MathNode::RedoxMark(_) | MathNode::RedoxLink { .. } => Ok(()),
         MathNode::BevelledFraction {
             numerator,
             denominator,
@@ -360,6 +362,13 @@ fn write_chem_token(w: &mut Writer<Cursor<Vec<u8>>>, token: &ChemToken) -> Resul
             w.write_event(Event::Empty(el)).map_err(|e| xml_err(&e))
         }
         ChemToken::Operator(op) => write_text_tag(w, "mo", op),
+        ChemToken::Fraction {
+            numerator,
+            denominator,
+        } => write_tag(w, "mfrac", |w| {
+            write_chem_script_arg(w, numerator)?;
+            write_chem_script_arg(w, denominator)
+        }),
         ChemToken::Group { open, close, inner } => write_tag(w, "mrow", |w| {
             let mut open_buf = [0u8; 4];
             let mut close_buf = [0u8; 4];

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,10 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod actions;
 mod chemistry;
 mod chrome;
+mod doc_tabs;
 mod editor;
 mod live_editor;
 
 use gpui_kit::component::input::{EditorState, InputEvent, InputState};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -26,7 +28,7 @@ use openmath_domain::{
 
 use crate::design::{Design, ThemeMode};
 use crate::graph_eval::{GraphState, export_graph_svg};
-use crate::graph_view::render_graph_view;
+use crate::graph_view::{export_graph_svg_with_options_for, render_graph_view};
 use crate::i18n::{Locale, Messages, current_locale, fmt as tr_fmt, set_locale, tr, tr_for};
 use crate::latex_assist::{apply_template_to_text, wrap_selection};
 use crate::latex_editor::{
@@ -57,15 +59,12 @@ use crate::visual_editor::{
     normalize_cursor, normalize_editable_ast, resolve_builtin_command,
 };
 
-pub(crate) use actions::ExportFormat;
 #[allow(unused_imports)]
 pub(crate) use crate::visual_editor::{EditorAlign, InlineCommandState};
+pub(crate) use actions::ExportFormat;
 
-const INITIAL_LATEX: &str = r"\mathbf{M} = \int_{0}^{\infty} \frac{\sqrt{x^{2}+\lambda}}{e^{x}+1}\,dx
-\cdot \begin{bmatrix}
-  \cos\theta & \sin\theta \\
-  \sin\theta & \cos\theta
-\end{bmatrix}";
+// A short, familiar starter (the quadratic formula) instead of the dense showcase formula.
+const INITIAL_LATEX: &str = r"x = \frac{-b \pm \sqrt{b^{2} - 4ac}}{2a}";
 const DEFAULT_ZOOM: u16 = 125;
 const SHORTCUT_MODIFIER: &str = if cfg!(target_os = "macos") {
     "⌘"
@@ -113,18 +112,29 @@ fn delimiter_kinds_from_latex(left: &str, right: &str) -> Option<(DelimiterKind,
     }
 }
 
-fn default_export_path(ext: &str) -> PathBuf {
-    let base = std::env::var_os("HOME").map(PathBuf::from).map_or_else(
-        || PathBuf::from("."),
-        |home| {
-            let desktop = home.join("Desktop");
-            if desktop.is_dir() { desktop } else { home }
-        },
-    );
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    base.join(format!("openmath-{ts}.{ext}"))
+fn resolve_default_export_dir(last_dir: Option<&Path>, home_dir: Option<&Path>) -> PathBuf {
+    if let Some(dir) = last_dir
+        && dir.is_dir()
+    {
+        return dir.to_path_buf();
+    }
+    if let Some(home) = home_dir {
+        let desktop = home.join("Desktop");
+        if desktop.is_dir() {
+            return desktop;
+        }
+        return home.to_path_buf();
+    }
+    PathBuf::from(".")
+}
+
+fn suggested_export_filename(is_graph: bool, format: ExportFormat, ts: u64) -> String {
+    let prefix = if is_graph && format.is_visual_or_vector() {
+        "openmath-graph"
+    } else {
+        "openmath-equation"
+    };
+    format!("{prefix}-{ts}.{}", format.ext())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -175,6 +185,11 @@ pub(crate) struct EquationWorkspace {
     pub(crate) visual_cursor: VisualCursor,
     pub(crate) visual_anchor: Option<VisualCursor>,
     pub(crate) visual_history: VisualHistory,
+    /// Open equations, one per tab; the active one is the editor's content.
+    pub(crate) doc_tabs: Vec<doc_tabs::DocTab>,
+    pub(crate) active_doc: usize,
+    /// Last number handed to a new tab title.
+    pub(crate) doc_counter: usize,
     pub(crate) inline_command: Option<InlineCommandState>,
     visual_drag: Option<live_editor::VisualDrag>,
     chemistry_edit: Option<chemistry::ChemistryEdit>,
@@ -190,12 +205,16 @@ pub(crate) struct EquationWorkspace {
     pub(crate) sidebar_tab: SidebarTab,
     pub(crate) right_pane: RightPaneMode,
     pub(crate) active_dialog: ActiveDialog,
+    /// Circuit diagram editor shown in the circuit dialog.
+    pub(crate) circuit_editor: Entity<crate::circuit_editor::CircuitEditor>,
     pub(crate) narrow_latex_expanded: bool,
     pub(crate) office_target: OfficeTarget,
     pub(crate) office_probe: OfficeProbeState,
     pub(crate) insert_mode: InsertMode,
     pub(crate) copy_format: CopyFormat,
     pub(crate) export_format: ExportFormat,
+    pub(crate) last_export_dir: Option<PathBuf>,
+    pub(crate) last_exported_path: Option<PathBuf>,
     pub(crate) math_font: MathFontChoice,
     pub(crate) preview_tab: PreviewTab,
     pub(crate) preview_zoom_percent: u16,
@@ -250,7 +269,10 @@ fn build_latex_editor(
             .soft_wrap(true)
             .auto_close(true)
             .placeholder(placeholder)
-            .default_value(INITIAL_LATEX);
+            // `OPENMATH_UI_LATEX` (screenshot review only) starts with that formula instead.
+            .default_value(
+                std::env::var("OPENMATH_UI_LATEX").unwrap_or_else(|_| INITIAL_LATEX.to_owned()),
+            );
         configure_latex_highlighter(&mut state, cx);
         state
     })
@@ -309,7 +331,28 @@ impl EquationWorkspace {
             _ => EditorVAlign::Top,
         };
         let editor = build_latex_editor(m.editor.placeholder.as_str(), window, cx);
-        let graph_state = GraphState::default();
+        // `OPENMATH_UI_GRAPH=<example index>` (screenshot review only) opens the Graph tab
+        // with that example loaded.
+        let review_graph: Option<usize> = std::env::var("OPENMATH_UI_GRAPH")
+            .ok()
+            .and_then(|v| v.parse().ok());
+        let review_circuit: Option<usize> = std::env::var("OPENMATH_UI_CIRCUIT")
+            .ok()
+            .and_then(|v| v.parse().ok());
+        let circuit_editor = cx.new(|cx| {
+            crate::circuit_editor::CircuitEditor::new(review_circuit.unwrap_or(0), window, cx)
+        });
+        let circuit_sub = cx.subscribe(&circuit_editor, |this, _, event, cx| match event {
+            crate::circuit_editor::CircuitEditorEvent::Copied => {
+                this.status_level = StatusLevel::Ready;
+                this.status_message = tr(cx).dialogs.circuit_copied.as_str().into();
+                this.close_dialog(cx);
+            }
+        });
+        let mut graph_state = GraphState::default();
+        if let Some(example) = review_graph.and_then(|i| crate::graph_eval::GRAPH_EXAMPLES.get(i)) {
+            graph_state.apply_example(example);
+        }
         let variation_table_state = VariationTableState::default();
         let ocr_state = OcrState::default();
 
@@ -322,9 +365,8 @@ impl EquationWorkspace {
         let snippet_search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(m.snippets.search_templates.as_str())
         });
-        let history_search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(m.snippets.search_history.as_str())
-        });
+        let history_search_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(m.snippets.search_history.as_str()));
 
         let initial_graph_expr = graph_state
             .curves
@@ -423,7 +465,10 @@ impl EquationWorkspace {
             cx.subscribe_in(&graph_expr_input, window, |this, state, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     let next = state.read(cx).value().to_string();
-                    if let Some(curve) = this.graph_state.curves.get_mut(this.graph_state.selected_idx)
+                    if let Some(curve) = this
+                        .graph_state
+                        .curves
+                        .get_mut(this.graph_state.selected_idx)
                     {
                         curve.expr = next;
                     }
@@ -476,13 +521,16 @@ impl EquationWorkspace {
                 }
             },
         );
-        let shortcuts_search_sub =
-            cx.subscribe_in(&shortcuts_search_input, window, |this, state, event, _, cx| {
+        let shortcuts_search_sub = cx.subscribe_in(
+            &shortcuts_search_input,
+            window,
+            |this, state, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.shortcuts_state.filter = state.read(cx).value().to_string();
                     cx.notify();
                 }
-            });
+            },
+        );
         let ocr_latex_sub =
             cx.subscribe_in(&ocr_latex_input, window, |this, state, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -490,28 +538,31 @@ impl EquationWorkspace {
                     cx.notify();
                 }
             });
-        let a11y_alt_sub =
-            cx.subscribe_in(&a11y_alt_input, window, |this, state, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let text = state.read(cx).value().to_string();
-                    this.a11y_state.custom_alt_text = if text.trim().is_empty() {
-                        None
-                    } else {
-                        Some(text)
-                    };
-                    cx.notify();
-                }
-            });
+        let a11y_alt_sub = cx.subscribe_in(&a11y_alt_input, window, |this, state, event, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = state.read(cx).value().to_string();
+                this.a11y_state.custom_alt_text = if text.trim().is_empty() {
+                    None
+                } else {
+                    Some(text)
+                };
+                cx.notify();
+            }
+        });
         let batch_path_sub =
-            cx.subscribe_in(&batch_path_input, window, |this, _, event, _, cx| match event {
-                InputEvent::PressEnter { .. } => this.scan_batch_docx_from_input(cx),
-                InputEvent::Change
-                    if this.batch_convert_state.error_message.take().is_some() =>
-                {
-                    cx.notify();
-                }
-                _ => {}
-            });
+            cx.subscribe_in(
+                &batch_path_input,
+                window,
+                |this, _, event, _, cx| match event {
+                    InputEvent::PressEnter { .. } => this.scan_batch_docx_from_input(cx),
+                    InputEvent::Change
+                        if this.batch_convert_state.error_message.take().is_some() =>
+                    {
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            );
 
         let _ = services.seed_starter_snippets_if_empty();
         let recent_history = services
@@ -546,13 +597,17 @@ impl EquationWorkspace {
             visual_cursor: VisualCursor::default(),
             visual_anchor: None,
             visual_history: VisualHistory::default(),
+            doc_tabs: vec![doc_tabs::DocTab::first()],
+            active_doc: 0,
+            doc_counter: 1,
             inline_command: None,
             visual_drag: None,
             chemistry_edit: None,
             last_edit_was_visual: true,
             theme_mode,
             applied_locale,
-            active_ribbon_tab: RibbonTab::Category(SymbolCategory::Matrices),
+            active_ribbon_tab: RibbonTab::from_review_env()
+                .unwrap_or(RibbonTab::Category(SymbolCategory::Basic)),
             matrix_bracket_style: MatrixBracketStyle::Brackets,
             matrix_size: MatrixSize::DEFAULT,
             ribbon_collapsed: false,
@@ -560,15 +615,28 @@ impl EquationWorkspace {
             latex_collapsed: false,
             sidebar_tab: SidebarTab::Snippets,
             right_pane: RightPaneMode::Snippets,
-            active_dialog: ActiveDialog::None,
+            // `OPENMATH_UI_CIRCUIT=<template index>` (screenshot review only) opens the circuit
+            // dialog on that template.
+            active_dialog: if review_circuit.is_some() {
+                ActiveDialog::Circuit
+            } else {
+                ActiveDialog::None
+            },
+            circuit_editor,
             narrow_latex_expanded: false,
             office_target: prefs.office_target,
             office_probe: OfficeProbeState::Unknown,
             insert_mode: InsertMode::Display,
             copy_format: CopyFormat::Omml,
             export_format: ExportFormat::Svg,
+            last_export_dir: None,
+            last_exported_path: None,
             math_font: prefs.math_font,
-            preview_tab: PreviewTab::Visual,
+            preview_tab: if review_graph.is_some() {
+                PreviewTab::Graph
+            } else {
+                PreviewTab::Visual
+            },
             preview_zoom_percent: DEFAULT_ZOOM,
             editor_align,
             editor_valign,
@@ -607,6 +675,7 @@ impl EquationWorkspace {
             shortcuts_state: ShortcutsState::default(),
             render_generation: Arc::new(AtomicU64::new(0)),
             _subscriptions: vec![
+                circuit_sub,
                 editor_sub,
                 editor_cursor_sub,
                 keyboard_sub,
@@ -833,7 +902,7 @@ impl EquationWorkspace {
                     state.set_value(latex, window, cx);
                 });
             }
-            ActiveDialog::None | ActiveDialog::Welcome => {}
+            ActiveDialog::None | ActiveDialog::Welcome | ActiveDialog::Circuit => {}
         }
         cx.notify();
     }
@@ -1523,66 +1592,163 @@ impl EquationWorkspace {
         cx.notify();
     }
 
-    pub(crate) fn trigger_export_file(&mut self, as_png: bool, cx: &mut Context<Self>) {
-        let m = tr(cx);
+    fn default_export_dir(&self) -> PathBuf {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        resolve_default_export_dir(self.last_export_dir.as_deref(), home.as_deref())
+    }
+
+    pub(crate) fn trigger_export_file(
+        &mut self,
+        format: ExportFormat,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.export_error = None;
-        if self.preview_tab == PreviewTab::Graph && !as_png {
-            let svg = export_graph_svg(&self.graph_state, Design::get(cx));
-            let path = default_export_path("svg");
-            match std::fs::write(&path, svg.as_bytes()) {
-                Ok(()) => {
-                    let path_str = path.display().to_string();
-                    let bytes = svg.len().to_string();
-                    self.status_level = StatusLevel::Ready;
-                    self.status_message = tr_fmt(
-                        &m.status.exported_graph_fmt,
-                        &[("path", &path_str), ("bytes", &bytes)],
-                    )
-                    .into();
-                }
-                Err(err) => {
-                    let msg: SharedString = err.to_string().into();
-                    self.export_error = Some(msg.clone());
-                    self.status_level = StatusLevel::Error;
-                    self.status_message = msg;
-                }
-            }
-            cx.notify();
-            return;
-        }
+        let start_dir = self.default_export_dir();
+        let is_graph = self.preview_tab == PreviewTab::Graph;
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let suggested_name = suggested_export_filename(is_graph, format, ts);
+        let rx = cx.prompt_for_new_path(&start_dir, Some(&suggested_name));
 
         let raw = self.current_latex(cx);
-        let opts = ExportOptions {
-            dpi: 300,
-            transparent_bg: false,
-            font_family: self.math_font.font_family().to_string(),
-        };
-        let ext = if as_png { "png" } else { "svg" };
-        let path = default_export_path(ext);
-        let res = if as_png {
-            self.services.export_png_to_file(&raw, &path, &opts)
-        } else {
-            self.services.export_svg_to_file(&raw, &path, &opts)
-        };
-        match res {
-            Ok(bytes) => {
-                let path_str = path.display().to_string();
-                let bytes_str = bytes.to_string();
-                self.status_level = StatusLevel::Ready;
-                self.status_message = tr_fmt(
-                    &m.status.exported_fmt,
-                    &[("path", &path_str), ("bytes", &bytes_str)],
-                )
-                .into();
+        let graph_state = self.graph_state.clone();
+        let design = Design::get(cx);
+        let locale = current_locale(cx);
+        let font_family = self.math_font.font_family().to_string();
+        let services = self.services.clone();
+
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut path))) = rx.await else {
+                return;
+            };
+            if path.extension().is_none() {
+                path.set_extension(format.ext());
             }
-            Err(err) => {
-                let msg: SharedString = err.to_string().into();
-                self.export_error = Some(msg.clone());
-                self.status_level = StatusLevel::Error;
-                self.status_message = msg;
-            }
-        }
-        cx.notify();
+
+            let export_path = path.clone();
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    if is_graph && format.is_visual_or_vector() {
+                        let transparent = format == ExportFormat::PngTransparent;
+                        let svg = export_graph_svg_with_options_for(
+                            &graph_state,
+                            design,
+                            locale,
+                            transparent,
+                        );
+                        let res = match format {
+                            ExportFormat::Svg => std::fs::write(&export_path, svg.as_bytes())
+                                .map(|()| svg.len())
+                                .map_err(|e| {
+                                    AppError::StorageError(format!("Không thể lưu tệp SVG: {e}"))
+                                }),
+                            ExportFormat::Png | ExportFormat::PngTransparent => {
+                                openmath_adapter_omml::svg_to_png_bytes(&svg, 300).and_then(
+                                    |bytes| {
+                                        std::fs::write(&export_path, &bytes)
+                                            .map(|()| bytes.len())
+                                            .map_err(|e| {
+                                                AppError::StorageError(format!(
+                                                    "Không thể lưu tệp PNG: {e}"
+                                                ))
+                                            })
+                                    },
+                                )
+                            }
+                            ExportFormat::Pdf => openmath_adapter_omml::svg_to_pdf_bytes(&svg, 300)
+                                .and_then(|bytes| {
+                                    std::fs::write(&export_path, &bytes)
+                                        .map(|()| bytes.len())
+                                        .map_err(|e| {
+                                            AppError::StorageError(format!(
+                                                "Không thể lưu tệp PDF: {e}"
+                                            ))
+                                        })
+                                }),
+                            ExportFormat::Latex | ExportFormat::MathMl | ExportFormat::Omml => {
+                                unreachable!()
+                            }
+                        };
+                        return (res, true);
+                    }
+
+                    let source_latex = if is_graph {
+                        graph_state
+                            .curves
+                            .get(graph_state.selected_idx)
+                            .or_else(|| graph_state.curves.first())
+                            .map(|c| c.expr.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(raw.clone())
+                    } else {
+                        raw.clone()
+                    };
+
+                    let opts = ExportOptions {
+                        dpi: 300,
+                        transparent_bg: format == ExportFormat::PngTransparent,
+                        font_family,
+                    };
+                    let export_one = |latex: &str| match format {
+                        ExportFormat::Svg => {
+                            services.export_svg_to_file(latex, &export_path, &opts)
+                        }
+                        ExportFormat::Png | ExportFormat::PngTransparent => {
+                            services.export_png_to_file(latex, &export_path, &opts)
+                        }
+                        ExportFormat::Pdf => {
+                            services.export_pdf_to_file(latex, &export_path, &opts)
+                        }
+                        ExportFormat::Latex => services.export_latex_to_file(latex, &export_path),
+                        ExportFormat::MathMl => services.export_mathml_to_file(latex, &export_path),
+                        ExportFormat::Omml => services.export_omml_to_file(latex, &export_path),
+                    };
+
+                    let res = match export_one(&source_latex) {
+                        Err(_) if is_graph && !raw.trim().is_empty() && source_latex != raw => {
+                            export_one(&raw)
+                        }
+                        other => other,
+                    };
+                    (res, false)
+                })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                let m = tr(cx);
+                let (res, is_graph_visual) = outcome;
+                match res {
+                    Ok(bytes) => {
+                        view.last_export_dir = path.parent().map(Path::to_path_buf);
+                        view.last_exported_path = Some(path.clone());
+                        view.export_error = None;
+                        let path_str = path.display().to_string();
+                        let bytes_str = bytes.to_string();
+                        let template = if is_graph_visual {
+                            &m.status.exported_graph_fmt
+                        } else {
+                            &m.status.exported_fmt
+                        };
+                        view.status_level = StatusLevel::Ready;
+                        view.status_message =
+                            tr_fmt(template, &[("path", &path_str), ("bytes", &bytes_str)]).into();
+                    }
+                    Err(err) => {
+                        let msg: SharedString = err.to_string().into();
+                        view.export_error = Some(msg.clone());
+                        view.status_level = StatusLevel::Error;
+                        view.status_message = msg;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn save_current_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1789,10 +1955,16 @@ impl EquationWorkspace {
         };
 
         let viewport_width = window.viewport_size().width;
+        // On short windows (laptops, 720px) the fixed 205px LaTeX pane squeezed the 2D canvas to
+        // a sliver that clipped tall formulas: give the canvas priority below ~840px of height.
+        let viewport_h = f32::from(window.viewport_size().height);
+        let latex_pane_px = ((viewport_h - 560.0) * 0.75).clamp(120.0, 205.0);
+        let editor_menu = self.editor_context_menu(cx);
         let left_workspace = v_flex()
             .size_full()
             .min_h_0()
             .gap(px(8.))
+            .child(self.render_doc_tabs(cx))
             .child(
                 v_flex().flex_1().w_full().min_h_0().child(
                     v_resizable("workspace-v-split")
@@ -1811,7 +1983,7 @@ impl EquationWorkspace {
                                     .into_any_element(),
                             )
                         }))
-                        .child(resizable_panel().child(render_preview_panel(
+                        .child(resizable_panel().child(div().id("editor-context-area").size_full().child(render_preview_panel(
                             &preview_data,
                             &PreviewHandlers {
                                 select_tab: Self::select_preview_tab,
@@ -1866,10 +2038,10 @@ impl EquationWorkspace {
                             },
                             custom_preview_body,
                             cx,
-                        )))
+                        )).context_menu(editor_menu)))
                         .child(
                             resizable_panel()
-                                .size(px(205.))
+                                .size(px(latex_pane_px))
                                 .size_range(px(100.)..px(340.))
                                 .fixed()
                                 .visible(!self.latex_collapsed)
@@ -1954,7 +2126,13 @@ impl EquationWorkspace {
                         .child(left_workspace),
                 )
                 .when(self.sidebar_visible, |stack| {
-                    stack.child(div().w_full().h(px(300.)).flex_shrink_0().child(right_sidebar))
+                    stack.child(
+                        div()
+                            .w_full()
+                            .h(px(300.))
+                            .flex_shrink_0()
+                            .child(right_sidebar),
+                    )
                 })
                 .into_any_element();
         }
@@ -2038,6 +2216,9 @@ impl Render for EquationWorkspace {
                 open_sign_table: |this: &mut Self, window, cx| {
                     this.open_variation_table(VariationTableMode::Sign, window, cx);
                 },
+                open_circuit: |this: &mut Self, window, cx| {
+                    this.open_dialog(ActiveDialog::Circuit, window, cx);
+                },
                 open_ocr_image: |this: &mut Self, window, cx| {
                     this.open_dialog(ActiveDialog::Ocr { handwriting: false }, window, cx);
                 },
@@ -2103,5 +2284,56 @@ impl Render for EquationWorkspace {
             )
             .when_some(modal, |root, overlay| root.child(overlay))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{ExportFormat, resolve_default_export_dir, suggested_export_filename};
+
+    #[test]
+    fn suggested_export_filename_uses_graph_prefix_only_for_visual_formats() {
+        assert_eq!(
+            suggested_export_filename(true, ExportFormat::Svg, 42),
+            "openmath-graph-42.svg"
+        );
+        assert_eq!(
+            suggested_export_filename(true, ExportFormat::Pdf, 42),
+            "openmath-graph-42.pdf"
+        );
+        assert_eq!(
+            suggested_export_filename(true, ExportFormat::Latex, 42),
+            "openmath-equation-42.tex"
+        );
+        assert_eq!(
+            suggested_export_filename(false, ExportFormat::PngTransparent, 99),
+            "openmath-equation-99.png"
+        );
+    }
+
+    #[test]
+    fn resolve_default_export_dir_prefers_last_dir_then_desktop_then_home() {
+        let base = std::env::temp_dir().join(format!("openmath_dir_test_{}", std::process::id()));
+        let last = base.join("last");
+        let home = base.join("home");
+        let desktop = home.join("Desktop");
+        let _ = std::fs::create_dir_all(&last);
+        let _ = std::fs::create_dir_all(&desktop);
+
+        assert_eq!(resolve_default_export_dir(Some(&last), Some(&home)), last);
+
+        let missing = base.join("missing");
+        assert_eq!(
+            resolve_default_export_dir(Some(&missing), Some(&home)),
+            desktop
+        );
+
+        let _ = std::fs::remove_dir_all(&desktop);
+        assert_eq!(resolve_default_export_dir(None, Some(&home)), home);
+        assert_eq!(resolve_default_export_dir(None, None), PathBuf::from("."));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

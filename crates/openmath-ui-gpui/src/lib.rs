@@ -3,16 +3,21 @@
 //! Never references concrete infrastructure adapters or Windows COM APIs directly.
 
 mod assets;
+mod circuit;
+mod circuit_editor;
 mod design;
 mod graph_eval;
 mod graph_view;
 pub(crate) mod i18n;
 mod latex_assist;
 mod latex_editor;
+mod math_glyphs;
+mod redox_overlay;
 mod math_render;
 mod narrow_view;
 mod palette_view;
 mod preview_view;
+mod render_gallery;
 mod snippets_view;
 mod text_util;
 mod tool_dialogs;
@@ -29,6 +34,7 @@ use gpui_kit::{
 };
 use openmath_app::AppServices;
 
+pub use crate::render_gallery::run_render_gallery;
 use crate::workspace_view::EquationWorkspace;
 
 /// Starts the `GPUI` application event loop and opens the main equation editor window.
@@ -44,7 +50,7 @@ pub fn run_app(services: Arc<AppServices>) {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(1280.0), px(840.0)),
+                    initial_window_size(),
                     cx,
                 ))),
                 titlebar: Some(TitlebarOptions {
@@ -62,9 +68,24 @@ pub fn run_app(services: Arc<AppServices>) {
                 design::Design::apply(cx);
                 #[cfg(target_os = "macos")]
                 window.set_native_titlebar_visibility(false);
-                cx.new(|cx| EquationWorkspace::new(services, window, cx))
+                let workspace = cx.new(|cx| EquationWorkspace::new(services, window, cx));
+                // After the workspace: it re-applies the saved theme while it starts up.
+                render_gallery::maybe_capture_app(window, cx);
+                workspace
             })
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+}
+
+/// Default window size; `OPENMATH_UI_SIZE=WxH` overrides it (UI review screenshots).
+fn initial_window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
+    let (w, h) = std::env::var("OPENMATH_UI_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+        })
+        .unwrap_or((1280.0, 840.0));
+    size(px(w), px(h))
 }

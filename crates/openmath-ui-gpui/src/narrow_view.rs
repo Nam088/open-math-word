@@ -14,13 +14,13 @@ use openmath_domain::{InsertMode, OfficeTarget, SymbolCategory};
 use crate::assets::equation_mark;
 use crate::design::{Design, MATH_FONT, MONO_FONT, ThemeMode};
 use crate::i18n::{current_locale, fmt, toggle_locale, tr};
-use crate::math_render::{MathRenderStyle, render_math_ast};
+use crate::math_render::{MathRenderStyle, fit_font_px, render_math_ast};
 use crate::palette_view::{RibbonTab, ensure_preset_preview_cache};
 use crate::snippets_view::SidebarTab;
 use crate::text_util::truncate_chars;
 use crate::tool_dialogs::ActiveDialog;
 use crate::tool_panes::RightPaneMode;
-use crate::workspace_view::{EquationWorkspace, ExportFormat, OfficeProbeState, StatusLevel};
+use crate::workspace_view::{EquationWorkspace, OfficeProbeState, StatusLevel};
 
 /// Default 16 quick symbols matching Artboards 36 & 37 (`8×2`).
 const DEFAULT_QUICK_SYMBOLS: [(&str, &str); 16] = [
@@ -178,10 +178,11 @@ const PRESET_QUICK_SYMBOLS: [(&str, &str); 16] = [
 /// Renders the narrow `<= 480px` Word Task Pane layout (Artboards 36–37, Light/Dark/HC).
 pub(crate) fn render_narrow_workspace(
     workspace: &mut EquationWorkspace,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<EquationWorkspace>,
 ) -> AnyElement {
     ensure_preset_preview_cache(&workspace.services, cx);
+    let viewport_w = f32::from(window.viewport_size().width);
     let design = Design::get(cx);
 
     v_flex()
@@ -212,7 +213,7 @@ pub(crate) fn render_narrow_workspace(
                         .child(render_display_mode_bar(workspace, &design, cx))
                         .child(render_compact_tab_strip(workspace, &design, cx))
                         .child(render_quick_symbol_grid(workspace, &design, cx))
-                        .child(render_compact_canvas(workspace, &design, cx))
+                        .child(render_compact_canvas(workspace, &design, viewport_w, cx))
                         .child(render_collapsible_latex_bar(workspace, &design, cx))
                         .child(render_compact_action_row(workspace, &design, cx))
                         .child(render_embedded_library_card(workspace, &design, cx)),
@@ -386,51 +387,67 @@ fn render_display_mode_bar(
     let m = tr(cx);
     let hover = design.hover;
     let modes = [
-        ("narrow-mode-inline", m.common.inline_mode.as_str(), InsertMode::Inline),
-        ("narrow-mode-display", m.common.display_mode.as_str(), InsertMode::Display),
+        (
+            "narrow-mode-inline",
+            m.common.inline_mode.as_str(),
+            InsertMode::Inline,
+        ),
+        (
+            "narrow-mode-display",
+            m.common.display_mode.as_str(),
+            InsertMode::Display,
+        ),
     ];
 
-    div().w_full().flex_shrink_0().px(px(12.0)).pt(px(8.0)).child(
-        design
-            .segmented()
-            .w_full()
-            .children(modes.into_iter().map(|(id, label, mode)| {
-                let selected = workspace.insert_mode == mode;
-                h_flex()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .flex_1()
-                    .h(px(26.0))
-                    .px(px(10.0))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .text_size(px(12.0))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .when(selected, |seg| {
-                        seg.bg(design.surface)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if design.is_hc {
-                                design.accent_text
-                            } else {
-                                design.text
-                            })
-                            .when(design.is_hc, |s| s.border_1().border_color(design.accent_line))
-                            .when(!design.is_hc, |s| s.shadow(vec![design.drop_shadow(1.0, 3.0)]))
-                    })
-                    .when(!selected, |seg| {
-                        seg.text_color(design.text2)
-                            .hover(move |s| s.bg(hover))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.insert_mode = mode;
-                        cx.notify();
-                    }))
-                    .child(label)
-            })),
-    )
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(12.0))
+        .pt(px(8.0))
+        .child(
+            design
+                .segmented()
+                .w_full()
+                .children(modes.into_iter().map(|(id, label, mode)| {
+                    let selected = workspace.insert_mode == mode;
+                    h_flex()
+                        .id(id)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .flex_1()
+                        .h(px(26.0))
+                        .px(px(10.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.0))
+                        .text_size(px(12.0))
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .when(selected, |seg| {
+                            seg.bg(design.surface)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if design.is_hc {
+                                    design.accent_text
+                                } else {
+                                    design.text
+                                })
+                                .when(design.is_hc, |s| {
+                                    s.border_1().border_color(design.accent_line)
+                                })
+                                .when(!design.is_hc, |s| {
+                                    s.shadow(vec![design.drop_shadow(1.0, 3.0)])
+                                })
+                        })
+                        .when(!selected, |seg| {
+                            seg.text_color(design.text2).hover(move |s| s.bg(hover))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.insert_mode = mode;
+                            cx.notify();
+                        }))
+                        .child(label)
+                })),
+        )
 }
 
 /// 3. Compact Horizontal Tab Strip (`h(32)`, 10 short labels, `2px` active bottom bar).
@@ -443,19 +460,48 @@ fn render_compact_tab_strip(
     let hover = design.hover;
     let active_tab = workspace.active_ribbon_tab;
     let tabs = [
-        (RibbonTab::Category(SymbolCategory::Basic), m.ribbon.short_basic.as_str()),
-        (RibbonTab::Category(SymbolCategory::Calculus), m.ribbon.short_calc.as_str()),
-        (RibbonTab::Category(SymbolCategory::Matrices), m.ribbon.short_matrix.as_str()),
-        (RibbonTab::Category(SymbolCategory::Functions), m.ribbon.short_func.as_str()),
-        (RibbonTab::Category(SymbolCategory::Greek), m.ribbon.short_greek.as_str()),
-        (RibbonTab::Category(SymbolCategory::Relations), m.ribbon.short_rel.as_str()),
-        (RibbonTab::Category(SymbolCategory::Delimiters), m.ribbon.short_delim.as_str()),
-        (RibbonTab::Category(SymbolCategory::Chemistry), m.ribbon.short_sci.as_str()),
+        (
+            RibbonTab::Category(SymbolCategory::Basic),
+            m.ribbon.short_basic.as_str(),
+        ),
+        (
+            RibbonTab::Category(SymbolCategory::Calculus),
+            m.ribbon.short_calc.as_str(),
+        ),
+        (
+            RibbonTab::Category(SymbolCategory::Matrices),
+            m.ribbon.short_matrix.as_str(),
+        ),
+        (
+            RibbonTab::Category(SymbolCategory::Functions),
+            m.ribbon.short_func.as_str(),
+        ),
+        (
+            RibbonTab::Category(SymbolCategory::Greek),
+            m.ribbon.short_greek.as_str(),
+        ),
+        (
+            RibbonTab::Category(SymbolCategory::Relations),
+            m.ribbon.short_rel.as_str(),
+        ),
+        (
+            RibbonTab::Category(SymbolCategory::Delimiters),
+            m.ribbon.short_delim.as_str(),
+        ),
+        (
+            RibbonTab::Category(SymbolCategory::Chemistry),
+            m.ribbon.short_sci.as_str(),
+        ),
         (RibbonTab::QuickPresets, m.ribbon.short_preset.as_str()),
         (RibbonTab::Tools, m.ribbon.short_tools.as_str()),
     ];
 
+    // Fade the right edge: ten tabs never fit a narrow window, and a hard cut ("Ngo") gave no
+    // hint that the strip scrolls sideways.
+    let fade_to: gpui_kit::Hsla = design.bg.into();
+    let fade_from = gpui_kit::Hsla { a: 0.0, ..fade_to };
     div()
+        .relative()
         .w_full()
         .flex_shrink_0()
         .mt(px(6.0))
@@ -511,6 +557,20 @@ fn render_compact_tab_strip(
                         })
                 })),
         )
+        // Painted after the tabs so it sits on top of them.
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(36.0))
+                .bg(gpui_kit::linear_gradient(
+                    90.0,
+                    gpui_kit::linear_color_stop(fade_from, 0.0),
+                    gpui_kit::linear_color_stop(fade_to, 1.0),
+                )),
+        )
 }
 
 /// 4. Quick Symbol Grid (`8×2` = 16 compact `32px` buttons, contextual to active narrow tab).
@@ -546,8 +606,10 @@ fn render_quick_symbol_grid(
     let render_row = |offset: usize,
                       slice: &[(&'static str, &'static str)],
                       cx: &mut Context<EquationWorkspace>| {
-        h_flex().w_full().gap(px(2.0)).children(
-            slice.iter().enumerate().map(|(i, &(display, template))| {
+        h_flex()
+            .w_full()
+            .gap(px(2.0))
+            .children(slice.iter().enumerate().map(|(i, &(display, template))| {
                 let display_str = display.to_owned();
                 let template_str = template.to_owned();
                 let font_size = if display.chars().count() > 2 {
@@ -558,7 +620,10 @@ fn render_quick_symbol_grid(
                 h_flex()
                     .id(("narrow-sym", offset + i))
                     .role(Role::Button)
-                    .aria_label(fmt(&m.chrome.narrow_symbol_aria_fmt, &[("symbol", display)]))
+                    .aria_label(fmt(
+                        &m.chrome.narrow_symbol_aria_fmt,
+                        &[("symbol", display)],
+                    ))
                     .flex_1()
                     .min_w_0()
                     .h(px(32.0))
@@ -577,8 +642,7 @@ fn render_quick_symbol_grid(
                         this.insert_symbol_template(&display_str, &template_str, window, cx);
                     }))
                     .child(display)
-            }),
-        )
+            }))
     };
 
     let top_row = render_row(0, &symbols[..8], cx);
@@ -624,11 +688,7 @@ fn render_narrow_tools_grid(design: &Design, cx: &mut Context<EquationWorkspace>
             .text_color(text)
             .cursor_pointer()
             .hover(move |s| s.bg(hover).border_color(hover_border))
-            .child(
-                Icon::new(icon)
-                    .with_size(px(14.0))
-                    .text_color(accent_text),
-            )
+            .child(Icon::new(icon).with_size(px(14.0)).text_color(accent_text))
             .child(div().truncate().child(label))
     };
 
@@ -705,6 +765,7 @@ fn render_narrow_tools_grid(design: &Design, cx: &mut Context<EquationWorkspace>
 fn render_compact_canvas(
     workspace: &EquationWorkspace,
     design: &Design,
+    viewport_w: f32,
     cx: &Context<EquationWorkspace>,
 ) -> Div {
     let m = tr(cx);
@@ -732,9 +793,16 @@ fn render_compact_canvas(
             )
             .into_any_element()
     } else if let Some(ast) = &workspace.preview_ast {
+        // Shrink long formulas to fit the stage (12px margins + 12px padding each side) rather
+        // than clipping them; very long ones still scroll at the 13px floor.
+        let available = (viewport_w - 48.0).max(120.0);
         render_math_ast(
             ast,
-            MathRenderStyle::new(*design, 21.0, workspace.math_font.font_family()),
+            MathRenderStyle::new(
+                *design,
+                fit_font_px(ast, available, 21.0, 13.0),
+                workspace.math_font.font_family(),
+            ),
         )
     } else if !workspace.preview_unicode.is_empty() {
         div()
@@ -1028,8 +1096,8 @@ fn render_compact_action_row(
                 34.0,
                 design,
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.trigger_export_file(this.export_format == ExportFormat::Png, cx);
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.trigger_export_file(this.export_format, window, cx);
             })),
         )
 }
@@ -1111,59 +1179,59 @@ fn render_embedded_library_card(
             }),
         );
 
-    let list_body = match active_tab {
-        SidebarTab::Snippets => {
-            if workspace.snippets.is_empty() {
-                empty_library_notice(m.snippets.empty_templates_title.as_str(), design)
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .min_w_0()
-                    .p(px(4.0))
-                    .gap(px(2.0))
-                    .overflow_y_scrollbar()
-                    .id("narrow-snippets-list")
-                    .children(workspace.snippets.iter().enumerate().map(|(idx, snippet)| {
-                        let is_active = snippet.latex == current_latex;
-                        let latex_to_load = snippet.latex.clone();
-                        let preview_el = render_compact_formula_cell(&snippet.latex, workspace, design);
-                        narrow_library_row(
-                            ("narrow-snippet-row", idx),
-                            is_active,
-                            preview_el,
-                            snippet.title.clone(),
-                            design,
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.load_latex(&latex_to_load, window, cx);
+    let list_body =
+        match active_tab {
+            SidebarTab::Snippets => {
+                if workspace.snippets.is_empty() {
+                    empty_library_notice(m.snippets.empty_templates_title.as_str(), design)
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .min_w_0()
+                        .p(px(4.0))
+                        .gap(px(2.0))
+                        .overflow_y_scrollbar()
+                        .id("narrow-snippets-list")
+                        .children(workspace.snippets.iter().enumerate().map(|(idx, snippet)| {
+                            let is_active = snippet.latex == current_latex;
+                            let latex_to_load = snippet.latex.clone();
+                            let preview_el =
+                                render_compact_formula_cell(&snippet.latex, workspace, design);
+                            narrow_library_row(
+                                ("narrow-snippet-row", idx),
+                                is_active,
+                                preview_el,
+                                snippet.title.clone(),
+                                design,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.load_latex(&latex_to_load, window, cx);
+                                },
+                            ))
                         }))
-                    }))
-                    .into_any_element()
+                        .into_any_element()
+                }
             }
-        }
-        SidebarTab::History => {
-            if workspace.recent_history.is_empty() {
-                empty_library_notice(m.snippets.empty_history_title.as_str(), design)
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .min_w_0()
-                    .p(px(4.0))
-                    .gap(px(2.0))
-                    .overflow_y_scrollbar()
-                    .id("narrow-history-list")
-                    .children(
-                        workspace
-                            .recent_history
-                            .iter()
-                            .enumerate()
-                            .map(|(idx, entry)| {
+            SidebarTab::History => {
+                if workspace.recent_history.is_empty() {
+                    empty_library_notice(m.snippets.empty_history_title.as_str(), design)
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .min_w_0()
+                        .p(px(4.0))
+                        .gap(px(2.0))
+                        .overflow_y_scrollbar()
+                        .id("narrow-history-list")
+                        .children(workspace.recent_history.iter().enumerate().map(
+                            |(idx, entry)| {
                                 let is_active = entry.latex == current_latex;
                                 let latex_to_load = entry.latex.clone();
                                 let mode_label = match entry.mode {
@@ -1184,15 +1252,17 @@ fn render_embedded_library_card(
                                     row_label,
                                     design,
                                 )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.load_latex(&latex_to_load, window, cx);
-                                }))
-                            }),
-                    )
-                    .into_any_element()
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.load_latex(&latex_to_load, window, cx);
+                                    },
+                                ))
+                            },
+                        ))
+                        .into_any_element()
+                }
             }
-        }
-    };
+        };
 
     v_flex()
         .flex_1()
@@ -1224,7 +1294,11 @@ fn render_compact_history_cell(
             return (
                 render_math_ast(
                     ast,
-                    MathRenderStyle::new(*design, 13.0, workspace.math_font.font_family()),
+                    MathRenderStyle::new(
+                        *design,
+                        fit_font_px(ast, 80.0, 13.0, 6.0),
+                        workspace.math_font.font_family(),
+                    ),
                 ),
                 readable,
             );
@@ -1261,9 +1335,14 @@ fn render_compact_formula_cell(
 ) -> AnyElement {
     if let Ok(preview) = workspace.services.build_live_preview(latex) {
         if let Some(ast) = &preview.ast {
+            // Thumbnails are 84px wide: scale the formula down to fit instead of cropping it.
             return render_math_ast(
                 ast,
-                MathRenderStyle::new(*design, 13.0, workspace.math_font.font_family()),
+                MathRenderStyle::new(
+                    *design,
+                    fit_font_px(ast, 80.0, 13.0, 6.0),
+                    workspace.math_font.font_family(),
+                ),
             );
         }
         if !preview.unicode_math.is_empty() {

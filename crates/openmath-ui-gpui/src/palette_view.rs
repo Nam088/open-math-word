@@ -47,6 +47,12 @@ pub(crate) enum RibbonTab {
 }
 
 impl RibbonTab {
+    /// Dev hook for UI review screenshots: `OPENMATH_UI_RIBBON=<n>` opens the n-th ribbon tab.
+    pub(crate) fn from_review_env() -> Option<Self> {
+        let index: usize = std::env::var("OPENMATH_UI_RIBBON").ok()?.parse().ok()?;
+        Self::all().nth(index)
+    }
+
     fn all() -> impl Iterator<Item = Self> {
         SymbolCategory::ALL
             .into_iter()
@@ -171,6 +177,7 @@ pub(crate) struct PaletteHandlers<T> {
     pub(crate) import_json: PaletteAction<T>,
     pub(crate) open_variation_table: PaletteAction<T>,
     pub(crate) open_sign_table: PaletteAction<T>,
+    pub(crate) open_circuit: PaletteAction<T>,
     pub(crate) open_ocr_image: PaletteAction<T>,
     pub(crate) open_ocr_handwriting: PaletteAction<T>,
     pub(crate) open_batch_convert: PaletteAction<T>,
@@ -182,7 +189,10 @@ pub(crate) struct PaletteHandlers<T> {
     pub(crate) open_welcome: PaletteAction<T>,
 }
 
-pub(super) fn make_insert_fn<T: Render>(insert_symbol: InsertSymbol<T>, cx: &Context<T>) -> InsertFn {
+pub(super) fn make_insert_fn<T: Render>(
+    insert_symbol: InsertSymbol<T>,
+    cx: &Context<T>,
+) -> InsertFn {
     let weak = cx.entity().downgrade();
     Rc::new(move |display, template, window, cx| {
         if let Some(view) = weak.upgrade() {
@@ -356,18 +366,19 @@ pub(crate) fn render_symbol_palette<T: Render>(
             cx,
         )],
         RibbonTab::Category(SymbolCategory::Functions) => {
-            vec![render_functions_gallery(handlers.insert_symbol, design, m, cx)]
+            vec![render_functions_gallery(
+                handlers.insert_symbol,
+                design,
+                m,
+                cx,
+            )]
         }
         RibbonTab::Category(SymbolCategory::Greek) => greek::render(&on_insert, design, m),
-        RibbonTab::Category(SymbolCategory::Relations) => {
-            relations::render(&on_insert, design, m)
-        }
+        RibbonTab::Category(SymbolCategory::Relations) => relations::render(&on_insert, design, m),
         RibbonTab::Category(SymbolCategory::Delimiters) => {
             delimiters::render(&on_insert, design, m)
         }
-        RibbonTab::Category(SymbolCategory::Chemistry) => {
-            chemistry::render(&on_insert, design, m)
-        }
+        RibbonTab::Category(SymbolCategory::Chemistry) => chemistry::render(&on_insert, design, m),
         RibbonTab::QuickPresets => {
             let actions = PresetActions {
                 load_preset: make_load_preset_fn(handlers.load_preset, cx),
@@ -381,6 +392,7 @@ pub(crate) fn render_symbol_palette<T: Render>(
             let actions = ToolsActions {
                 open_variation_table: make_action_fn(handlers.open_variation_table, cx),
                 open_sign_table: make_action_fn(handlers.open_sign_table, cx),
+                open_circuit: make_action_fn(handlers.open_circuit, cx),
                 open_ocr_image: make_action_fn(handlers.open_ocr_image, cx),
                 open_ocr_handwriting: make_action_fn(handlers.open_ocr_handwriting, cx),
                 open_batch_convert: make_action_fn(handlers.open_batch_convert, cx),
@@ -399,11 +411,19 @@ pub(crate) fn render_symbol_palette<T: Render>(
         .id("ribbon-content-scroll")
         .w_full()
         .min_w_0()
+        // Height of the tallest tab (two-line captions, tool buttons), so switching tabs no
+        // longer makes the ribbon and everything below it jump by a few pixels.
+        .min_h(px(88.0))
         .items_stretch()
         .overflow_x_scroll()
         .children(tab_elements)
         .child(ribbon_divider(design))
-        .child(render_graph_group(graph_active, &on_toggle_graph, design, m))
+        .child(render_graph_group(
+            graph_active,
+            &on_toggle_graph,
+            design,
+            m,
+        ))
         .child(ribbon_divider(design))
         .child(render_recent_group(recent_symbols, &on_insert, design, m))
         .into_any_element();
@@ -551,20 +571,16 @@ fn render_header<T: Render>(
                 )
                 .when_some(search_dropdown, |wrapper, dropdown| {
                     wrapper.child(
-                        div()
-                            .absolute()
-                            .top_full()
-                            .right_0()
-                            .child(
-                                deferred(
-                                    anchored()
-                                        .anchor(Anchor::TopRight)
-                                        .offset(point(px(0.0), px(4.0)))
-                                        .snap_to_window_with_margin(px(8.0))
-                                        .child(dropdown),
-                                )
-                                .with_priority(10),
-                            ),
+                        div().absolute().top_full().right_0().child(
+                            deferred(
+                                anchored()
+                                    .anchor(Anchor::TopRight)
+                                    .offset(point(px(0.0), px(4.0)))
+                                    .snap_to_window_with_margin(px(8.0))
+                                    .child(dropdown),
+                            )
+                            .with_priority(10),
+                        ),
                     )
                 }),
         )
@@ -748,84 +764,90 @@ fn render_search_dropdown<T: Render>(
                     .text_color(design.text2)
                     .child(m.ribbon.search_section_symbols.as_str()),
             )
-            .children(symbol_matches.iter().take(12).enumerate().map(|(index, item)| {
-                let selected = index == 0;
-                let display = item.display;
-                let template = item.template;
-                let clear_input = search_input.clone();
-                let mut row = h_flex()
-                    .id((ElementId::from("search-symbol-row"), item.id))
-                    .role(Role::Button)
-                    .aria_selected(selected)
-                    .aria_label(item.tooltip)
-                    .flex_shrink_0()
-                    .w_full()
-                    .min_w_0()
-                    .h(px(36.0))
-                    .px(px(10.0))
-                    .gap(px(10.0))
-                    .items_center()
-                    .overflow_hidden()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(design.hover))
-                    .active(move |style| style.bg(design.subtle))
-                    .child(
-                        div()
-                            .w(px(26.0))
+            .children(
+                symbol_matches
+                    .iter()
+                    .take(12)
+                    .enumerate()
+                    .map(|(index, item)| {
+                        let selected = index == 0;
+                        let display = item.display;
+                        let template = item.template;
+                        let clear_input = search_input.clone();
+                        let mut row = h_flex()
+                            .id((ElementId::from("search-symbol-row"), item.id))
+                            .role(Role::Button)
+                            .aria_selected(selected)
+                            .aria_label(item.tooltip)
                             .flex_shrink_0()
-                            .text_center()
-                            .font_family(MATH_FONT)
-                            .text_size(px(18.0))
-                            .text_color(design.text)
-                            .child(item.display),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_1()
+                            .w_full()
                             .min_w_0()
-                            .overflow_hidden()
-                            .gap(px(6.0))
+                            .h(px(36.0))
+                            .px(px(10.0))
+                            .gap(px(10.0))
                             .items_center()
+                            .overflow_hidden()
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(design.hover))
+                            .active(move |style| style.bg(design.subtle))
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(13.0))
+                                    .w(px(26.0))
+                                    .flex_shrink_0()
+                                    .text_center()
+                                    .font_family(MATH_FONT)
+                                    .text_size(px(18.0))
                                     .text_color(design.text)
-                                    .child(item.tooltip),
+                                    .child(item.display),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .gap(px(6.0))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.0))
+                                            .text_color(design.text)
+                                            .child(item.tooltip),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .max_w(px(96.0))
+                                            .font_family(MONO_FONT)
+                                            .text_size(px(11.5))
+                                            .text_color(design.text3)
+                                            .truncate()
+                                            .child(item.template.trim()),
+                                    ),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .max_w(px(96.0))
-                                    .font_family(MONO_FONT)
                                     .text_size(px(11.5))
                                     .text_color(design.text3)
-                                    .truncate()
-                                    .child(item.template.trim()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(11.5))
-                            .text_color(design.text3)
-                            .whitespace_nowrap()
-                            .child(category_label_for(item.category, m)),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        on_insert(this, display, template, window, cx);
-                        clear_input.update(cx, |input, cx| {
-                            input.set_value("", window, cx);
-                        });
-                    }));
-                if selected {
-                    row = row.bg(design.accent_soft);
-                }
-                row
-            }));
+                                    .whitespace_nowrap()
+                                    .child(category_label_for(item.category, m)),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                on_insert(this, display, template, window, cx);
+                                clear_input.update(cx, |input, cx| {
+                                    input.set_value("", window, cx);
+                                });
+                            }));
+                        if selected {
+                            row = row.bg(design.accent_soft);
+                        }
+                        row
+                    }),
+            );
     }
 
     if !symbol_matches.is_empty() && !preset_matches.is_empty() {
@@ -852,77 +874,77 @@ fn render_search_dropdown<T: Render>(
                     .text_color(design.text2)
                     .child(m.ribbon.search_section_presets.as_str()),
             )
-            .children(preset_matches.iter().take(6).enumerate().map(|(index, preset)| {
-                let selected = first_preset_selected && index == 0;
-                let latex = preset.latex;
-                let clear_input = search_input.clone();
-                let preview_el = render_preset_math_preview(preset, 14.0, design, cx);
-                let mut row = v_flex()
-                    .id((ElementId::from("search-preset-row"), preset.id))
-                    .role(Role::Button)
-                    .aria_selected(selected)
-                    .aria_label(preset.title)
-                    .flex_shrink_0()
-                    .w_full()
-                    .min_w_0()
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .gap(px(4.0))
-                    .overflow_hidden()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(design.hover))
-                    .active(move |style| style.bg(design.subtle))
-                    .child(
-                        h_flex()
+            .children(
+                preset_matches
+                    .iter()
+                    .take(6)
+                    .enumerate()
+                    .map(|(index, preset)| {
+                        let selected = first_preset_selected && index == 0;
+                        let latex = preset.latex;
+                        let clear_input = search_input.clone();
+                        let preview_el = render_preset_math_preview(preset, 14.0, design, cx);
+                        let mut row = v_flex()
+                            .id((ElementId::from("search-preset-row"), preset.id))
+                            .role(Role::Button)
+                            .aria_selected(selected)
+                            .aria_label(preset.title)
+                            .flex_shrink_0()
                             .w_full()
                             .min_w_0()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .line_height(px(17.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(design.text)
-                                    .child(preset.title),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(5.0))
-                                    .rounded(px(3.0))
-                                    .bg(design.subtle)
-                                    .text_size(px(10.5))
-                                    .line_height(px(15.0))
-                                    .text_color(design.text2)
-                                    .whitespace_nowrap()
-                                    .child(preset.subject),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .gap(px(4.0))
                             .overflow_hidden()
-                            .child(preview_el),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        on_load_preset(this, latex, window, cx);
-                        clear_input.update(cx, |input, cx| {
-                            input.set_value("", window, cx);
-                        });
-                    }));
-                if selected {
-                    row = row.bg(design.accent_soft);
-                }
-                row
-            }));
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(design.hover))
+                            .active(move |style| style.bg(design.subtle))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(12.5))
+                                            .line_height(px(17.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(design.text)
+                                            .child(preset.title),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px(px(5.0))
+                                            .rounded(px(3.0))
+                                            .bg(design.subtle)
+                                            .text_size(px(10.5))
+                                            .line_height(px(15.0))
+                                            .text_color(design.text2)
+                                            .whitespace_nowrap()
+                                            .child(preset.subject),
+                                    ),
+                            )
+                            .child(div().w_full().min_w_0().overflow_hidden().child(preview_el))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                on_load_preset(this, latex, window, cx);
+                                clear_input.update(cx, |input, cx| {
+                                    input.set_value("", window, cx);
+                                });
+                            }));
+                        if selected {
+                            row = row.bg(design.accent_soft);
+                        }
+                        row
+                    }),
+            );
     }
 
     panel.child(list).into_any_element()

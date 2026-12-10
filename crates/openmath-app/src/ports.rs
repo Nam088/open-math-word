@@ -30,6 +30,13 @@ pub trait OmmlCodecPort: Send + Sync {
     /// Renders a validated LaTeX equation into raster `PNG` bytes at the configured `DPI`.
     fn latex_to_png(&self, src: &LatexSource, opts: &ExportOptions) -> Result<Vec<u8>, AppError>;
 
+    /// Renders a validated LaTeX equation into a single-page `PDF` document at the configured `DPI`.
+    fn latex_to_pdf(&self, _src: &LatexSource, _opts: &ExportOptions) -> Result<Vec<u8>, AppError> {
+        Err(AppError::ConversionFailed(
+            "Chưa hỗ trợ xuất PDF trên codec này".to_string(),
+        ))
+    }
+
     /// Converts legacy VNI-encoded Vietnamese text inside `\text{...}` spans to Unicode.
     fn normalize_vni_latex(&self, raw_latex: &str) -> String;
 }

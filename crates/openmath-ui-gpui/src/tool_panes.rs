@@ -2134,15 +2134,7 @@ fn render_a11y_body(
                 .text_size(px(13.0))
                 .cleanable(true),
         )
-        .child(
-            div()
-                .absolute()
-                .left(px(4.0))
-                .right(px(4.0))
-                .bottom_0()
-                .h(px(1.0))
-                .bg(design.text3),
-        );
+;
 
     let auto_alt_for_fill = auto_alt.clone();
     let auto_gen_row = h_flex()

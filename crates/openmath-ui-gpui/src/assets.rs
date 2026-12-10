@@ -5,14 +5,23 @@ use gpui_kit::{App, AssetSource, Result, SharedString};
 const EQUATION_MARK: &str = "openmath/equation-mark.svg";
 
 const JETBRAINS_MONO_REGULAR: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
-const STIX_TWO_MATH_REGULAR: &[u8] = include_bytes!("../assets/fonts/STIXTwoMath-Regular.otf");
+pub(crate) const STIX_TWO_MATH_REGULAR: &[u8] = include_bytes!("../assets/fonts/STIXTwoMath-Regular.otf");
 const STIX_TWO_TEXT_REGULAR: &[u8] = include_bytes!("../assets/fonts/STIXTwoText-Regular.otf");
 const STIX_TWO_TEXT_ITALIC: &[u8] = include_bytes!("../assets/fonts/STIXTwoText-Italic.otf");
 const STIX_TWO_TEXT_BOLD: &[u8] = include_bytes!("../assets/fonts/STIXTwoText-Bold.otf");
 const STIX_TWO_TEXT_BOLD_ITALIC: &[u8] =
     include_bytes!("../assets/fonts/STIXTwoText-BoldItalic.otf");
 
-const BUNDLED_FONTS: [&[u8]; 6] = [
+const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+const INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
+
+const BUNDLED_FONTS: [&[u8]; 10] = [
+    INTER_REGULAR,
+    INTER_MEDIUM,
+    INTER_SEMIBOLD,
+    INTER_BOLD,
     JETBRAINS_MONO_REGULAR,
     STIX_TWO_MATH_REGULAR,
     STIX_TWO_TEXT_REGULAR,

@@ -346,6 +346,9 @@ impl<'a> Parser<'a> {
                 '_' => "_",
                 ' ' => "\u{00A0}",
                 ',' => "\u{2009}",
+                // `\!` (negative thin space) is kept as a zero-width space marker: renderers
+                // pull the neighbours together, writers turn it back into `\!`.
+                '!' => "\u{200B}",
                 ':' => "\u{205F}",
                 ';' => "\u{2004}",
                 '\\' => "\\\\",
@@ -367,7 +370,7 @@ impl<'a> Parser<'a> {
         match name {
             "frac" | "dfrac" | "tfrac" => self.parse_fraction(true),
             "sfrac" => self.parse_bevelled_fraction(),
-            "binom" => self.parse_binom(),
+            "binom" | "tbinom" | "dbinom" => self.parse_binom(),
             "sqrt" => self.parse_radical(),
             "textcolor" | "color" => self.parse_colored(),
             "xrightarrow" => self.parse_labeled_arrow("→"),
@@ -382,11 +385,16 @@ impl<'a> Parser<'a> {
             "textit" => self.parse_styled_text(TextStyle::Italic),
             "mathbb" => self.parse_mathbb(),
             "ce" => Ok(MathNode::Chemistry(self.read_raw_brace_text()?)),
+            "redoxmark" => Ok(MathNode::RedoxMark(
+                self.read_raw_brace_text()?.trim().to_string(),
+            )),
+            "redoxover" => self.parse_redox_link(StackPosition::Over),
+            "redoxunder" => self.parse_redox_link(StackPosition::Under),
             "boxed" => self.parse_simple_enclosure(EnclosureKind::Boxed),
             "cancel" => self.parse_simple_enclosure(EnclosureKind::Cancel),
             "overbrace" => self.parse_braced_enclosure(EnclosureKind::Overbrace, '^'),
             "underbrace" => self.parse_braced_enclosure(EnclosureKind::Underbrace, '_'),
-            "overset" => self.parse_stacked(StackPosition::Over),
+            "overset" | "stackrel" => self.parse_stacked(StackPosition::Over),
             "underset" => self.parse_stacked(StackPosition::Under),
             "substack" => self.parse_substack(cmd_pos),
             "pmod" => self.parse_pmod(),
@@ -493,6 +501,18 @@ impl<'a> Parser<'a> {
             kind,
             body: Box::new(body),
             label,
+        })
+    }
+
+    fn parse_redox_link(&mut self, position: StackPosition) -> Result<MathNode, DomainError> {
+        let from = self.read_raw_brace_text()?.trim().to_string();
+        let to = self.read_raw_brace_text()?.trim().to_string();
+        let label = self.read_raw_brace_text()?.trim().to_string();
+        Ok(MathNode::RedoxLink {
+            from,
+            to,
+            label,
+            position,
         })
     }
 
@@ -666,8 +686,33 @@ impl<'a> Parser<'a> {
         if env_name == "array" {
             return self.parse_array_environment(start_pos);
         }
+        match env_name.as_str() {
+            // `multline` breaks one long formula (often a long reaction) over several lines:
+            // the same shape as the editor's own multi-line document.
+            "multline" | "multline*" => {
+                let rows = self.parse_table_rows(&env_name, start_pos)?;
+                return Ok(MathNode::AlignedArray {
+                    alignments: vec![ColumnAlign::Left],
+                    rows,
+                });
+            }
+            // A display wrapper: the formula is just its body.
+            "equation" | "equation*" | "displaymath" => {
+                let mut rows = self.parse_table_rows(&env_name, start_pos)?;
+                if rows.len() == 1 && rows[0].len() == 1 {
+                    return Ok(rows.remove(0).remove(0));
+                }
+                return Ok(MathNode::Matrix {
+                    kind: MatrixKind::Plain,
+                    rows,
+                });
+            }
+            _ => {}
+        }
         let kind = match env_name.as_str() {
-            "matrix" | "aligned" | "align" | "align*" | "gathered" => MatrixKind::Plain,
+            "matrix" | "smallmatrix" | "aligned" | "align" | "align*" | "alignat" | "alignat*"
+            | "alignedat" | "gathered" | "gather" | "gather*" | "split" | "flalign"
+            | "flalign*" | "eqnarray" | "eqnarray*" => MatrixKind::Plain,
             "pmatrix" => MatrixKind::Parentheses,
             "bmatrix" => MatrixKind::Brackets,
             "Bmatrix" => MatrixKind::Braces,
@@ -804,6 +849,10 @@ fn is_relation_command(cmd: &str) -> bool {
             | "implies"
             | "impliedby"
             | "mapsto"
+            | "nearrow"
+            | "searrow"
+            | "nwarrow"
+            | "swarrow"
             | "in"
             | "notin"
             | "subset"
@@ -844,6 +893,15 @@ const fn to_blackboard_bold(ch: char) -> char {
         'X' => '𝕏',
         'Y' => '𝕐',
         '1' => '𝟙',
+        // Lowercase letters and digits live in the Mathematical Alphanumeric block.
+        'a'..='z' => match char::from_u32(0x1D552 + (ch as u32 - 'a' as u32)) {
+            Some(c) => c,
+            None => ch,
+        },
+        '0'..='9' => match char::from_u32(0x1D7D8 + (ch as u32 - '0' as u32)) {
+            Some(c) => c,
+            None => ch,
+        },
         other => other,
     }
 }
@@ -954,6 +1012,10 @@ fn map_symbol_command(name: &str) -> MathNode {
         "implies" => op("⟹"),
         "impliedby" => op("⟸"),
         "mapsto" => op("↦"),
+        "nearrow" => op("↗"),
+        "searrow" => op("↘"),
+        "nwarrow" => op("↖"),
+        "swarrow" => op("↙"),
         "in" => op("∈"),
         "notin" => op("∉"),
         "subset" => op("⊂"),
@@ -963,6 +1025,7 @@ fn map_symbol_command(name: &str) -> MathNode {
         "cup" => op("∪"),
         "cap" => op("∩"),
         "setminus" => op("∖"),
+        "mid" => op("∣"),
         "emptyset" | "varnothing" => id("∅"),
         "forall" => op("∀"),
         "exists" => op("∃"),

@@ -19,7 +19,7 @@ use super::common::{
 };
 use super::{MatrixBracketStyle, MatrixSize, PaletteHandlers, catalog_item, make_insert_fn};
 
-const UI_FONT: &str = ".SystemUIFont";
+use crate::design::UI_FONT;
 
 type MsgFn = fn(&'static Messages) -> &'static str;
 
@@ -246,7 +246,11 @@ fn render_dimension_group<T: Render>(
         design,
         m.ribbon.grp_dimensions.as_str(),
         false,
-        h_flex().items_center().gap(px(10.0)).child(mini_grid).child(presets),
+        h_flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(mini_grid)
+            .child(presets),
     )
 }
 
@@ -293,7 +297,7 @@ fn render_insert_cta(
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(
                     Icon::new(AssetIconName::Grid3x3)
-                        .with_size(px(28.0))
+                        .with_size(px(22.0))
                         .text_color(design.accent_text),
                 )
                 .child(
@@ -318,11 +322,7 @@ fn render_insert_cta(
         .into_any_element()
 }
 
-fn render_systems_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_systems_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     let rows = MATRIX_SYSTEM_ROWS
         .into_iter()
         .map(|(id, label_fn, display, template, icon)| {
@@ -331,9 +331,7 @@ fn render_systems_group(
             stacked_row_btn(
                 (ElementId::from("matrix-structure"), id),
                 label,
-                Icon::new(icon)
-                    .with_size(px(16.0))
-                    .text_color(design.text),
+                Icon::new(icon).with_size(px(15.0)).text_color(design.text2),
                 label,
                 design,
                 insert_cb(on_insert, display, template),
@@ -348,11 +346,7 @@ fn render_systems_group(
     )
 }
 
-fn render_elements_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_elements_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     let items = vec![
         rb_btn(
             "matrix-el-cdots",
@@ -420,17 +414,14 @@ fn render_elements_group(
             (MATRIX_ELEMENT_TEMPLATES[4].2)(m),
             34.0,
             false,
-            h_flex()
-                .items_end()
-                .child(div().italic().child("I"))
-                .child(
-                    div()
-                        .italic()
-                        .text_size(px(10.0))
-                        .line_height(px(10.0))
-                        .mb(px(-1.0))
-                        .child("n"),
-                ),
+            h_flex().items_end().child(div().italic().child("I")).child(
+                div()
+                    .italic()
+                    .text_size(px(10.0))
+                    .line_height(px(10.0))
+                    .mb(px(-1.0))
+                    .child("n"),
+            ),
             design,
             insert_cb(
                 on_insert,

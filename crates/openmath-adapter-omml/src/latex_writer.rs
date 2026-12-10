@@ -129,6 +129,7 @@ fn write_node(node: &MathNode, out: &mut String) {
             write_node(above, out);
             out.push('}');
         }
+        MathNode::RedoxMark(_) | MathNode::RedoxLink { .. } => write_redox(node, out),
         MathNode::BevelledFraction {
             numerator,
             denominator,
@@ -423,6 +424,34 @@ fn write_script(
     }
 }
 
+fn write_redox(node: &MathNode, out: &mut String) {
+    match node {
+        MathNode::RedoxMark(id) => {
+            out.push_str("\\redoxmark{");
+            out.push_str(id);
+            out.push('}');
+        }
+        MathNode::RedoxLink {
+            from,
+            to,
+            label,
+            position,
+        } => {
+            out.push_str(match position {
+                StackPosition::Over => "\\redoxover{",
+                StackPosition::Under => "\\redoxunder{",
+            });
+            out.push_str(from);
+            out.push_str("}{");
+            out.push_str(to);
+            out.push_str("}{");
+            out.push_str(label);
+            out.push('}');
+        }
+        _ => {}
+    }
+}
+
 fn script_base_needs_braces(base: &MathNode) -> bool {
     match base {
         MathNode::Row(items) => match items.as_slice() {
@@ -461,7 +490,9 @@ fn script_base_needs_braces(base: &MathNode) -> bool {
         | MathNode::AlignedArray { .. }
         | MathNode::Colored { .. }
         | MathNode::LabeledArrow { .. }
-        | MathNode::BevelledFraction { .. } => false,
+        | MathNode::BevelledFraction { .. }
+        | MathNode::RedoxMark(_)
+        | MathNode::RedoxLink { .. } => false,
     }
 }
 
@@ -841,6 +872,10 @@ fn unicode_operator_to_latex(op: &str) -> Option<&'static str> {
         "⟹" => Some("\\implies"),
         "⟸" => Some("\\impliedby"),
         "↦" => Some("\\mapsto"),
+        "↗" => Some("\\nearrow"),
+        "↘" => Some("\\searrow"),
+        "↖" => Some("\\nwarrow"),
+        "↙" => Some("\\swarrow"),
         "∈" => Some("\\in"),
         "∉" => Some("\\notin"),
         "⊂" => Some("\\subset"),
@@ -881,11 +916,13 @@ fn unicode_operator_to_latex(op: &str) -> Option<&'static str> {
         "…" => Some("\\ldots"),
         "⋯" => Some("\\cdots"),
         "⋮" => Some("\\vdots"),
+        "∣" => Some("\\mid"),
         "⋱" => Some("\\ddots"),
         "∭" => Some("\\iiint"),
         "∯" => Some("\\oiint"),
         "⨁" => Some("\\bigoplus"),
         "\u{2009}" => Some("\\,"),
+        "\u{200B}" => Some("\\!"),
         "\u{205F}" => Some("\\:"),
         "\u{2004}" => Some("\\;"),
         "\u{00A0}" => Some("\\ "),
@@ -951,6 +988,21 @@ mod tests {
     use crate::parser::parse_latex_ast;
 
     use super::*;
+
+    #[test]
+    fn diagonal_arrows_parse_and_round_trip() -> Result<(), DomainError> {
+        for (cmd, glyph) in [
+            ("\\nearrow", "↗"),
+            ("\\searrow", "↘"),
+            ("\\nwarrow", "↖"),
+            ("\\swarrow", "↙"),
+        ] {
+            let ast = parse_latex_ast(cmd)?;
+            assert_eq!(ast, MathNode::Operator(glyph.to_string()), "parse {cmd}");
+            assert_eq!(ast_to_latex(&ast), cmd, "write {glyph}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn round_trips_core_structures_cleanly() -> Result<(), DomainError> {

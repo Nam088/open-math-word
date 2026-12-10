@@ -11,6 +11,7 @@ use resvg::tiny_skia;
 use resvg::usvg;
 
 use crate::omml_writer::resolve_color_hex;
+use crate::svg_fonts;
 
 const BASE_FONT_PX: f32 = 24.0;
 const PADDING_PX: f32 = 16.0;
@@ -28,16 +29,20 @@ impl SvgBox {
     }
 }
 
+/// Bundled math font listed last so symbols missing from the text font resolve to STIX.
+const MATH_FALLBACK: &str = "'STIX Two Math'";
+
 /// Renders a [`MathNode`] AST into a standalone, crisp `SVG` document.
 #[must_use]
 pub fn ast_to_svg(node: &MathNode, opts: &ExportOptions) -> String {
-    let font = if opts.font_family.trim().is_empty() {
-        "Georgia, Times New Roman, serif"
+    let trimmed_font = opts.font_family.trim();
+    let font = if trimmed_font.is_empty() {
+        format!("Georgia, 'Times New Roman', {MATH_FALLBACK}, serif")
     } else {
-        opts.font_family.as_str()
+        format!("{trimmed_font}, Georgia, 'Times New Roman', {MATH_FALLBACK}, serif")
     };
 
-    let layout = layout_node(node, BASE_FONT_PX, font);
+    let layout = layout_node(node, BASE_FONT_PX, &font);
     let total_w = (layout.width + PADDING_PX * 2.0).max(32.0);
     let total_h = (layout.height() + PADDING_PX * 2.0).max(32.0);
     let baseline_y = PADDING_PX + layout.ascent;
@@ -57,19 +62,25 @@ pub fn ast_to_svg(node: &MathNode, opts: &ExportOptions) -> String {
          {body}\
          </g>\
          </svg>",
-        esc_font = escape_xml(font),
+        esc_font = escape_xml(&font),
         body = layout.content,
     )
 }
 
-/// Rasterizes an `SVG` string into `PNG` bytes scaled to `opts_dpi` (clamped 72..600).
-pub fn svg_to_png_bytes(svg: &str, dpi: u32) -> Result<Vec<u8>, AppError> {
+fn rasterize_svg_pixmap(
+    svg: &str,
+    dpi: u32,
+    min_scale: f32,
+) -> Result<(tiny_skia::Pixmap, f32, f32), AppError> {
     let clamped_dpi = dpi.clamp(72, 600);
     #[allow(clippy::cast_precision_loss)]
-    let scale = (clamped_dpi as f32 / 96.0).clamp(1.0, 6.25);
+    let scale = (clamped_dpi as f32 / 96.0).clamp(min_scale, 6.25);
 
-    let mut usvg_opts = usvg::Options::default();
-    usvg_opts.fontdb_mut().load_system_fonts();
+    // Same font database the layout measured with, so the PNG matches the computed widths.
+    let usvg_opts = usvg::Options {
+        fontdb: svg_fonts::database(),
+        ..usvg::Options::default()
+    };
 
     let tree = usvg::Tree::from_str(svg, &usvg_opts)
         .map_err(|e| AppError::ConversionFailed(format!("Không thể phân tích SVG: {e}")))?;
@@ -81,36 +92,106 @@ pub fn svg_to_png_bytes(svg: &str, dpi: u32) -> Result<Vec<u8>, AppError> {
     let px_h = ((size.height() * scale).ceil() as u32).max(1);
 
     let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h).ok_or_else(|| {
-        AppError::ConversionFailed("Không thể cấp phát bộ nhớ ảnh PNG".to_string())
+        AppError::ConversionFailed("Không thể cấp phát bộ nhớ ảnh".to_string())
     })?;
 
     let transform = tiny_skia::Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
+    Ok((pixmap, size.width(), size.height()))
+}
+
+/// Rasterizes an `SVG` string into `PNG` bytes scaled to `dpi` (clamped 72..600).
+pub fn svg_to_png_bytes(svg: &str, dpi: u32) -> Result<Vec<u8>, AppError> {
+    let (pixmap, _, _) = rasterize_svg_pixmap(svg, dpi, 1.0)?;
     pixmap
         .encode_png()
         .map_err(|e| AppError::ConversionFailed(format!("Không thể mã hóa PNG: {e}")))
+}
+
+/// Rasterizes an `SVG` string into a pure-Rust single-page `PDF 1.4` document at `dpi` (clamped 72..600).
+pub fn svg_to_pdf_bytes(svg: &str, dpi: u32) -> Result<Vec<u8>, AppError> {
+    let (pixmap, svg_w, svg_h) = rasterize_svg_pixmap(svg, dpi, 0.75)?;
+    let px_w = pixmap.width();
+    let px_h = pixmap.height();
+
+    let rgba = pixmap.data();
+    let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
+    for chunk in rgba.as_chunks::<4>().0 {
+        let a = chunk[3];
+        let bg = 255_u8.saturating_sub(a);
+        rgb.push(chunk[0].saturating_add(bg));
+        rgb.push(chunk[1].saturating_add(bg));
+        rgb.push(chunk[2].saturating_add(bg));
+    }
+
+    let width_pt = (f64::from(svg_w) * 72.0 / 96.0).max(1.0);
+    let height_pt = (f64::from(svg_h) * 72.0 / 96.0).max(1.0);
+    let content_stream = format!("q\n{width_pt:.4} 0 0 {height_pt:.4} 0 0 cm\n/Im0 Do\nQ\n");
+
+    let mut pdf = Vec::with_capacity(rgb.len() + 1024);
+    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+
+    let mut offsets = [0usize; 5];
+
+    offsets[0] = pdf.len();
+    pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+    offsets[1] = pdf.len();
+    pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+    offsets[2] = pdf.len();
+    let page_obj = format!(
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pt:.4} {height_pt:.4}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+    );
+    pdf.extend_from_slice(page_obj.as_bytes());
+
+    offsets[3] = pdf.len();
+    let img_header = format!(
+        "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {px_w} /Height {px_h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {} >>\nstream\n",
+        rgb.len()
+    );
+    pdf.extend_from_slice(img_header.as_bytes());
+    pdf.extend_from_slice(&rgb);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+
+    offsets[4] = pdf.len();
+    let contents_obj = format!(
+        "5 0 obj\n<< /Length {} >>\nstream\n{content_stream}endstream\nendobj\n",
+        content_stream.len()
+    );
+    pdf.extend_from_slice(contents_obj.as_bytes());
+
+    let xref_offset = pdf.len();
+    let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        let _ = writeln!(xref, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        xref,
+        "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n"
+    );
+    pdf.extend_from_slice(xref.as_bytes());
+
+    Ok(pdf)
 }
 
 fn layout_node(node: &MathNode, size: f32, font: &str) -> SvgBox {
     match node {
         MathNode::Row(items) => layout_row(items, size, font),
         MathNode::Identifier(s) => {
-            layout_text_box(if s == "\\mathbb{}" { "" } else { s }, size, true, false, font)
+            if s == "\\mathbb{}" {
+                return layout_text_box("", size, true, false, font);
+            }
+            // `f'` parses the apostrophe as an identifier: typeset a real, upright prime.
+            if s.chars().all(|c| c == '\'') {
+                let primes: String = s.chars().map(|_| '′').collect();
+                return layout_text_box(&primes, size, false, false, font);
+            }
+            layout_text_box(s, size, true, false, font)
         }
         MathNode::Number(n) => layout_text_box(n, size, false, false, font),
-        MathNode::Operator(op) => {
-            let pad = if is_spaced_op(op) { size * 0.25 } else { 0.0 };
-            let mut b = layout_text_box(op, size, false, false, font);
-            if pad > 0.0 {
-                b.content = format!(
-                    "<g transform=\"translate({pad:.2},0)\">{}</g>",
-                    b.content
-                );
-                b.width += pad * 2.0;
-            }
-            b
-        }
+        MathNode::Operator(op) => layout_operator(op, size, font, true),
         MathNode::Text { content, style } => layout_text_box(
             content,
             size * 0.94,
@@ -118,7 +199,7 @@ fn layout_node(node: &MathNode, size: f32, font: &str) -> SvgBox {
             matches!(style, TextStyle::Bold | TextStyle::BoldItalic),
             font,
         ),
-        MathNode::Chemistry(expr) => layout_text_box(expr, size * 0.95, false, false, font),
+        MathNode::Chemistry(expr) => layout_chemistry(expr, size * 0.95, font),
         MathNode::Fraction {
             numerator,
             denominator,
@@ -128,6 +209,13 @@ fn layout_node(node: &MathNode, size: f32, font: &str) -> SvgBox {
             numerator,
             denominator,
         } => layout_bevelled_fraction(numerator, denominator, size, font),
+        // Brackets are drawn by the enclosing row, which knows where its anchors landed.
+        MathNode::RedoxMark(_) | MathNode::RedoxLink { .. } => SvgBox {
+            width: 0.0,
+            ascent: 0.0,
+            descent: 0.0,
+            content: String::new(),
+        },
         MathNode::Radical { index, radicand } => {
             layout_radical(index.as_deref(), radicand, size, font)
         }
@@ -200,9 +288,17 @@ fn layout_row(items: &[MathNode], size: f32, font: &str) -> SvgBox {
     let mut content = String::new();
 
     for (idx, item) in items.iter().enumerate() {
-        let child = layout_node(item, size, font);
-        if idx > 0 {
+        let child = match item {
+            MathNode::Operator(op) if is_unary_sign(items, idx) => {
+                layout_operator(op, size, font, false)
+            }
+            _ => layout_node(item, size, font),
+        };
+        if idx > 0 && !is_space_node(item) && !is_space_node(&items[idx - 1]) {
             x += size * 0.06;
+            if function_gap(&items[idx - 1], item) {
+                x += size * 0.11;
+            }
         }
         let _ = write!(
             content,
@@ -222,12 +318,19 @@ fn layout_row(items: &[MathNode], size: f32, font: &str) -> SvgBox {
     }
 }
 
-fn layout_text_box(text: &str, size: f32, italic: bool, bold: bool, _font: &str) -> SvgBox {
-    let width = estimate_text_width(text, size).max(size * 0.25);
+fn layout_text_box(text: &str, size: f32, italic: bool, bold: bool, font: &str) -> SvgBox {
+    let width = estimate_text_width(text, size, font, italic, bold).max(size * 0.25);
     let style_attr = if italic { " font-style=\"italic\"" } else { "" };
     let weight_attr = if bold { " font-weight=\"bold\"" } else { "" };
+    // SVG collapses edge and repeated spaces unless told not to, while the width above counts
+    // them: `\text{ số hạng}` lost its leading space and ran into the `n` before it.
+    let space_attr = if text.starts_with(' ') || text.ends_with(' ') || text.contains("  ") {
+        " xml:space=\"preserve\""
+    } else {
+        ""
+    };
     let content = format!(
-        "<text x=\"0\" y=\"0\" stroke=\"none\" font-size=\"{size:.2}\"{style_attr}{weight_attr}>{}</text>",
+        "<text x=\"0\" y=\"0\" stroke=\"none\" font-size=\"{size:.2}\"{style_attr}{weight_attr}{space_attr}>{}</text>",
         escape_xml(text)
     );
     SvgBox {
@@ -474,6 +577,9 @@ fn layout_script(
     size: f32,
     font: &str,
 ) -> SvgBox {
+    if is_limit_operator(base) {
+        return layout_limit_operator(base, sub, sup, size, font);
+    }
     let base_box = layout_node(base, size, font);
     let sub_size = (size * 0.68).max(9.0);
     let mut width = base_box.width;
@@ -482,9 +588,24 @@ fn layout_script(
     let mut content = base_box.content;
 
     let mut script_w = 0.0f32;
-    if let Some(p) = sup {
-        let sup_box = layout_node(p, sub_size, font);
-        let sup_y = -base_box.ascent * 0.55;
+    let sup_box = sup.map(|p| layout_node(p, sub_size, font));
+    let sub_box = sub.map(|s| layout_node(s, sub_size, font));
+    // Raise a tall superscript (a fraction) so its bottom stays clear of the baseline.
+    let mut sup_y = sup_box.as_ref().map_or(0.0, |b| {
+        (-base_box.ascent * 0.55).min(-(size * 0.22 + b.descent))
+    });
+    // TeX-like shift: about a quarter em below the baseline, lower only for tall bases.
+    let mut sub_y = (base_box.descent - size * 0.24).max(0.0) + size * 0.24;
+    if let (Some(pb), Some(sb)) = (&sup_box, &sub_box) {
+        // Keep at least ~0.15em between the superscript and the subscript (TeX rule 18e).
+        let gap = (sub_y - sb.ascent) - (sup_y + pb.descent);
+        let need = size * 0.15 - gap;
+        if need > 0.0 {
+            sup_y -= need / 2.0;
+            sub_y += need / 2.0;
+        }
+    }
+    if let Some(sup_box) = sup_box {
         let _ = write!(
             content,
             "<g transform=\"translate({width:.2},{sup_y:.2})\">{}</g>",
@@ -493,9 +614,7 @@ fn layout_script(
         script_w = script_w.max(sup_box.width);
         ascent = ascent.max(-sup_y + sup_box.ascent);
     }
-    if let Some(s) = sub {
-        let sub_box = layout_node(s, sub_size, font);
-        let sub_y = base_box.descent + sub_box.ascent * 0.45;
+    if let Some(sub_box) = sub_box {
         let _ = write!(
             content,
             "<g transform=\"translate({width:.2},{sub_y:.2})\">{}</g>",
@@ -542,7 +661,43 @@ fn layout_nary(
     let mut descent = op_box.descent;
     let mut content = op_box.content;
 
-    if let Some(u) = upper {
+    let is_integral = matches!(
+        operator,
+        NaryOperator::Integral
+            | NaryOperator::DoubleIntegral
+            | NaryOperator::TripleIntegral
+            | NaryOperator::ContourIntegral
+            | NaryOperator::SurfaceIntegral
+    );
+    if is_integral {
+        // Integrals take their limits at the side (upper right, lower tucked under the slant).
+        let mut side_w = 0.0f32;
+        if let Some(u) = upper {
+            let ub = layout_node(u, sub_size, font);
+            let ux = op_box.width + size * 0.04;
+            let uy = -op_box.ascent * 0.72;
+            let _ = write!(
+                content,
+                "<g transform=\"translate({ux:.2},{uy:.2})\">{}</g>",
+                ub.content
+            );
+            ascent = ascent.max(-uy + ub.ascent);
+            side_w = side_w.max(ux + ub.width);
+        }
+        if let Some(l) = lower {
+            let lb = layout_node(l, sub_size, font);
+            let lx = (op_box.width - size * 0.32).max(0.0);
+            let ly = op_box.descent * 0.85 + lb.ascent * 0.35;
+            let _ = write!(
+                content,
+                "<g transform=\"translate({lx:.2},{ly:.2})\">{}</g>",
+                lb.content
+            );
+            descent = descent.max(ly + lb.descent);
+            side_w = side_w.max(lx + lb.width);
+        }
+        total_w = total_w.max(side_w);
+    } else if let Some(u) = upper {
         let ub = layout_node(u, sub_size, font);
         let ux = (op_box.width - ub.width).max(0.0) / 2.0;
         let uy = -(op_box.ascent + ub.descent + 2.0);
@@ -554,7 +709,7 @@ fn layout_nary(
         ascent = ascent.max(-uy + ub.ascent);
         total_w = total_w.max(ub.width);
     }
-    if let Some(l) = lower {
+    if let Some(l) = lower.filter(|_| !is_integral) {
         let lb = layout_node(l, sub_size, font);
         let lx = (op_box.width - lb.width).max(0.0) / 2.0;
         let ly = op_box.descent + lb.ascent + 2.0;
@@ -588,8 +743,35 @@ fn layout_nary(
     }
 }
 
+/// `aligned`/`align` parse to a plain matrix; every column after the first starting with a
+/// relation (`x &= 2`) marks a TeX alignment: right/left column pairs with no gap.
+fn is_alignment_grid(rows: &[Vec<MathNode>]) -> bool {
+    let starts_with_relation = |cell: &MathNode| {
+        let first = match cell {
+            MathNode::Row(items) => items.first(),
+            other => Some(other),
+        };
+        matches!(first, Some(MathNode::Operator(op)) if matches!(
+            op.as_str(),
+            "=" | "<" | ">" | "≤" | "≥" | "≠" | "≈" | "≡" | "∼" | "≃" | "≅" | "∝" | "→" | "⇒" | "⇔" | "↔"
+        ))
+    };
+    rows.iter().any(|r| r.len() > 1)
+        && rows
+            .iter()
+            .all(|r| r.iter().skip(1).step_by(2).all(starts_with_relation))
+}
+
 fn layout_matrix(kind: MatrixKind, rows: &[Vec<MathNode>], size: f32, font: &str) -> SvgBox {
-    let table = layout_grid(rows, &[], size, font);
+    let table = if kind == MatrixKind::Plain && is_alignment_grid(rows) {
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        let aligns: Vec<ColumnAlign> = (0..cols)
+            .map(|c| if c % 2 == 0 { ColumnAlign::Right } else { ColumnAlign::Left })
+            .collect();
+        layout_grid(rows, &aligns, 0.06, size, font)
+    } else {
+        layout_grid(rows, &[], 0.55, size, font)
+    };
     let (l, r) = match kind {
         MatrixKind::Plain => (DelimiterKind::Empty, DelimiterKind::Empty),
         MatrixKind::Parentheses => (DelimiterKind::ParenOpen, DelimiterKind::ParenClose),
@@ -601,7 +783,15 @@ fn layout_matrix(kind: MatrixKind, rows: &[Vec<MathNode>], size: f32, font: &str
         }
         MatrixKind::Cases => (DelimiterKind::BraceOpen, DelimiterKind::Empty),
     };
-    wrap_delims(l, r, &table, size, font)
+    // Breathing room between the cells and the stretchy delimiters.
+    let pad = if l == DelimiterKind::Empty { 0.0 } else { size * 0.22 };
+    let padded = SvgBox {
+        width: table.width + pad * 2.0,
+        ascent: table.ascent,
+        descent: table.descent,
+        content: format!("<g transform=\"translate({pad:.2},0)\">{}</g>", table.content),
+    };
+    wrap_delims(l, r, &padded, size, font)
 }
 
 fn layout_array(
@@ -610,12 +800,13 @@ fn layout_array(
     size: f32,
     font: &str,
 ) -> SvgBox {
-    layout_grid(rows, alignments, size, font)
+    layout_grid(rows, alignments, 0.55, size, font)
 }
 
 fn layout_grid(
     rows: &[Vec<MathNode>],
     alignments: &[ColumnAlign],
+    col_gap_em: f32,
     size: f32,
     font: &str,
 ) -> SvgBox {
@@ -632,24 +823,32 @@ fn layout_grid(
         }
     }
 
-    let col_gap = size * 0.55;
+    let col_gap = size * col_gap_em;
     let row_gap = size * 0.32;
-    let total_row_h: Vec<f32> = laid
+    // Each row gets its own ascent/descent so baselines line up and tall cells (fractions,
+    // subscripts) never spill into the next row or outside the delimiters.
+    let row_metrics: Vec<(f32, f32)> = laid
         .iter()
-        .map(|r| r.iter().map(SvgBox::height).fold(cell_size, f32::max))
+        .map(|r| {
+            r.iter().fold((cell_size * 0.72, cell_size * 0.24), |(a, d), c| {
+                (a.max(c.ascent), d.max(c.descent))
+            })
+        })
         .collect();
     #[allow(clippy::cast_precision_loss)]
-    let total_h: f32 =
-        total_row_h.iter().sum::<f32>() + row_gap * (laid.len().saturating_sub(1) as f32);
+    let total_h: f32 = row_metrics.iter().map(|(a, d)| a + d).sum::<f32>()
+        + row_gap * (laid.len().saturating_sub(1) as f32);
     #[allow(clippy::cast_precision_loss)]
     let total_w: f32 =
         col_widths.iter().sum::<f32>() + col_gap * (cols.saturating_sub(1) as f32);
 
     let mut content = String::new();
-    let mut y_cursor = -total_h / 2.0;
+    let top = math_axis(size) - total_h / 2.0;
+    let mut y_cursor = top;
     for (r_idx, row) in laid.iter().enumerate() {
-        let row_h = total_row_h[r_idx];
-        let baseline = y_cursor + row_h * 0.65;
+        let (row_asc, row_desc) = row_metrics[r_idx];
+        let row_h = row_asc + row_desc;
+        let baseline = y_cursor + row_asc;
         let mut x_cursor = 0.0f32;
         for (c_idx, cell) in row.iter().enumerate() {
             let cw = col_widths[c_idx];
@@ -670,8 +869,8 @@ fn layout_grid(
 
     SvgBox {
         width: total_w.max(size * 0.5),
-        ascent: total_h / 2.0 + size * 0.25,
-        descent: total_h / 2.0 - size * 0.15,
+        ascent: -top,
+        descent: top + total_h,
         content,
     }
 }
@@ -681,20 +880,21 @@ fn wrap_delims(
     right: DelimiterKind,
     inner: &SvgBox,
     size: f32,
-    font: &str,
+    _font: &str,
 ) -> SvgBox {
+    // Delimiters are drawn as paths that span the body exactly, instead of scaled glyphs
+    // whose height and baseline never match a 3-row matrix or a nested fraction.
+    let pad = size * 0.08;
+    let top = (-inner.ascent - pad).min(-size * 0.78);
+    let bottom = (inner.descent + pad).max(size * 0.24);
+    let gap = size * 0.08;
     let mut x = 0.0f32;
     let mut content = String::new();
-    let mut ascent = inner.ascent;
-    let mut descent = inner.descent;
-    let scale = (inner.height() / size).clamp(1.0, 3.0);
 
     if left != DelimiterKind::Empty {
-        let lb = layout_text_box(left.as_str(), size * scale, false, false, font);
-        content.push_str(&lb.content);
-        x += lb.width + 2.0;
-        ascent = ascent.max(lb.ascent);
-        descent = descent.max(lb.descent);
+        let (path, w) = delimiter_path(left, x, top, bottom, size);
+        content.push_str(&path);
+        x += w + gap;
     }
     let _ = write!(
         content,
@@ -703,24 +903,89 @@ fn wrap_delims(
     );
     x += inner.width;
     if right != DelimiterKind::Empty {
-        x += 2.0;
-        let rb = layout_text_box(right.as_str(), size * scale, false, false, font);
-        let _ = write!(
-            content,
-            "<g transform=\"translate({x:.2},0)\">{}</g>",
-            rb.content
-        );
-        x += rb.width;
-        ascent = ascent.max(rb.ascent);
-        descent = descent.max(rb.descent);
+        x += gap;
+        let (path, w) = delimiter_path(right, x, top, bottom, size);
+        content.push_str(&path);
+        x += w;
     }
 
     SvgBox {
         width: x,
-        ascent,
-        descent,
+        ascent: -top,
+        descent: bottom,
         content,
     }
+}
+
+/// Returns `(svg_path, width)` for one stretchy delimiter spanning `top..bottom` at `x`.
+fn delimiter_path(kind: DelimiterKind, x: f32, top: f32, bottom: f32, size: f32) -> (String, f32) {
+    let h = bottom - top;
+    let mid = f32::midpoint(top, bottom);
+    let w = (size * 0.26 + h * 0.06).min(size * 0.55);
+    let sw = (size * 0.06).clamp(1.2, 2.2);
+    let (l, r) = (x + w * 0.15, x + w * 0.85);
+    let d = match kind {
+        DelimiterKind::ParenOpen => {
+            format!("M {r:.2} {top:.2} Q {:.2} {mid:.2} {r:.2} {bottom:.2}", x - w * 0.35)
+        }
+        DelimiterKind::ParenClose => {
+            format!("M {l:.2} {top:.2} Q {:.2} {mid:.2} {l:.2} {bottom:.2}", x + w * 1.35)
+        }
+        DelimiterKind::BracketOpen => format!(
+            "M {r:.2} {top:.2} L {l:.2} {top:.2} L {l:.2} {bottom:.2} L {r:.2} {bottom:.2}"
+        ),
+        DelimiterKind::BracketClose => format!(
+            "M {l:.2} {top:.2} L {r:.2} {top:.2} L {r:.2} {bottom:.2} L {l:.2} {bottom:.2}"
+        ),
+        DelimiterKind::BraceOpen | DelimiterKind::BraceClose => {
+            let (tip, stem, end) = if kind == DelimiterKind::BraceOpen {
+                (l, x + w * 0.5, r)
+            } else {
+                (r, x + w * 0.5, l)
+            };
+            let k = (h * 0.1).min(size * 0.3);
+            format!(
+                "M {end:.2} {top:.2} Q {stem:.2} {top:.2} {stem:.2} {:.2} L {stem:.2} {:.2} \
+                 Q {stem:.2} {mid:.2} {tip:.2} {mid:.2} Q {stem:.2} {mid:.2} {stem:.2} {:.2} \
+                 L {stem:.2} {:.2} Q {stem:.2} {bottom:.2} {end:.2} {bottom:.2}",
+                top + k,
+                mid - k,
+                mid + k,
+                bottom - k
+            )
+        }
+        DelimiterKind::Pipe => {
+            let c = x + w / 2.0;
+            format!("M {c:.2} {top:.2} L {c:.2} {bottom:.2}")
+        }
+        DelimiterKind::DoublePipe => {
+            let (c1, c2) = (x + w * 0.3, x + w * 0.7);
+            format!("M {c1:.2} {top:.2} L {c1:.2} {bottom:.2} M {c2:.2} {top:.2} L {c2:.2} {bottom:.2}")
+        }
+        DelimiterKind::AngleOpen => {
+            format!("M {r:.2} {top:.2} L {l:.2} {mid:.2} L {r:.2} {bottom:.2}")
+        }
+        DelimiterKind::AngleClose => {
+            format!("M {l:.2} {top:.2} L {r:.2} {mid:.2} L {l:.2} {bottom:.2}")
+        }
+        DelimiterKind::FloorOpen => {
+            format!("M {l:.2} {top:.2} L {l:.2} {bottom:.2} L {r:.2} {bottom:.2}")
+        }
+        DelimiterKind::FloorClose => {
+            format!("M {r:.2} {top:.2} L {r:.2} {bottom:.2} L {l:.2} {bottom:.2}")
+        }
+        DelimiterKind::CeilOpen => {
+            format!("M {r:.2} {top:.2} L {l:.2} {top:.2} L {l:.2} {bottom:.2}")
+        }
+        DelimiterKind::CeilClose => {
+            format!("M {l:.2} {top:.2} L {r:.2} {top:.2} L {r:.2} {bottom:.2}")
+        }
+        DelimiterKind::Empty => return (String::new(), 0.0),
+    };
+    (
+        format!("<path d=\"{d}\" fill=\"none\" stroke-width=\"{sw:.2}\" stroke-linejoin=\"round\"/>"),
+        w,
+    )
 }
 
 fn layout_accent(symbol: &str, base: &MathNode, size: f32, font: &str) -> SvgBox {
@@ -761,6 +1026,60 @@ fn layout_accent(symbol: &str, base: &MathNode, size: f32, font: &str) -> SvgBox
         );
         return SvgBox {
             width: inner.width,
+            ascent: -y_peak + 2.0,
+            descent: inner.descent,
+            content,
+        };
+    }
+
+    if symbol == "\u{0304}" {
+        let y = -inner.ascent - size * 0.06;
+        let inset = (inner.width * 0.1).min(size * 0.08);
+        let content = format!(
+            "{}<line x1=\"{inset:.2}\" y1=\"{y:.2}\" x2=\"{:.2}\" y2=\"{y:.2}\" stroke-width=\"1.3\"/>",
+            inner.content,
+            inner.width - inset
+        );
+        return SvgBox {
+            width: inner.width,
+            ascent: -y + 2.0,
+            descent: inner.descent,
+            content,
+        };
+    }
+    if symbol == "\u{20D7}" || symbol == "\u{20D6}" {
+        let width = inner.width.max(size * 0.5);
+        let y = -inner.ascent - size * 0.14;
+        let head = (size * 0.14).max(3.0);
+        let (tip, back) = if symbol == "\u{20D7}" {
+            (width, width - head)
+        } else {
+            (0.0, head)
+        };
+        let content = format!(
+            "{}<path d=\"M 0 {y:.2} L {width:.2} {y:.2} M {back:.2} {:.2} L {tip:.2} {y:.2} L {back:.2} {:.2}\" fill=\"none\" stroke-width=\"1.3\"/>",
+            inner.content,
+            y - head * 0.7,
+            y + head * 0.7
+        );
+        return SvgBox {
+            width,
+            ascent: -y + head + 2.0,
+            descent: inner.descent,
+            content,
+        };
+    }
+    if symbol == "\u{0302}" {
+        let width = inner.width.max(size * 0.4);
+        let y_base = -inner.ascent - size * 0.04;
+        let y_peak = y_base - (size * 0.22).max(4.0);
+        let content = format!(
+            "{}<path d=\"M 0 {y_base:.2} L {:.2} {y_peak:.2} L {width:.2} {y_base:.2}\" fill=\"none\" stroke-width=\"1.2\"/>",
+            inner.content,
+            width / 2.0
+        );
+        return SvgBox {
+            width,
             ascent: -y_peak + 2.0,
             descent: inner.descent,
             content,
@@ -832,14 +1151,35 @@ fn layout_enclosure(
             }
         }
         EnclosureKind::Overbrace | EnclosureKind::Underbrace => {
-            let mut ascent = inner.ascent;
-            let mut descent = inner.descent;
-            let mut content = inner.content;
+            let over = kind == EnclosureKind::Overbrace;
+            let bh = (size * 0.24).max(5.0);
+            // `yb` touches the body, `yt` is the brace tip pointing at the label.
+            let (yb, yt) = if over {
+                let yb = -inner.ascent - 2.0;
+                (yb, yb - bh)
+            } else {
+                let yb = inner.descent + 2.0;
+                (yb, yb + bh)
+            };
+            let ym = f32::midpoint(yb, yt);
+            let w = inner.width.max(size * 0.5);
+            let xm = w / 2.0;
+            let q = (bh * 0.8).min(w / 4.0);
+            let mut ascent = if over { -yt } else { inner.ascent };
+            let mut descent = if over { inner.descent } else { yt };
+            let mut content = format!(
+                "{}<path d=\"M 0 {yb:.2} Q 0 {ym:.2} {q:.2} {ym:.2} L {:.2} {ym:.2} Q {xm:.2} {ym:.2} {xm:.2} {yt:.2} \
+                 Q {xm:.2} {ym:.2} {:.2} {ym:.2} L {:.2} {ym:.2} Q {w:.2} {ym:.2} {w:.2} {yb:.2}\" fill=\"none\" stroke-width=\"1.3\"/>",
+                inner.content,
+                xm - q,
+                xm + q,
+                w - q
+            );
             if let Some(lbl) = label {
                 let lb = layout_node(lbl, (size * 0.68).max(9.0), font);
-                let lx = (inner.width - lb.width) / 2.0;
-                if kind == EnclosureKind::Overbrace {
-                    let ly = -inner.ascent - lb.descent - 6.0;
+                let lx = (w - lb.width) / 2.0;
+                if over {
+                    let ly = yt - lb.descent - 2.0;
                     let _ = write!(
                         content,
                         "<g transform=\"translate({lx:.2},{ly:.2})\">{}</g>",
@@ -847,7 +1187,7 @@ fn layout_enclosure(
                     );
                     ascent = -ly + lb.ascent;
                 } else {
-                    let ly = inner.descent + lb.ascent + 6.0;
+                    let ly = yt + lb.ascent + 2.0;
                     let _ = write!(
                         content,
                         "<g transform=\"translate({lx:.2},{ly:.2})\">{}</g>",
@@ -857,7 +1197,7 @@ fn layout_enclosure(
                 }
             }
             SvgBox {
-                width: inner.width,
+                width: w,
                 ascent,
                 descent,
                 content,
@@ -907,24 +1247,425 @@ fn layout_stacked(
     }
 }
 
-fn estimate_text_width(text: &str, size: f32) -> f32 {
-    let mut w = 0.0f32;
-    for ch in text.chars() {
-        w += match ch {
-            'i' | 'l' | '!' | '.' | ',' | ':' | ';' | '|' => size * 0.34,
-            'm' | 'w' | 'M' | 'W' | '∑' | '∏' | '∬' | '∭' => size * 0.88,
-            c if c.is_ascii_uppercase() => size * 0.66,
-            _ => size * 0.56,
+/// Advance width of `text`: real glyph advances from the font the rasterizer will pick,
+/// falling back to the em table below for spacing characters and glyphs no font has.
+fn estimate_text_width(text: &str, size: f32, font: &str, italic: bool, bold: bool) -> f32 {
+    text.chars()
+        .map(|ch| {
+            let em = if is_tex_space(ch) {
+                None
+            } else {
+                svg_fonts::advance_em(font, italic, bold, ch)
+            };
+            em.unwrap_or_else(|| char_em(ch)) * size
+        })
+        .sum()
+}
+
+/// Spacing characters keep their TeX widths: fonts disagree on (or lack) these advances.
+const fn is_tex_space(ch: char) -> bool {
+    matches!(
+        ch,
+        ' ' | '\u{00A0}' | '\u{200A}' | '\u{200B}' | '\u{2009}' | '\u{205F}' | '\u{2004}' | '\u{2002}' | '\u{2001}' | '\u{2003}'
+    )
+}
+
+/// Approximate advance widths (em) for a serif math font such as Cambria / STIX / Georgia.
+fn char_em(ch: char) -> f32 {
+    match ch {
+        ' ' | '\u{00A0}' => 0.25,
+        // TeX spacing commands: `\,` `\:` `\;` `\quad`.
+        '\u{200A}' => 0.08,
+        '\u{200B}' => 0.0,
+        '\u{2009}' => 0.17,
+        '\u{205F}' => 0.22,
+        '\u{2004}' => 0.28,
+        '\u{2002}' => 0.5,
+        '\u{2001}' | '\u{2003}' => 1.0,
+        '\'' | '′' | '`' | '.' | ',' | ':' | ';' | '!' | '|' | 'i' | 'j' | 'l' => 0.28,
+        '″' | '(' | ')' | '[' | ']' | '{' | '}' | 'f' | 't' | 'r' | 'I' | '/' => 0.36,
+        'm' | 'w' => 0.78,
+        'M' | 'W' => 0.9,
+        'J' => 0.45,
+        '0'..='9' => 0.52,
+        '∫' | '∮' => 0.5,
+        '∬' => 0.8,
+        '∭' | '∯' => 1.05,
+        '∑' | '∏' | '∐' => 0.95,
+        '⋃' | '⋂' => 0.8,
+        '⨁' | '⨂' => 1.05,
+        '⋯' | '…' | '⋮' | '⋱' => 0.9,
+        '+' | '−' | '-' | '=' | '<' | '>' | '±' | '∓' | '×' | '÷' | '≤' | '≥' | '≠' | '≈'
+        | '≡' | '∼' | '≃' | '≅' | '∝' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '∪' | '∩' => 0.62,
+        '→' | '←' | '↔' | '⇒' | '⇐' | '⇔' | '↗' | '↘' | '↖' | '↙' | '↦' | '⇌' => 0.9,
+        '⟺' | '⟹' | '⟸' => 1.3,
+        '·' | '°' => 0.3,
+        c if c.is_ascii_uppercase() => 0.68,
+        c if c.is_ascii_lowercase() => 0.5,
+        c if c.is_alphabetic() => 0.55,
+        _ => 0.6,
+    }
+}
+
+/// Vertical position (relative to the baseline) of the math axis: fraction bars, `+`, `=`.
+fn math_axis(size: f32) -> f32 {
+    -size * 0.28
+}
+
+/// Lays out an operator; `spaced` adds binary/relation spacing (off for unary signs).
+fn layout_operator(op: &str, size: f32, font: &str, spaced: bool) -> SvgBox {
+    let glyph = match op {
+        "-" => "−",
+        "'" => "′",
+        other => other,
+    };
+    if op == "\u{200B}" {
+        // `\!`: a negative thin space.
+        return SvgBox {
+            width: -size * 0.17,
+            ascent: 0.0,
+            descent: 0.0,
+            content: String::new(),
         };
     }
-    w
+    let mut b = layout_text_box(glyph, size, false, false, font);
+    if spaced && is_spaced_op(op) {
+        // Script and limit sizes drop TeX's medium/thick spaces (`b^{n+1}`, `\sum_{i=1}`).
+        let pad = if size < BASE_FONT_PX * 0.8 {
+            size * 0.08
+        } else {
+            size * 0.22
+        };
+        b.content = format!("<g transform=\"translate({pad:.2},0)\">{}</g>", b.content);
+        b.width += pad * 2.0;
+    } else if spaced && matches!(op, "," | ";") {
+        b.width += size * 0.17;
+    }
+    b
+}
+
+/// True when the `+`/`-`/`±`/`∓` at `idx` is a sign (row start, or after another operator).
+fn is_unary_sign(items: &[MathNode], idx: usize) -> bool {
+    let MathNode::Operator(op) = &items[idx] else {
+        return false;
+    };
+    if !matches!(op.as_str(), "+" | "-" | "−" | "±" | "∓") {
+        return false;
+    }
+    match idx.checked_sub(1).map(|i| &items[i]) {
+        None => true,
+        Some(MathNode::Operator(prev)) => {
+            !matches!(
+                prev.as_str(),
+                ")" | "]" | "}" | "|" | "!" | "'" | "′" | "°" | "⋯" | "…" | "⋮" | "⋱"
+            )
+        }
+        Some(_) => false,
+    }
+}
+
+fn is_space_node(node: &MathNode) -> bool {
+    matches!(node, MathNode::Operator(op) | MathNode::Text { content: op, .. }
+        if !op.is_empty() && op.chars().all(|c| c.is_whitespace() || c == '\u{200B}'))
+}
+
+/// Matches the editor's TeX rules (`math_render::needs_gap_between`): `\sin` is an operator
+/// atom with a thin space before its argument and after an ordinary atom, but not before a
+/// bracket.
+fn is_function_atom(node: &MathNode) -> bool {
+    match node {
+        MathNode::Text {
+            content,
+            style: TextStyle::Normal,
+        } => matches!(
+            content.as_str(),
+            "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan"
+                | "sinh" | "cosh" | "tanh" | "ln" | "log" | "exp" | "lim" | "limsup" | "liminf"
+                | "max" | "min" | "sup" | "inf" | "det" | "gcd" | "argmax" | "argmin"
+        ),
+        MathNode::Script { base, .. } => is_function_atom(base),
+        _ => false,
+    }
+}
+
+fn function_gap(prev: &MathNode, next: &MathNode) -> bool {
+    let is_op = |n: &MathNode| matches!(n, MathNode::Operator(_));
+    if is_op(prev) || is_op(next) {
+        return false;
+    }
+    if is_function_atom(prev) {
+        return !matches!(next, MathNode::Delimiter { .. });
+    }
+    is_function_atom(next)
+}
+
+fn is_limit_operator(base: &MathNode) -> bool {
+    matches!(
+        base,
+        MathNode::Text { content, .. }
+            if matches!(
+                content.as_str(),
+                "lim" | "limsup" | "liminf" | "max" | "min" | "sup" | "inf" | "argmax" | "argmin"
+            )
+    )
+}
+
+/// `\lim_{x \to 0}`, `\max_{i}`: limits are stacked under/over the operator name.
+fn layout_limit_operator(
+    base: &MathNode,
+    sub: Option<&MathNode>,
+    sup: Option<&MathNode>,
+    size: f32,
+    font: &str,
+) -> SvgBox {
+    let bb = layout_node(base, size, font);
+    let lim_size = (size * 0.68).max(9.0);
+    let sub_box = sub.map(|n| layout_node(n, lim_size, font));
+    let sup_box = sup.map(|n| layout_node(n, lim_size, font));
+    let width = bb
+        .width
+        .max(sub_box.as_ref().map_or(0.0, |b| b.width))
+        .max(sup_box.as_ref().map_or(0.0, |b| b.width));
+    let mut content = format!(
+        "<g transform=\"translate({:.2},0)\">{}</g>",
+        (width - bb.width) / 2.0,
+        bb.content
+    );
+    let mut ascent = bb.ascent;
+    let mut descent = bb.descent;
+    if let Some(sb) = sub_box {
+        let y = bb.descent + sb.ascent * 0.8;
+        let _ = write!(
+            content,
+            "<g transform=\"translate({:.2},{y:.2})\">{}</g>",
+            (width - sb.width) / 2.0,
+            sb.content
+        );
+        descent = descent.max(y + sb.descent);
+    }
+    if let Some(pb) = sup_box {
+        let y = -bb.ascent - pb.descent;
+        let _ = write!(
+            content,
+            "<g transform=\"translate({:.2},{y:.2})\">{}</g>",
+            (width - pb.width) / 2.0,
+            pb.content
+        );
+        ascent = ascent.max(-y + pb.ascent);
+    }
+    SvgBox {
+        width: width + size * 0.12,
+        ascent,
+        descent,
+        content,
+    }
+}
+
+/// Appends `b` to a horizontal run at baseline offset `dy`, growing the run's metrics.
+fn push_run(run: &mut SvgBox, b: SvgBox, dy: f32) {
+    let _ = write!(
+        run.content,
+        "<g transform=\"translate({:.2},{dy:.2})\">{}</g>",
+        run.width, b.content
+    );
+    run.width += b.width;
+    run.ascent = run.ascent.max(b.ascent - dy);
+    run.descent = run.descent.max(b.descent + dy);
+}
+
+/// Minimal mhchem layout for `\ce{...}`: stoichiometric subscripts, charges, reaction
+/// arrows with conditions, gas (`^`) / precipitate (`v`) marks.
+/// A fixed arrow glyph (`⇌`, `↔`) with condition labels centered above and below it.
+fn layout_glyph_with_labels(
+    glyph: &str,
+    above: &MathNode,
+    below: Option<&MathNode>,
+    size: f32,
+    font: &str,
+) -> SvgBox {
+    let label_size = (size * 0.6).max(9.0);
+    let arrow = layout_text_box(glyph, size, false, false, font);
+    let top = layout_node(above, label_size, font);
+    let bottom = below.map(|b| layout_node(b, label_size, font));
+    let width = arrow
+        .width
+        .max(top.width)
+        .max(bottom.as_ref().map_or(0.0, |b| b.width))
+        + size * 0.2;
+    let mut content = String::new();
+    let _ = write!(
+        content,
+        "<g transform=\"translate({:.2},0)\">{}</g>",
+        (width - arrow.width) / 2.0,
+        arrow.content
+    );
+    let top_y = -arrow.ascent - top.descent - size * 0.02;
+    let _ = write!(
+        content,
+        "<g transform=\"translate({:.2},{top_y:.2})\">{}</g>",
+        (width - top.width) / 2.0,
+        top.content
+    );
+    let mut ascent = arrow.ascent + top.height() + size * 0.02;
+    let mut descent = arrow.descent;
+    if let Some(bottom) = bottom {
+        let y = arrow.descent + bottom.ascent + size * 0.02;
+        let _ = write!(
+            content,
+            "<g transform=\"translate({:.2},{y:.2})\">{}</g>",
+            (width - bottom.width) / 2.0,
+            bottom.content
+        );
+        descent = y + bottom.descent;
+    }
+    ascent = ascent.max(size * 0.7);
+    SvgBox {
+        width,
+        ascent,
+        descent,
+        content,
+    }
+}
+
+fn layout_chemistry(expr: &str, size: f32, font: &str) -> SvgBox {
+    let chars: Vec<char> = expr.chars().collect();
+    let small = (size * 0.7).max(9.0);
+    let sub_dy = size * 0.24;
+    let sup_dy = -size * 0.4;
+    let text = |t: &str, sz: f32| layout_text_box(t, sz, false, false, font);
+    let minus = |t: String| t.replace('-', "−");
+    let mut run = SvgBox {
+        width: 0.0,
+        ascent: size * 0.78,
+        descent: size * 0.24,
+        content: String::new(),
+    };
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        let at_boundary = i == 0 || chars[i - 1].is_whitespace();
+        let next_is_end = i + 1 >= chars.len() || chars[i + 1].is_whitespace();
+        let rest: String = chars[i..].iter().collect();
+        if ch.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Reaction arrows, optionally with a `[condition]`.
+        let arrow = [("<=>", "⇌"), ("<->", "↔"), ("->", "→"), ("<-", "←")]
+            .into_iter()
+            .find(|(pat, _)| rest.starts_with(pat));
+        if let Some((pat, glyph)) = arrow {
+            i += pat.chars().count();
+            // `->[above][below]`: up to two condition brackets, on any arrow.
+            let mut conds: Vec<String> = Vec::new();
+            while conds.len() < 2
+                && chars.get(i) == Some(&'[')
+                && let Some(end) = chars[i + 1..].iter().position(|c| *c == ']')
+            {
+                let raw: String = chars[i + 1..i + 1 + end].iter().collect();
+                conds.push(
+                    raw.replace("\\text{", "")
+                        .replace('}', "")
+                        .replace("^\\circ", "°")
+                        .replace("^{o}", "°")
+                        .replace("^o", "°"),
+                );
+                i += end + 2;
+            }
+            let label = |c: &String| MathNode::Text {
+                content: c.clone(),
+                style: TextStyle::Normal,
+            };
+            let above = conds.first().map(label);
+            let below = conds.get(1).map(label);
+            let pad = text(" ", size);
+            push_run(&mut run, pad, 0.0);
+            let arrow_box = match (above, glyph) {
+                (Some(a), "→" | "←") => layout_labeled_arrow(glyph, &a, below.as_ref(), size, font),
+                (Some(a), _) => {
+                    layout_glyph_with_labels(glyph, &a, below.as_ref(), size * 1.05, font)
+                }
+                (None, _) => text(glyph, size * 1.05),
+            };
+            push_run(&mut run, arrow_box, 0.0);
+            push_run(&mut run, text(" ", size), 0.0);
+            continue;
+        }
+        if ch == '^' && at_boundary {
+            push_run(&mut run, text("↑", size), 0.0);
+            i += 1;
+            continue;
+        }
+        if ch == 'v' && at_boundary && next_is_end {
+            push_run(&mut run, text("↓", size), 0.0);
+            i += 1;
+            continue;
+        }
+        if (ch == '^' || ch == '_')
+            && chars.get(i + 1) == Some(&'{')
+            && let Some(end) = chars[i + 2..].iter().position(|c| *c == '}')
+        {
+            let t: String = chars[i + 2..i + 2 + end].iter().collect();
+            let dy = if ch == '^' { sup_dy } else { sub_dy };
+            push_run(&mut run, text(&minus(t), small), dy);
+            i += end + 3;
+            continue;
+        }
+        if ch == '^' {
+            let start = i + 1;
+            let mut end = start;
+            while end < chars.len() && chars[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end < chars.len() && matches!(chars[end], '+' | '-') {
+                end += 1;
+            }
+            if end > start {
+                let t: String = chars[start..end].iter().collect();
+                push_run(&mut run, text(&minus(t), small), sup_dy);
+                i = end;
+                continue;
+            }
+        }
+        let prev = i.checked_sub(1).map(|p| chars[p]);
+        let after_species = prev.is_some_and(|p| p.is_ascii_alphabetic() || p == ')' || p == ']');
+        if ch.is_ascii_digit() && after_species {
+            let mut end = i;
+            while end < chars.len() && chars[end].is_ascii_digit() {
+                end += 1;
+            }
+            let t: String = chars[i..end].iter().collect();
+            push_run(&mut run, text(&t, small), sub_dy);
+            i = end;
+            continue;
+        }
+        if (ch == '+' || ch == '-') && prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == ')') {
+            push_run(&mut run, text(if ch == '-' { "−" } else { "+" }, small), sup_dy);
+            i += 1;
+            continue;
+        }
+        if ch == '+' {
+            let pad = size * 0.22;
+            let mut plus = text("+", size);
+            plus.content = format!("<g transform=\"translate({pad:.2},0)\">{}</g>", plus.content);
+            plus.width += pad * 2.0;
+            push_run(&mut run, plus, 0.0);
+            i += 1;
+            continue;
+        }
+        push_run(&mut run, text(&ch.to_string(), size), 0.0);
+        i += 1;
+    }
+    run
 }
 
 fn is_spaced_op(op: &str) -> bool {
     matches!(
         op,
-        "+" | "-" | "=" | "<" | ">" | "×" | "·" | "÷" | "±" | "≤" | "≥" | "≠" | "≈" | "→" | "⇒"
-            | "⇔" | "∈"
+        "+" | "-" | "−" | "=" | "<" | ">" | "×" | "·" | "÷" | "±" | "∓" | "≤" | "≥" | "≠" | "≈"
+            | "≡" | "∼" | "≃" | "≅" | "∝" | "→" | "←" | "↔" | "⇒" | "⇐" | "⇔" | "⟺" | "⟹"
+            | "⟸" | "↦" | "↗" | "↘" | "↖" | "↙" | "∈" | "∉" | "⊂" | "⊆" | "⊃" | "⊇" | "∪"
+            | "∩" | "∣"
     )
 }
 
@@ -942,6 +1683,39 @@ mod tests {
     use crate::parser::parse_latex_ast;
 
     use super::*;
+
+    fn svg_of(src: &str) -> Result<String, DomainError> {
+        Ok(ast_to_svg(&parse_latex_ast(src)?, &ExportOptions::default()))
+    }
+
+    #[test]
+    fn chemistry_is_typeset_not_dumped_as_source() -> Result<(), DomainError> {
+        let svg = svg_of(r"\ce{2H2 + O2 -> 2H2O}")?;
+        assert!(!svg.contains("-&gt;"), "raw mhchem arrow leaked: {svg}");
+        assert!(svg.contains('→'));
+        let ion = svg_of(r"\ce{SO4^2-}")?;
+        assert!(!ion.contains('^'), "raw caret leaked: {ion}");
+        assert!(ion.contains("2−"));
+        Ok(())
+    }
+
+    #[test]
+    fn minus_uses_real_minus_sign() -> Result<(), DomainError> {
+        let svg = svg_of("-b - c")?;
+        assert!(svg.contains('−'));
+        assert!(!svg.contains(">-<"), "hyphen-minus leaked: {svg}");
+        Ok(())
+    }
+
+    #[test]
+    fn braces_and_delimiters_are_drawn_as_paths() -> Result<(), DomainError> {
+        let brace = svg_of(r"\overbrace{a+b}^{n}")?;
+        assert!(brace.contains("<path"), "overbrace not drawn: {brace}");
+        let matrix = svg_of(r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \\ 5 & 6 \end{pmatrix}")?;
+        assert!(matrix.contains("<path"), "stretchy parens missing: {matrix}");
+        assert!(!matrix.contains(">(<"), "glyph paren still used: {matrix}");
+        Ok(())
+    }
 
     #[test]
     fn generates_valid_svg_and_png_bytes() -> Result<(), AppError> {
@@ -991,6 +1765,72 @@ mod tests {
 
         let sfrac_svg = ast_to_svg(&parse_latex_ast("\\sfrac{a}{b}")?, &opts);
         assert!(sfrac_svg.contains("<line "));
+        Ok(())
+    }
+
+    #[test]
+    fn emits_resilient_font_fallback_list() -> Result<(), DomainError> {
+        let ast = parse_latex_ast("x + y")?;
+        let svg = ast_to_svg(
+            &ast,
+            &ExportOptions {
+                dpi: 300,
+                transparent_bg: false,
+                font_family: "STIX Two Math".to_string(),
+            },
+        );
+        assert!(svg.contains("STIX Two Math, Georgia, 'Times New Roman', 'STIX Two Math', serif"));
+        Ok(())
+    }
+
+    #[test]
+    fn generates_valid_pdf_bytes_and_xref_offsets() -> Result<(), AppError> {
+        let ast = parse_latex_ast("\\int_0^1 x^2\\,dx").map_err(AppError::Domain)?;
+        let svg = ast_to_svg(&ast, &ExportOptions::default());
+        let pdf = svg_to_pdf_bytes(&svg, 150)?;
+
+        assert!(pdf.starts_with(b"%PDF-1.4"));
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Type /XObject /Subtype /Image"));
+        assert!(text.contains("/ColorSpace /DeviceRGB /BitsPerComponent 8"));
+        assert!(text.contains("xref"));
+        assert!(text.contains("trailer"));
+        assert!(text.contains("startxref"));
+        assert!(text.ends_with("%%EOF\n"));
+
+        for obj_num in 1..=5 {
+            let needle = format!("{obj_num} 0 obj\n");
+            let pos = pdf
+                .windows(needle.len())
+                .position(|w| w == needle.as_bytes())
+                .ok_or_else(|| AppError::ConversionFailed("missing obj".to_string()))?;
+            let expected_entry = format!("{pos:010} 00000 n ");
+            assert!(
+                text.contains(&expected_entry),
+                "xref missing entry {expected_entry}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn transparent_png_has_zero_alpha_background_pixels() -> Result<(), AppError> {
+        let ast = parse_latex_ast("x = 1").map_err(AppError::Domain)?;
+        let svg = ast_to_svg(
+            &ast,
+            &ExportOptions {
+                dpi: 150,
+                transparent_bg: true,
+                font_family: "Georgia".to_string(),
+            },
+        );
+        let png = svg_to_png_bytes(&svg, 150)?;
+        let pixmap = tiny_skia::Pixmap::decode_png(&png)
+            .map_err(|e| AppError::ConversionFailed(e.to_string()))?;
+        let top_left = pixmap
+            .pixel(0, 0)
+            .ok_or_else(|| AppError::ConversionFailed("empty pixmap".to_string()))?;
+        assert_eq!(top_left.alpha(), 0);
         Ok(())
     }
 }

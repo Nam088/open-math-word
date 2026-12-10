@@ -12,5 +12,7 @@ openmath-domain = { workspace = true }
 openmath-app = { workspace = true }
 quick-xml = { workspace = true }
 resvg = { workspace = true }
+# Same version usvg/fontdb already pull in: used to read glyph advances for layout.
+ttf-parser = "0.25"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 cfb = "0.17"

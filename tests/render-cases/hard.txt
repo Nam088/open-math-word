@@ -1,0 +1,31 @@
+# Hard layout cases for scripts/render-latex.sh -f tests/render-cases/hard.txt
+e^{x^{2}+\frac{1}{2}} + a_{i_{j}}^{k^{2}} + {}^{14}_{6}C + x_{n+1}^{(k)}
+\left(\frac{a}{b}\right)^{\frac{m}{n}} + \left[\left(x+1\right)^2 - 1\right]^3
+\sqrt{1+\sqrt{1+\sqrt{1+x}}} + \sqrt[n]{\frac{a^n}{b^n}}
+\frac{1}{1+\frac{1}{1+\frac{1}{1+x}}}
+\int_{0}^{\pi/2} \sin^{2}x\cos^{3}x\,dx = \left.\frac{\sin^3 x}{3}\right|_0^{\pi/2}
+\sum_{\substack{0\le i\le m \\ 0<j<n}} P(i,j) + \lim_{\substack{x\to 0\\ x>0}} f(x)
+\begin{pmatrix} \frac{1}{2} & \sqrt{3} \\ x^2 & \int_0^1 f \end{pmatrix} \begin{bmatrix} x \\ y \end{bmatrix} = \begin{bmatrix} 1 \\ 2 \end{bmatrix}
+\begin{cases} \dfrac{x^2-1}{x-1} & \text{khi } x \ne 1 \\ 2 & \text{khi } x = 1 \end{cases}
+\left\{\begin{array}{l} \sqrt{x+1} + y^2 = 3 \\ \dfrac{1}{x} - \dfrac{1}{y} = \dfrac{1}{6} \end{array}\right.
+\det\begin{vmatrix} a & b & c \\ d & e & f \\ g & h & i \end{vmatrix} = aei + bfg
+\overbrace{1+2+\cdots+n}^{n \text{ số hạng}} = \underbrace{\frac{n(n+1)}{2}}_{\text{Gauss}}
+f(x) = \begin{cases} x^2 & x \ge 0 \\ -x & x < 0 \end{cases} \Rightarrow f'(0)
+\oint_{\partial S} \vec{E}\cdot d\vec{A} = \frac{Q_{\text{enc}}}{\varepsilon_0}
+\nabla \times \vec{B} = \mu_0 \vec{J} + \mu_0\varepsilon_0 \frac{\partial \vec{E}}{\partial t}
+i\hbar\frac{\partial}{\partial t}\Psi(\vec{r},t) = \left[-\frac{\hbar^2}{2m}\nabla^2 + V\right]\Psi
+E = \frac{mc^2}{\sqrt{1-\frac{v^2}{c^2}}}
+u = U_0\sqrt{2}\cos\left(100\pi t - \frac{\pi}{3}\right)\,(\text{V})
+\overrightarrow{AB} \cdot \overrightarrow{AC} = \left|\overrightarrow{AB}\right| \left|\overrightarrow{AC}\right| \cos\widehat{BAC}
+\ce{2KMnO4 + 16HCl -> 2KCl + 2MnCl2 + 5Cl2 ^ + 8H2O}
+\ce{Cu + 4HNO3 -> Cu(NO3)2 + 2NO2 ^ + 2H2O}
+\ce{[Cu(NH3)4]^{2+} + 4H+ -> Cu^{2+} + 4NH4+}
+\ce{C6H12O6 ->[\text{men}][30-35^\circ C] 2C2H5OH + 2CO2}
+\ce{CH3COOC2H5 + NaOH ->[t^\circ] CH3COONa + C2H5OH}
+\ce{Fe3O4 + 8HCl -> FeCl2 + 2FeCl3 + 4H2O}
+\lim_{x\to+\infty}\left(1+\frac{1}{x}\right)^{x} = e
+\binom{n}{k} = \frac{n!}{k!\,(n-k)!}, \quad (a+b)^n = \sum_{k=0}^{n}\binom{n}{k}a^{n-k}b^k
+\iint\limits_{D} (x^2+y^2)\,dx\,dy = \int_0^{2\pi}\!\!\int_0^R r^3\,dr\,d\theta
+P(A\mid B) = \frac{P(B\mid A)\,P(A)}{P(B)}
+\log_{a}(xy) = \log_a x + \log_a y, \quad a^{\log_a b} = b
+x \in \left[-\frac{\pi}{2}; \frac{\pi}{2}\right] \setminus \{0\}, \; \forall \varepsilon > 0\; \exists \delta

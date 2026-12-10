@@ -119,8 +119,12 @@ const GEOMETRY_SYMBOLS: [(&str, &str, MsgFn); 6] = [
     ("∠", r"\angle", |m| m.ribbon.geom_angle.as_str()),
     ("⊥", r"\perp", |m| m.ribbon.geom_perp.as_str()),
     ("∥", r"\parallel", |m| m.ribbon.geom_parallel.as_str()),
-    ("∡", r"\measuredangle", |m| m.ribbon.geom_measuredangle.as_str()),
-    ("∢", r"\sphericalangle", |m| m.ribbon.geom_sphericalangle.as_str()),
+    ("∡", r"\measuredangle", |m| {
+        m.ribbon.geom_measuredangle.as_str()
+    }),
+    ("∢", r"\sphericalangle", |m| {
+        m.ribbon.geom_sphericalangle.as_str()
+    }),
 ];
 
 const CANCEL_SLASH_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 18">
@@ -184,11 +188,7 @@ fn render_functions_group(
     )
 }
 
-fn render_accents_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_accents_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     let items: Vec<AnyElement> = ACCENTS
         .iter()
         .map(|accent| {
@@ -224,7 +224,9 @@ fn render_accents_group(
         design,
         m.ribbon.grp_accents.as_str(),
         false,
-        grid_2_rows(4, 2.0, items),
+        // Extra row gap: a lower-row mark (¯ ˜ ˙) otherwise reads as belonging to the letter
+        // directly above it.
+        grid_2_rows(4, 6.0, items),
     )
 }
 
@@ -392,11 +394,7 @@ fn render_over_under_group(
     )
 }
 
-fn render_geometry_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_geometry_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     let items: Vec<AnyElement> = GEOMETRY_SYMBOLS
         .iter()
         .enumerate()

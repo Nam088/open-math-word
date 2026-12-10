@@ -14,9 +14,7 @@ use gpui_kit::{
     point, prelude::FluentBuilder as _, px, rgb,
 };
 use openmath_app::all_symbols;
-use openmath_domain::{
-    CopyFormat, InsertMode, MathFontChoice, MathNode, MatrixKind, OfficeTarget,
-};
+use openmath_domain::{CopyFormat, InsertMode, MathFontChoice, MathNode, MatrixKind, OfficeTarget};
 
 use crate::design::{Design, MATH_FONT, MATH_FONT_STIX_TEXT, MONO_FONT};
 use crate::i18n::{Messages, fmt, tr};
@@ -302,10 +300,9 @@ fn inline_command_label(command: &str, m: &'static Messages) -> &'static str {
         _ => {
             for symbol in all_symbols() {
                 if symbol.template == command
-                    || symbol
-                        .template
-                        .strip_prefix(command)
-                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['{', '_', '^', ' ']))
+                    || symbol.template.strip_prefix(command).is_some_and(|rest| {
+                        rest.is_empty() || rest.starts_with(['{', '_', '^', ' '])
+                    })
                 {
                     return symbol.tooltip.split(" (").next().unwrap_or(symbol.tooltip);
                 }
@@ -323,9 +320,8 @@ fn render_visual_stage_content<T: Render>(
     cx: &Context<T>,
 ) -> AnyElement {
     let base_px = 28.0 * (f32::from(data.zoom_percent) / 100.0);
-    let math_style =
-        MathRenderStyle::new(design, base_px, math_font(data.font_choice, cx))
-            .with_align(data.editor_align);
+    let math_style = MathRenderStyle::new(design, base_px, math_font(data.font_choice, cx))
+        .with_align(data.editor_align);
 
     let empty_ast = MathNode::Row(Vec::new());
     let ast = data
@@ -681,12 +677,7 @@ fn render_paper_footer<T: Render>(
     } else {
         for (idx, item) in data.breadcrumbs.iter().enumerate() {
             if idx > 0 {
-                crumbs = crumbs.child(
-                    div()
-                        .px(px(2.0))
-                        .text_color(design.text3)
-                        .child("›"),
-                );
+                crumbs = crumbs.child(div().px(px(2.0)).text_color(design.text3).child("›"));
             }
             if item.is_current {
                 crumbs = crumbs.child(
@@ -719,11 +710,13 @@ fn render_paper_footer<T: Render>(
         }
     }
 
-    let hint_text = data.visual_focused.then_some(if data.inline_command.is_some() {
-        m.preview.hint_inline_cmd.as_str()
-    } else {
-        m.preview.hint_visual_focus.as_str()
-    });
+    let hint_text = data
+        .visual_focused
+        .then_some(if data.inline_command.is_some() {
+            m.preview.hint_inline_cmd.as_str()
+        } else {
+            m.preview.hint_visual_focus.as_str()
+        });
 
     h_flex()
         .id("preview-paper-footer")
@@ -875,7 +868,9 @@ fn render_editor_format_strip<T: Render>(
                     .selected(selected)
                     .accessibility_label(tip)
                     .tooltip(tip)
-                    .child(render_align_segment_content(icon_data, label, selected, design))
+                    .child(render_align_segment_content(
+                        icon_data, label, selected, design,
+                    ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         on_align(this, align, window, cx);
                     }))
@@ -920,7 +915,9 @@ fn render_editor_format_strip<T: Render>(
                     .selected(selected)
                     .accessibility_label(tip)
                     .tooltip(tip)
-                    .child(render_align_segment_content(icon_data, label, selected, design))
+                    .child(render_align_segment_content(
+                        icon_data, label, selected, design,
+                    ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         on_valign(this, valign, window, cx);
                     }))
@@ -991,25 +988,32 @@ fn render_editor_format_strip<T: Render>(
         .flex_shrink_0()
         .items_center()
         .gap(px(2.0))
-        .children(color_options.into_iter().enumerate().map(|(idx, (name, hex, tip))| {
-            control(("editor-color", idx), design, cx)
-                .w(px(22.0))
-                .h(px(24.0))
-                .p_0()
-                .accessibility_label(tip)
-                .tooltip(tip)
-                .child(
-                    div()
-                        .size(px(12.0))
-                        .rounded(px(2.5))
-                        .bg(rgb(hex))
-                        .border_1()
-                        .border_color(design.stroke2),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    on_color(this, name, window, cx);
-                }))
-        }));
+        .children(
+            color_options
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (name, hex, tip))| {
+                    control(("editor-color", idx), design, cx)
+                        .w(px(20.0))
+                        .h(px(24.0))
+                        .p_0()
+                        .accessibility_label(tip)
+                        .tooltip(tip)
+                        .child(
+                            // Round dots read as a colour picker; six hard squares looked like a row of
+                            // stray toolbar icons.
+                            div()
+                                .size(px(11.0))
+                                .rounded_full()
+                                .bg(rgb(hex))
+                                .border_1()
+                                .border_color(design.stroke2),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_color(this, name, window, cx);
+                        }))
+                }),
+        );
 
     let multiline_tools = h_flex()
         .flex_shrink_0()
@@ -1077,9 +1081,12 @@ fn render_editor_format_strip<T: Render>(
         .child(multiline_tools)
         .child(div().flex_1().min_w(px(8.0)))
         .child(
+            // Shrinks with an ellipsis instead of being cut mid-word; the canvas footer repeats
+            // the same keys, so losing the tail costs nothing.
             div()
-                .flex_shrink_0()
-                .whitespace_nowrap()
+                .flex_shrink(1.0)
+                .min_w_0()
+                .truncate()
                 .text_size(px(11.0))
                 .text_color(design.text3)
                 .child(m.preview.hint_editor_strip.as_str()),
@@ -1096,7 +1103,12 @@ fn render_vertical_rail<T: Render>(
     let on_new_line = handlers.insert_new_line;
 
     let items: [(&'static str, &'static str, &'static str, &'static str); 8] = [
-        ("rail-frac", "a/b", r"\frac{}{}", m.preview.rail_frac.as_str()),
+        (
+            "rail-frac",
+            "a/b",
+            r"\frac{}{}",
+            m.preview.rail_frac.as_str(),
+        ),
         ("rail-sup", "xⁿ", "^{}", m.preview.rail_sup.as_str()),
         ("rail-sub", "xₙ", "_{}", m.preview.rail_sub.as_str()),
         ("rail-sqrt", "√", r"\sqrt{}", m.preview.rail_sqrt.as_str()),
@@ -1106,12 +1118,7 @@ fn render_vertical_rail<T: Render>(
             r"\left(  \right)",
             m.preview.rail_delim.as_str(),
         ),
-        (
-            "rail-int",
-            "∫",
-            r"\int_{}^{}",
-            m.preview.rail_int.as_str(),
-        ),
+        ("rail-int", "∫", r"\int_{}^{}", m.preview.rail_int.as_str()),
         ("rail-sum", "∑", r"\sum_{}^{}", m.preview.rail_sum.as_str()),
         (
             "rail-matrix",
@@ -1273,11 +1280,7 @@ fn render_visual_preview<T: Render>(
             );
 
         let aligned_line = match data.editor_align {
-            EditorAlign::Left => div()
-                .w_full()
-                .flex()
-                .items_start()
-                .child(placeholder_line),
+            EditorAlign::Left => div().w_full().flex().items_start().child(placeholder_line),
             EditorAlign::Center => div()
                 .w_full()
                 .flex()
@@ -1490,7 +1493,9 @@ fn render_visual_preview<T: Render>(
     let inline_popover = data
         .inline_command
         .filter(|_| data.visual_focused && editable)
-        .map(|cmd| render_inline_command_popover(cmd, data.inline_suggestions, handlers, design, cx));
+        .map(|cmd| {
+            render_inline_command_popover(cmd, data.inline_suggestions, handlers, design, cx)
+        });
 
     let document_sheet = v_flex()
         .relative()
@@ -1630,7 +1635,8 @@ fn format_xml_lines(raw: &str) -> Vec<String> {
             };
             let end = i + rel_end;
             let tag = &trimmed[i..=end];
-            let is_self_closing = tag.ends_with("/>") || tag.starts_with("<?") || tag.starts_with("<!");
+            let is_self_closing =
+                tag.ends_with("/>") || tag.starts_with("<?") || tag.starts_with("<!");
 
             if is_closing {
                 if !current.trim().is_empty() {
@@ -1711,10 +1717,7 @@ fn tokenize_xml_line(line: &str) -> Vec<(XmlTokenKind, String)> {
                 i += 1;
             }
             if i > name_start {
-                tokens.push((
-                    XmlTokenKind::TagName,
-                    chars[name_start..i].iter().collect(),
-                ));
+                tokens.push((XmlTokenKind::TagName, chars[name_start..i].iter().collect()));
             }
 
             while i < chars.len() && chars[i] != '>' {
@@ -1785,7 +1788,10 @@ fn render_code_preview<T: Render>(
     let m = tr(cx);
     let (title, copy_label) = match format {
         CopyFormat::Omml => (m.preview.tab_omml.as_str(), m.preview.copy_omml.as_str()),
-        CopyFormat::MathMl => (m.preview.tab_mathml.as_str(), m.preview.copy_mathml.as_str()),
+        CopyFormat::MathMl => (
+            m.preview.tab_mathml.as_str(),
+            m.preview.copy_mathml.as_str(),
+        ),
         CopyFormat::Latex => (m.common.latex.as_str(), m.preview.copy_latex.as_str()),
         CopyFormat::Svg => ("SVG", m.preview.copy_svg.as_str()),
     };
@@ -1926,11 +1932,7 @@ fn render_code_preview<T: Render>(
         .into_any_element()
 }
 
-fn dismiss_font_popover(
-    popover: &WeakEntity<PopoverState>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn dismiss_font_popover(popover: &WeakEntity<PopoverState>, window: &mut Window, cx: &mut App) {
     if let Some(popover) = popover.upgrade() {
         popover.update(cx, |state, cx| state.dismiss(window, cx));
     }
@@ -2325,17 +2327,15 @@ pub(crate) fn render_preview_panel<T: Render>(
             design,
             cx,
         ),
-        PreviewTab::Graph | PreviewTab::VariationTable => {
-            custom_body.unwrap_or_else(|| {
-                div()
-                    .flex_1()
-                    .size_full()
-                    .min_h_0()
-                    .min_w_0()
-                    .bg(design.canvas)
-                    .into_any_element()
-            })
-        }
+        PreviewTab::Graph | PreviewTab::VariationTable => custom_body.unwrap_or_else(|| {
+            div()
+                .flex_1()
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .bg(design.canvas)
+                .into_any_element()
+        }),
     };
 
     let tabs = design

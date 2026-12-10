@@ -1,15 +1,15 @@
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::{AnyElement, FontWeight, ParentElement as _, Styled as _, div, px};
 
-use crate::design::{Design, MONO_FONT};
+use crate::design::Design;
 use crate::i18n::Messages;
 
 use super::common::{
-    InsertFn, dashed_slot, dashed_slot_sm, grid_2_rows, insert_cb, large_struct_btn, rb_btn,
-    ribbon_divider, ribbon_group, sym_btn,
+    InsertFn, grid_2_rows, insert_cb, large_struct_btn, math_icon, rb_btn, ribbon_divider,
+    ribbon_group, sym_btn,
 };
 
-const UI_FONT: &str = ".SystemUIFont";
+use crate::design::UI_FONT;
 
 type MsgFn = fn(&'static Messages) -> &'static str;
 
@@ -69,12 +69,34 @@ const BASIC_OPERATORS: [(&str, &str, MsgFn); 12] = [
 
 const BASIC_FORMATS: [(&str, &str, MsgFn); 6] = [
     ("abc", r"\text{}", |m| m.ribbon.fmt_text.as_str()),
-    ("x", r"\mathbf{}", |m| m.ribbon.fmt_bf.as_str()),
-    ("x", r"\mathrm{}", |m| m.ribbon.fmt_rm.as_str()),
+    // Same "B" / "rm" vocabulary as the editor style strip, so the two buttons read apart.
+    ("B", r"\mathbf{}", |m| m.ribbon.fmt_bf.as_str()),
+    ("rm", r"\mathrm{}", |m| m.ribbon.fmt_rm.as_str()),
     (r"\,", r"\,", |m| m.ribbon.fmt_thin.as_str()),
     (r"\quad", r"\quad", |m| m.ribbon.fmt_quad.as_str()),
     ("𝔼", r"\mathbb{}", |m| m.ribbon.fmt_bb.as_str()),
 ];
+
+/// Pictures a math space as `a␣b` with an accent tick the width of the gap, instead of
+/// printing the raw `\,` / `\quad` command.
+fn spacing_icon(gap_px: f32, design: &Design) -> gpui_kit::Div {
+    gpui_kit::div()
+        .flex()
+        .items_end()
+        .text_size(px(14.0))
+        .child("a")
+        .child(
+            gpui_kit::div()
+                .w(px(gap_px))
+                .h(px(4.0))
+                .mb(px(2.0))
+                .border_b_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(design.accent_text),
+        )
+        .child("b")
+}
 
 pub(super) fn render(
     on_insert: &InsertFn,
@@ -95,70 +117,14 @@ fn render_structures_group(
     design: Design,
     m: &'static Messages,
 ) -> AnyElement {
-    let frac_preview = v_flex()
-        .items_center()
-        .gap(px(2.0))
-        .child(dashed_slot(design))
-        .child(div().w(px(16.0)).h(px(1.2)).bg(design.text))
-        .child(dashed_slot(design));
-
-    let sfrac_preview = h_flex()
-        .items_center()
-        .gap(px(1.0))
-        .child(div().mb(px(7.0)).child(dashed_slot_sm(design)))
-        .child(div().text_size(px(18.0)).line_height(px(20.0)).child("/"))
-        .child(div().mt(px(7.0)).child(dashed_slot_sm(design)));
-
-    let binom_preview = h_flex()
-        .items_center()
-        .gap(px(1.5))
-        .child(div().text_size(px(22.0)).line_height(px(22.0)).child("("))
-        .child(
-            v_flex()
-                .items_center()
-                .gap(px(3.0))
-                .child(dashed_slot_sm(design))
-                .child(dashed_slot_sm(design)),
-        )
-        .child(div().text_size(px(22.0)).line_height(px(22.0)).child(")"));
-
-    let scripts_preview = h_flex()
-        .items_center()
-        .child(div().italic().line_height(px(20.0)).child("x"))
-        .child(
-            v_flex()
-                .gap(px(4.0))
-                .ml(px(1.0))
-                .child(dashed_slot_sm(design))
-                .child(dashed_slot_sm(design)),
-        );
-
-    let sqrt_preview = h_flex()
-        .items_end()
-        .child(div().text_size(px(22.0)).line_height(px(22.0)).child("√"))
-        .child(
-            div()
-                .border_t_1()
-                .border_color(design.text)
-                .pt(px(3.0))
-                .px(px(3.0))
-                .ml(px(-1.0))
-                .child(dashed_slot(design)),
-        );
-
-    let nthroot_preview = h_flex()
-        .items_end()
-        .child(div().mb(px(11.0)).mr(px(-3.0)).child(dashed_slot_sm(design)))
-        .child(div().text_size(px(22.0)).line_height(px(22.0)).child("√"))
-        .child(
-            div()
-                .border_t_1()
-                .border_color(design.text)
-                .pt(px(3.0))
-                .px(px(3.0))
-                .ml(px(-1.0))
-                .child(dashed_slot(design)),
-        );
+    // Typeset by the formula renderer itself, so the icons share STIX metrics and script
+    // placement with the canvas instead of hand-placed boxes that drifted into each other.
+    let frac_preview = math_icon(r"\frac{}{}", design, 17.0);
+    let sfrac_preview = math_icon(r"\sfrac{}{}", design, 19.0);
+    let binom_preview = math_icon(r"\binom{}{}", design, 17.0);
+    let scripts_preview = math_icon(r"x_{}^{}", design, 17.0);
+    let sqrt_preview = math_icon(r"\sqrt{}", design, 21.0);
+    let nthroot_preview = math_icon(r"\sqrt[]{}", design, 21.0);
 
     let content = h_flex()
         .items_center()
@@ -242,11 +208,7 @@ fn render_operators_group(
     )
 }
 
-fn render_format_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_format_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     let items = vec![
         rb_btn(
             "basic-fmt-text",
@@ -286,10 +248,7 @@ fn render_format_group(
             (BASIC_FORMATS[3].2)(m),
             38.0,
             false,
-            div()
-                .font_family(MONO_FONT)
-                .text_size(px(11.0))
-                .child(BASIC_FORMATS[3].0),
+            spacing_icon(3.0, &design),
             design,
             insert_cb(on_insert, BASIC_FORMATS[3].0, BASIC_FORMATS[3].1),
         ),
@@ -298,10 +257,7 @@ fn render_format_group(
             (BASIC_FORMATS[4].2)(m),
             38.0,
             false,
-            div()
-                .font_family(MONO_FONT)
-                .text_size(px(11.0))
-                .child(BASIC_FORMATS[4].0),
+            spacing_icon(12.0, &design),
             design,
             insert_cb(on_insert, BASIC_FORMATS[4].0, BASIC_FORMATS[4].1),
         ),

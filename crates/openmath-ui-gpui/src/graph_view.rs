@@ -18,12 +18,12 @@ use gpui_kit::{
 
 use crate::design::{Design, MATH_FONT, MONO_FONT};
 use crate::graph_eval::{
-    GRAPH_EXAMPLES, GraphAnalysis, GraphCurve, GraphExample, GraphMode, MAX_TOTAL_CURVES,
-    MAX_VISIBLE_CURVES, ParsedCurve, SampledCurve, analyze_graph_for, axis_ticks, curve_color,
-    format_curve_display, format_vi_compact, format_vi_fixed, is_implicit_curve_input,
-    normalize_math_input, validate_domain_for,
+    GRAPH_EXAMPLES, GraphAnalysis, GraphCurve, GraphExample, GraphMode, GraphState,
+    MAX_TOTAL_CURVES, MAX_VISIBLE_CURVES, ParsedCurve, SampledCurve, analyze_graph_for, axis_ticks,
+    curve_color, export_graph_svg_for, format_curve_display, format_vi_compact, format_vi_fixed,
+    is_implicit_curve_input, normalize_math_input, validate_domain_for,
 };
-use crate::i18n::{Messages, current_locale, fmt, tr};
+use crate::i18n::{Locale, Messages, current_locale, fmt, tr};
 use crate::workspace_view::{EquationWorkspace, StatusLevel};
 
 const PLOT_PAD_LEFT: f32 = 40.0;
@@ -31,6 +31,44 @@ const PLOT_PAD_RIGHT: f32 = 16.0;
 const PLOT_PAD_TOP: f32 = 14.0;
 const PLOT_PAD_BOTTOM: f32 = 24.0;
 const MAX_CURVE_LABELS: [&str; 6] = ["f(x)", "g(x)", "h(x)", "k(x)", "p(x)", "q(x)"];
+
+/// Generates a standalone `680x300` SVG document representing the current graph state
+/// with optional transparent background, using [`Locale::Vi`] for metadata.
+#[must_use]
+#[allow(clippy::large_types_passed_by_value, dead_code)]
+pub(crate) fn export_graph_svg_with_options(
+    state: &GraphState,
+    style: Design,
+    transparent_bg: bool,
+) -> String {
+    export_graph_svg_with_options_for(state, style, Locale::Vi, transparent_bg)
+}
+
+/// Generates a standalone `680x300` SVG document representing the current graph state
+/// localized for `locale` with optional transparent background.
+#[must_use]
+#[allow(clippy::large_types_passed_by_value)]
+pub(crate) fn export_graph_svg_with_options_for(
+    state: &GraphState,
+    style: Design,
+    locale: Locale,
+    transparent_bg: bool,
+) -> String {
+    let svg = export_graph_svg_for(state, style, locale);
+    if !transparent_bg {
+        return svg;
+    }
+    let mut out = String::with_capacity(svg.len());
+    for line in svg.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with(r#"<rect x="0" y="0" width="680" height="300" fill=""#) {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
 
 /// Renders the full v2.1 Graph View inside the preview card body (Artboards 04, 21, 33, 35).
 pub(crate) fn render_graph_view(
@@ -134,7 +172,12 @@ fn render_left_panel(
                             .child(m.graph.empty_list_subtitle.as_str()),
                     ),
             )
-            .child(render_add_curve_section(add_disabled, at_visible_cap, design, cx))
+            .child(render_add_curve_section(
+                add_disabled,
+                at_visible_cap,
+                design,
+                cx,
+            ))
             .child(
                 v_flex()
                     .w_full()
@@ -163,27 +206,22 @@ fn render_left_panel(
                     .w_full()
                     .min_w_0()
                     .gap(px(2.0))
-                    .children(
-                        workspace
-                            .graph_state
-                            .curves
-                            .iter()
-                            .enumerate()
-                            .map(|(idx, curve)| {
-                                let sampled = analysis.curves.get(idx);
-                                render_curve_row(
-                                    idx,
-                                    curve,
-                                    sampled,
-                                    idx == selected_idx,
-                                    true,
-                                    at_visible_cap,
-                                    mode,
-                                    design,
-                                    cx,
-                                )
-                            }),
-                    ),
+                    .children(workspace.graph_state.curves.iter().enumerate().map(
+                        |(idx, curve)| {
+                            let sampled = analysis.curves.get(idx);
+                            render_curve_row(
+                                idx,
+                                curve,
+                                sampled,
+                                idx == selected_idx,
+                                true,
+                                at_visible_cap,
+                                mode,
+                                design,
+                                cx,
+                            )
+                        },
+                    )),
             )
             .when_some(selected_curve, |panel, curve| {
                 panel.child(render_selected_expr_editor(
@@ -197,7 +235,12 @@ fn render_left_panel(
                     design,
                 ))
             })
-            .child(render_add_curve_section(add_disabled, at_visible_cap, design, cx))
+            .child(render_add_curve_section(
+                add_disabled,
+                at_visible_cap,
+                design,
+                cx,
+            ))
             .when(examples_open, |panel| {
                 panel.child(
                     v_flex()
@@ -469,8 +512,10 @@ fn render_mode_switch(
                     this.graph_state.error_banner_dismissed = false;
                     // Provide an idiomatic starter expression when switching into non-function modes
                     // if the selected curve still looks like a default y = f(x) expression.
-                    if let Some(curve) =
-                        this.graph_state.curves.get_mut(this.graph_state.selected_idx)
+                    if let Some(curve) = this
+                        .graph_state
+                        .curves
+                        .get_mut(this.graph_state.selected_idx)
                     {
                         let needs_seed = match mode {
                             GraphMode::Parametric => {
@@ -596,12 +641,7 @@ fn render_curve_row(
             .hover(move |style| style.bg(design.hover).text_color(design.text))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                let current_visible = this
-                    .graph_state
-                    .curves
-                    .iter()
-                    .filter(|c| c.visible)
-                    .count();
+                let current_visible = this.graph_state.curves.iter().filter(|c| c.visible).count();
                 if let Some(c) = this.graph_state.curves.get_mut(idx) {
                     if c.visible {
                         c.visible = false;
@@ -912,12 +952,7 @@ fn render_add_curve_section(
             .child(Icon::new(IconName::Plus).with_size(px(16.0)))
             .child(m.graph.add_function.as_str())
             .on_click(cx.listener(|this, _, window, cx| {
-                let visible_count = this
-                    .graph_state
-                    .curves
-                    .iter()
-                    .filter(|c| c.visible)
-                    .count();
+                let visible_count = this.graph_state.curves.iter().filter(|c| c.visible).count();
                 if visible_count >= MAX_VISIBLE_CURVES
                     || this.graph_state.curves.len() >= MAX_TOTAL_CURVES
                 {
@@ -1015,12 +1050,8 @@ fn render_plot_from_equation_button(
             } else {
                 let will_need_slot = !this.graph_state.curves[idx].visible;
                 if will_need_slot {
-                    let visible_count = this
-                        .graph_state
-                        .curves
-                        .iter()
-                        .filter(|c| c.visible)
-                        .count();
+                    let visible_count =
+                        this.graph_state.curves.iter().filter(|c| c.visible).count();
                     if visible_count >= MAX_VISIBLE_CURVES
                         && let Some((hide_idx, _)) = this
                             .graph_state
@@ -1111,7 +1142,12 @@ fn render_right_panel(
                 p
             }
         })
-        .child(render_plot_canvas(workspace, Rc::clone(analysis), design, cx));
+        .child(render_plot_canvas(
+            workspace,
+            Rc::clone(analysis),
+            design,
+            cx,
+        ));
 
     panel.into_any_element()
 }
@@ -1356,14 +1392,11 @@ fn render_overflow_banner(
         .border_1()
         .border_color(design.warn_line)
         .child(
-            div()
-                .pt(px(2.0))
-                .flex_shrink_0()
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .with_size(px(16.0))
-                        .text_color(design.warn),
-                ),
+            div().pt(px(2.0)).flex_shrink_0().child(
+                Icon::new(IconName::TriangleAlert)
+                    .with_size(px(16.0))
+                    .text_color(design.warn),
+            ),
         )
         .child(
             v_flex()
@@ -1464,6 +1497,8 @@ struct PlotSnapshot {
     hover_x: Option<f64>,
     hover_y: Option<f64>,
     design: Design,
+    /// Axis names (`t`/`v` for physics `v(t) = …` curves, otherwise `x`/`y`).
+    axis_names: (String, String),
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1494,6 +1529,11 @@ fn render_plot_canvas(
         hover_x: workspace.graph_state.hover_x,
         hover_y: workspace.graph_state.hover_y,
         design,
+        axis_names: if workspace.graph_state.mode == GraphMode::Function {
+            crate::graph_eval::function_axis_names(&workspace.graph_state.curves)
+        } else {
+            ("x".to_owned(), "y".to_owned())
+        },
     };
 
     let plot_rect_cell = Rc::new(Cell::new(None::<Bounds<Pixels>>));
@@ -1589,10 +1629,7 @@ fn render_plot_canvas(
     stage.into_any_element()
 }
 
-fn render_empty_canvas_overlay(
-    design: Design,
-    cx: &mut Context<EquationWorkspace>,
-) -> AnyElement {
+fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspace>) -> AnyElement {
     let m = tr(cx);
     let mut card = v_flex()
         .max_w(px(360.0))
@@ -1652,36 +1689,42 @@ fn render_empty_canvas_overlay(
                 .flex_wrap()
                 .justify_center()
                 .gap(px(6.0))
-                .children(GRAPH_EXAMPLES.iter().take(3).enumerate().map(|(idx, example)| {
-                    let title = example.title(m);
-                    let example_copy = *example;
-                    h_flex()
-                        .id(("graph-canvas-quick-example", idx))
-                        .role(Role::Button)
-                        .aria_label(title)
-                        .h(px(28.0))
-                        .px(px(10.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(14.0))
-                        .border_1()
-                        .border_color(design.stroke2)
-                        .bg(design.paper)
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(design.text)
-                        .cursor_pointer()
-                        .hover(move |style| {
-                            style
-                                .bg(design.accent_soft)
-                                .border_color(design.accent_line)
-                                .text_color(design.accent_text)
-                        })
-                        .child(title)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            apply_graph_example(this, &example_copy, window, cx);
-                        }))
-                })),
+                .children(
+                    GRAPH_EXAMPLES
+                        .iter()
+                        .take(3)
+                        .enumerate()
+                        .map(|(idx, example)| {
+                            let title = example.title(m);
+                            let example_copy = *example;
+                            h_flex()
+                                .id(("graph-canvas-quick-example", idx))
+                                .role(Role::Button)
+                                .aria_label(title)
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(14.0))
+                                .border_1()
+                                .border_color(design.stroke2)
+                                .bg(design.paper)
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(design.text)
+                                .cursor_pointer()
+                                .hover(move |style| {
+                                    style
+                                        .bg(design.accent_soft)
+                                        .border_color(design.accent_line)
+                                        .text_color(design.accent_text)
+                                })
+                                .child(title)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    apply_graph_example(this, &example_copy, window, cx);
+                                }))
+                        }),
+                ),
         );
 
     div()
@@ -1744,8 +1787,16 @@ fn paint_graph_scene(
         top + norm * height
     };
 
-    let x_ticks = axis_ticks(bounds.x_min, bounds.x_max, (f64::from(width) / 60.0).clamp(5.0, 12.0));
-    let y_ticks = axis_ticks(bounds.y_min, bounds.y_max, (f64::from(height) / 48.0).clamp(4.0, 8.0));
+    let x_ticks = axis_ticks(
+        bounds.x_min,
+        bounds.x_max,
+        (f64::from(width) / 60.0).clamp(5.0, 12.0),
+    );
+    let y_ticks = axis_ticks(
+        bounds.y_min,
+        bounds.y_max,
+        (f64::from(height) / 48.0).clamp(4.0, 8.0),
+    );
 
     let design = snap.design;
 
@@ -1825,10 +1876,7 @@ fn paint_graph_scene(
             }
             let color_rgba = curve_color(design, sampled.color_slot);
             let color_hsla: Hsla = color_rgba.into();
-            let dashed = snap
-                .curves_meta
-                .get(sampled.curve_idx)
-                .is_some_and(|m| m.2);
+            let dashed = snap.curves_meta.get(sampled.curve_idx).is_some_and(|m| m.2);
             let stroke_w = if sampled.curve_idx == snap.selected_idx {
                 3.0
             } else {
@@ -2063,28 +2111,28 @@ fn paint_graph_scene(
     };
 
     paint_text(
-        "x",
+        &snap.axis_names.0,
         point(
             px(left + width - 14.0),
             px((x_axis_y - 19.0).clamp(top + 2.0, top + height - 18.0)),
         ),
         14.0,
         tick_color,
-        Some(12.0),
+        Some(24.0),
         true,
         TextAlign::Right,
         window,
         cx,
     );
     paint_text(
-        "y",
+        &snap.axis_names.1,
         point(
             px((y_axis_x + 6.0).clamp(left + 4.0, left + width - 14.0)),
             px(top + 2.0),
         ),
         14.0,
         tick_color,
-        Some(12.0),
+        Some(24.0),
         true,
         TextAlign::Left,
         window,
@@ -2102,7 +2150,9 @@ fn active_trace_target(snap: &PlotSnapshot) -> Option<ActiveTrace<'_>> {
         && selected.color_slot.is_some()
     {
         match selected.parsed.as_ref() {
-            Some(ParsedCurve::Explicit(expr)) => return Some(ActiveTrace::Explicit(selected, expr)),
+            Some(ParsedCurve::Explicit(expr)) => {
+                return Some(ActiveTrace::Explicit(selected, expr));
+            }
             Some(ParsedCurve::Implicit(_)) if !selected.segments.is_empty() => {
                 return Some(ActiveTrace::Implicit(selected));
             }
@@ -2308,4 +2358,35 @@ fn paint_text(
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::design::{Design, ThemeMode};
+    use crate::graph_eval::GraphState;
+    use crate::i18n::Locale;
+
+    use super::{export_graph_svg_with_options, export_graph_svg_with_options_for};
+
+    #[test]
+    fn graph_export_supports_transparent_bg_png_and_pdf() {
+        let state = GraphState::default();
+        let design = Design::for_mode(ThemeMode::Light);
+
+        let opaque_svg = export_graph_svg_with_options(&state, design, false);
+        assert!(opaque_svg.contains(r#"<rect x="0" y="0" width="680" height="300" fill=""#));
+
+        let transparent_svg = export_graph_svg_with_options_for(&state, design, Locale::En, true);
+        assert!(!transparent_svg.contains(r#"<rect x="0" y="0" width="680" height="300" fill=""#));
+        assert!(transparent_svg.contains("Function graph"));
+
+        let png = openmath_adapter_omml::svg_to_png_bytes(&transparent_svg, 150);
+        assert!(png.is_ok());
+
+        let pdf = openmath_adapter_omml::svg_to_pdf_bytes(&opaque_svg, 150);
+        assert!(
+            pdf.as_ref()
+                .is_ok_and(|bytes| bytes.starts_with(b"%PDF-1.4"))
+        );
+    }
 }

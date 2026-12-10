@@ -47,6 +47,19 @@ pub(super) fn render(
             )),
     );
 
+    let physics = tools_group(
+        design,
+        m.ribbon.grp_physics.as_str(),
+        h_flex().items_center().child(large_tool_btn(
+            "tool-circuit",
+            m.ribbon.tip_circuit.as_str(),
+            m.ribbon.tool_circuit.as_str(),
+            gpui_kit::assets::IconName::CircuitBoard,
+            design,
+            Rc::clone(&actions.open_circuit),
+        )),
+    );
+
     let import_group = tools_group(
         design,
         m.ribbon.grp_import.as_str(),
@@ -151,6 +164,8 @@ pub(super) fn render(
     vec![
         tables,
         ribbon_divider(design),
+        physics,
+        ribbon_divider(design),
         import_group,
         ribbon_divider(design),
         document_group,
@@ -195,7 +210,7 @@ fn large_tool_btn(
     id: impl Into<ElementId>,
     tooltip: impl Into<SharedString>,
     label: &'static str,
-    icon: IconName,
+    icon: impl Into<Icon>,
     design: Design,
     on_click: ClickFn,
 ) -> AnyElement {
@@ -221,7 +236,7 @@ fn large_tool_btn(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(
             Icon::new(icon)
-                .with_size(px(26.0))
+                .with_size(px(22.0))
                 .text_color(design.accent_text),
         )
         .child(
@@ -267,7 +282,7 @@ fn tools_row_btn(
         .hover(move |style| style.bg(design.hover).border_color(design.hover_border()))
         .active(move |style| style.bg(design.subtle))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(Icon::new(icon).with_size(px(16.0)).text_color(design.text))
+        .child(Icon::new(icon).with_size(px(15.0)).text_color(design.text2))
         .child(label)
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()

@@ -13,7 +13,7 @@ use crate::latex_writer::ast_to_latex;
 use crate::mathml_writer::ast_to_mathml;
 use crate::parser::parse_latex_ast;
 use crate::reverse_codec::omml_or_mathml_to_latex;
-use crate::svg_exporter::{ast_to_svg, svg_to_png_bytes};
+use crate::svg_exporter::{ast_to_svg, svg_to_pdf_bytes, svg_to_png_bytes};
 use crate::vni::normalize_vni_in_latex;
 
 const OMML_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -72,6 +72,11 @@ impl OmmlCodecPort for QuickXmlOmmlCodec {
     fn latex_to_png(&self, src: &LatexSource, opts: &ExportOptions) -> Result<Vec<u8>, AppError> {
         let svg = self.latex_to_svg(src, opts)?;
         svg_to_png_bytes(&svg, opts.dpi)
+    }
+
+    fn latex_to_pdf(&self, src: &LatexSource, opts: &ExportOptions) -> Result<Vec<u8>, AppError> {
+        let svg = self.latex_to_svg(src, opts)?;
+        svg_to_pdf_bytes(&svg, opts.dpi)
     }
 
     fn normalize_vni_latex(&self, raw_latex: &str) -> String {
@@ -192,6 +197,8 @@ fn write_node(
             write_tag(w, "m:num", |w| write_node(w, numerator, style))?;
             write_tag(w, "m:den", |w| write_node(w, denominator, style))
         }),
+        // OMML has no connector between atoms: Word gets the equation without the brackets.
+        MathNode::RedoxMark(_) | MathNode::RedoxLink { .. } => Ok(()),
         MathNode::BevelledFraction {
             numerator,
             denominator,
@@ -216,13 +223,7 @@ fn write_node(
             base,
             subscript,
             superscript,
-        } => write_script(
-            w,
-            base,
-            subscript.as_deref(),
-            superscript.as_deref(),
-            style,
-        ),
+        } => write_script(w, base, subscript.as_deref(), superscript.as_deref(), style),
         MathNode::Nary {
             operator,
             lower,
@@ -505,6 +506,17 @@ fn write_chem_token(
         }
         ChemToken::Space => write_plain_text_run(w, " ", TextStyle::Normal, style),
         ChemToken::Operator(op) => write_math_run(w, op, style, true),
+        ChemToken::Fraction {
+            numerator,
+            denominator,
+        } => write_tag(w, "m:f", |w| {
+            write_tag(w, "m:num", |w| {
+                write_plain_text_run(w, numerator, TextStyle::Normal, style)
+            })?;
+            write_tag(w, "m:den", |w| {
+                write_plain_text_run(w, denominator, TextStyle::Normal, style)
+            })
+        }),
         ChemToken::Group { open, close, inner } => {
             let mut open_buf = [0u8; 4];
             let mut close_buf = [0u8; 4];
@@ -753,7 +765,6 @@ fn write_word_run_props(
     })
 }
 
-
 fn to_half_points(font_size_pt: f64) -> u32 {
     let clamped = if font_size_pt.is_finite() {
         font_size_pt.clamp(4.0, 200.0)
@@ -943,10 +954,18 @@ mod tests {
     #[test]
     fn converts_colored_labeled_arrows_and_geometry_to_omml() -> Result<(), AppError> {
         let colored = convert("\\textcolor{red}{x + 1}", InsertMode::Inline)?;
-        assert!(colored.omath_fragment.contains("<w:color w:val=\"C50F1F\"/>"));
+        assert!(
+            colored
+                .omath_fragment
+                .contains("<w:color w:val=\"C50F1F\"/>")
+        );
 
         let hex_colored = convert("\\color{#0f6cbd}{a}", InsertMode::Inline)?;
-        assert!(hex_colored.omath_fragment.contains("<w:color w:val=\"0F6CBD\"/>"));
+        assert!(
+            hex_colored
+                .omath_fragment
+                .contains("<w:color w:val=\"0F6CBD\"/>")
+        );
 
         let arrow = convert("\\xrightarrow[t^\\circ]{\\text{xt}}", InsertMode::Display)?;
         assert!(arrow.omath_fragment.contains("<m:limUpp>"));
@@ -964,7 +983,10 @@ mod tests {
         let binom = convert("\\binom{n}{k}", InsertMode::Inline)?;
         assert!(binom.omath_fragment.contains("m:val=\"noBar\""));
 
-        let geom = convert("\\triangle ABC, \\angle A, AB \\perp CD, AB \\parallel EF", InsertMode::Inline)?;
+        let geom = convert(
+            "\\triangle ABC, \\angle A, AB \\perp CD, AB \\parallel EF",
+            InsertMode::Inline,
+        )?;
         assert!(geom.omath_fragment.contains("△"));
         assert!(geom.omath_fragment.contains("∠"));
         assert!(geom.omath_fragment.contains("⊥"));

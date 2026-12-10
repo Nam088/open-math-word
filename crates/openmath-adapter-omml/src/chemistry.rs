@@ -27,6 +27,11 @@ pub(crate) enum ChemToken {
     Operator(String),
     /// Explicit space between chemical tokens (for example before `↑` / `↓` or `(aq)`).
     Space,
+    /// Fractional stoichiometric coefficient written as `\frac{3n+1}{2}`.
+    Fraction {
+        numerator: String,
+        denominator: String,
+    },
 }
 
 /// Returns `true` when the chemistry operator should carry surrounding binary spacing.
@@ -75,6 +80,20 @@ fn format_tokens_unicode(tokens: &[ChemToken], out: &mut String) {
                 out.push(*open);
                 format_tokens_unicode(inner, out);
                 out.push(*close);
+            }
+            ChemToken::Fraction {
+                numerator,
+                denominator,
+            } => {
+                if numerator.chars().all(char::is_alphanumeric) {
+                    out.push_str(numerator);
+                } else {
+                    out.push('(');
+                    out.push_str(numerator);
+                    out.push(')');
+                }
+                out.push('/');
+                out.push_str(denominator);
             }
             ChemToken::Script {
                 base,
@@ -431,6 +450,19 @@ impl<'a> ChemParser<'a> {
                 push_space_if_needed(tokens, pending_space);
                 tokens.push(ChemToken::Text("γ".to_string()));
             }
+            "frac" | "dfrac" | "tfrac" if self.peek_char() == Some('{') => {
+                push_space_if_needed(tokens, pending_space);
+                let numerator = self.read_braced();
+                let denominator = if self.peek_char() == Some('{') {
+                    self.read_braced()
+                } else {
+                    String::new()
+                };
+                tokens.push(ChemToken::Fraction {
+                    numerator,
+                    denominator,
+                });
+            }
             other => {
                 push_space_if_needed(tokens, pending_space);
                 tokens.push(ChemToken::Text(other.to_string()));
@@ -582,6 +614,16 @@ fn attach_script(tokens: &mut Vec<ChemToken>, sub: Option<String>, sup: Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_fractional_coefficient_as_fraction() {
+        let tokens = parse_chemistry(r"C_{n}H_{2n+2} + \frac{3n+1}{2}O2 ->[t^\circ] nCO2");
+        assert!(tokens.contains(&ChemToken::Fraction {
+            numerator: "3n+1".to_string(),
+            denominator: "2".to_string(),
+        }));
+        assert!(format_chemistry_unicode(r"\frac{3n+1}{2}O2").starts_with("(3n+1)/2"));
+    }
 
     #[test]
     fn formats_water_synthesis() {

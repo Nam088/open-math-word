@@ -314,7 +314,9 @@ fn normalize_node_children(node: &mut MathNode) {
         | MathNode::Number(_)
         | MathNode::Operator(_)
         | MathNode::Text { .. }
-        | MathNode::Chemistry(_) => {}
+        | MathNode::Chemistry(_)
+        | MathNode::RedoxMark(_)
+        | MathNode::RedoxLink { .. } => {}
     }
 }
 
@@ -687,7 +689,9 @@ fn direct_child_slots(node: &MathNode) -> Vec<PathStep> {
         | MathNode::Number(_)
         | MathNode::Operator(_)
         | MathNode::Text { .. }
-        | MathNode::Chemistry(_) => Vec::new(),
+        | MathNode::Chemistry(_)
+        | MathNode::RedoxMark(_)
+        | MathNode::RedoxLink { .. } => Vec::new(),
     }
 }
 

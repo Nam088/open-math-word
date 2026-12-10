@@ -9,8 +9,8 @@ use crate::design::{Design, MATH_FONT};
 use crate::i18n::Messages;
 
 use super::common::{
-    InsertFn, dashed_slot, dashed_slot_sm, grid_2_rows, grid_n_rows, insert_cb, large_struct_btn,
-    ribbon_divider, ribbon_group, sym_btn,
+    InsertFn, grid_2_rows, grid_n_rows, insert_cb, large_struct_btn, math_icon, ribbon_divider,
+    ribbon_group, sym_btn,
 };
 
 type MsgFn = fn(&'static Messages) -> &'static str;
@@ -61,57 +61,18 @@ fn render_structures_group(
     design: Design,
     m: &'static Messages,
 ) -> AnyElement {
-    let int_preview = h_flex()
-        .items_center()
-        .child(div().text_size(px(26.0)).line_height(px(26.0)).child("∫"))
-        .child(
-            v_flex()
-                .gap(px(10.0))
-                .ml(px(-2.0))
-                .child(dashed_slot_sm(design))
-                .child(dashed_slot_sm(design)),
-        )
-        .child(div().ml(px(3.0)).child(dashed_slot(design)));
-
-    let sum_preview = h_flex()
-        .items_center()
-        .gap(px(3.0))
-        .child(
-            v_flex()
-                .items_center()
-                .gap(px(1.0))
-                .child(dashed_slot_sm(design))
-                .child(div().text_size(px(20.0)).line_height(px(18.0)).child("∑"))
-                .child(dashed_slot_sm(design)),
-        )
-        .child(dashed_slot(design));
-
+    // Typeset by the formula renderer (see `math_icon`), matching the canvas exactly.
+    // Large operators are typeset at display size (~2.4em), so they get a smaller base font.
+    let int_preview = math_icon(r"\int_{}^{}{}", design, 14.0);
+    let sum_preview = math_icon(r"\sum_{}^{}{}", design, 13.0);
+    // The parser drops an empty `{}` that follows a finished script, so the body slot of
+    // `\lim` is appended after the typeset part.
     let lim_preview = h_flex()
         .items_center()
-        .gap(px(3.0))
-        .child(
-            v_flex()
-                .items_center()
-                .gap(px(1.0))
-                .child(div().text_size(px(14.0)).line_height(px(14.0)).child("lim"))
-                .child(dashed_slot_sm(design)),
-        )
-        .child(dashed_slot(design));
-
-    let deriv_preview = v_flex()
-        .items_center()
-        .gap(px(2.0))
-        .child(div().text_size(px(14.0)).line_height(px(13.0)).child("d"))
-        .child(div().w(px(18.0)).h(px(1.2)).bg(design.text))
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(1.0))
-                .text_size(px(14.0))
-                .line_height(px(13.0))
-                .child("d")
-                .child(dashed_slot_sm(design)),
-        );
+        .child(math_icon(r"\lim_{}", design, 13.0))
+        .child(math_icon("{}", design, 13.0))
+        .into_any_element();
+    let deriv_preview = math_icon(r"\frac{\mathrm{d}}{\mathrm{d}x}", design, 11.5);
 
     let content = h_flex()
         .items_center()
@@ -295,11 +256,7 @@ fn render_differentials_group(
     )
 }
 
-fn render_infinity_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_infinity_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     // 3 stacked compact symbol buttons (20px * 3 + 2px * 2 = 64px) match the ribbon height
     // alongside the 62px large structure buttons and 58px 2-row symbol grids.
     let items = INFINITY_ITEMS
@@ -358,7 +315,10 @@ mod tests {
         assert_eq!(integrals, 6);
         assert_eq!(big_ops, 6);
         assert_eq!(infinity, 3);
-        assert_eq!(structures + integrals + big_ops + differentials + infinity, 25);
+        assert_eq!(
+            structures + integrals + big_ops + differentials + infinity,
+            25
+        );
         let extra = [
             r"\int_{}^{} {}",
             r"\sum_{}^{} {}",

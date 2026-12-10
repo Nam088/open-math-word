@@ -68,6 +68,7 @@ fn format_unicode(node: &MathNode) -> String {
                 format!("C({n}, {d})")
             }
         }
+        MathNode::RedoxMark(_) | MathNode::RedoxLink { .. } => String::new(),
         MathNode::BevelledFraction {
             numerator,
             denominator,

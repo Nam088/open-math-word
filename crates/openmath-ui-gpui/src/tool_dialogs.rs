@@ -37,6 +37,7 @@ pub(crate) enum ActiveDialog {
     },
     Welcome,
     Shortcuts,
+    Circuit,
 }
 
 /// Active tool inside the OCR / Handwriting modal (Artboard 26).
@@ -351,6 +352,7 @@ pub(crate) fn render_active_dialog(
         ActiveDialog::Ocr { .. } => (m.dialogs.ocr_title.as_str(), 760.0),
         ActiveDialog::Welcome => (m.dialogs.welcome_title.as_str(), 640.0),
         ActiveDialog::Shortcuts => (m.dialogs.shortcuts_title.as_str(), 840.0),
+        ActiveDialog::Circuit => (m.dialogs.circuit_title.as_str(), 940.0),
     };
 
     let design = Design::get(cx);
@@ -365,6 +367,7 @@ pub(crate) fn render_active_dialog(
         ActiveDialog::Ocr { handwriting } => render_ocr_body(workspace, handwriting, &design, cx),
         ActiveDialog::Welcome => render_welcome_body(workspace, &design, cx),
         ActiveDialog::Shortcuts => render_shortcuts_body(workspace, &design, cx),
+        ActiveDialog::Circuit => render_circuit_body(workspace, &design, cx),
     };
 
     Some(
@@ -1873,6 +1876,15 @@ fn render_inline_latex_preview(
         .text_color(design.text2)
         .child(truncate_chars(trimmed, 36))
         .into_any_element()
+}
+
+/// Circuit diagram dialog: template gallery on the left, large preview and copy on the right.
+fn render_circuit_body(
+    workspace: &EquationWorkspace,
+    _design: &Design,
+    _cx: &mut Context<EquationWorkspace>,
+) -> AnyElement {
+    workspace.circuit_editor.clone().into_any_element()
 }
 
 fn field_label(label: &'static str, design: &Design) -> Div {

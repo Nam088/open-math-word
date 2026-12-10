@@ -99,6 +99,11 @@ pub(crate) enum GraphExampleId {
     Asymptotes,
     PolarRose,
     Lissajous,
+    Harmonic,
+    Damped,
+    Velocity,
+    AlternatingCurrent,
+    Decay,
 }
 
 /// Static curve specification belonging to a [`GraphExample`].
@@ -132,6 +137,11 @@ impl GraphExample {
             GraphExampleId::Asymptotes => m.graph.example_asymptotes.as_str(),
             GraphExampleId::PolarRose => m.graph.example_polar_rose.as_str(),
             GraphExampleId::Lissajous => m.graph.example_lissajous.as_str(),
+            GraphExampleId::Harmonic => m.graph.example_harmonic.as_str(),
+            GraphExampleId::Damped => m.graph.example_damped.as_str(),
+            GraphExampleId::Velocity => m.graph.example_velocity.as_str(),
+            GraphExampleId::AlternatingCurrent => m.graph.example_ac.as_str(),
+            GraphExampleId::Decay => m.graph.example_decay.as_str(),
         }
     }
 
@@ -146,7 +156,7 @@ impl GraphExample {
 }
 
 /// Built-in curated examples covering implicit, explicit, polar, and parametric curves.
-pub(crate) const GRAPH_EXAMPLES: [GraphExample; 6] = [
+pub(crate) const GRAPH_EXAMPLES: [GraphExample; 11] = [
     GraphExample {
         id: GraphExampleId::Heart,
         mode: GraphMode::Function,
@@ -237,6 +247,101 @@ pub(crate) const GRAPH_EXAMPLES: [GraphExample; 6] = [
         y_min: "-2.5",
         y_max: "2.5",
         equal_aspect: true,
+    },
+    // Physics: time on the horizontal axis (`name(t) = …`).
+    GraphExample {
+        id: GraphExampleId::Harmonic,
+        mode: GraphMode::Function,
+        curves: &[
+            GraphExampleCurve {
+                label: "x(t)",
+                expr: "4cos(2t + pi/3)",
+                dashed: false,
+            },
+        ],
+        x_min: "0",
+        x_max: "7",
+        y_min: "-5",
+        y_max: "5",
+        equal_aspect: false,
+    },
+    // Physics: time on the horizontal axis (`name(t) = …`).
+    GraphExample {
+        id: GraphExampleId::Damped,
+        mode: GraphMode::Function,
+        curves: &[
+            GraphExampleCurve {
+                label: "x(t)",
+                expr: "3e^(-0,25t)cos(3t)",
+                dashed: false,
+            },
+            GraphExampleCurve {
+                label: "A(t)",
+                expr: "3e^(-0,25t)",
+                dashed: true,
+            },
+        ],
+        x_min: "0",
+        x_max: "12",
+        y_min: "-3,5",
+        y_max: "3,5",
+        equal_aspect: false,
+    },
+    // Physics: time on the horizontal axis (`name(t) = …`).
+    GraphExample {
+        id: GraphExampleId::Velocity,
+        mode: GraphMode::Function,
+        curves: &[
+            GraphExampleCurve {
+                label: "v(t)",
+                expr: "2 + 1,5t",
+                dashed: false,
+            },
+        ],
+        x_min: "0",
+        x_max: "6",
+        y_min: "0",
+        y_max: "12",
+        equal_aspect: false,
+    },
+    // Physics: time on the horizontal axis (`name(t) = …`).
+    GraphExample {
+        id: GraphExampleId::AlternatingCurrent,
+        mode: GraphMode::Function,
+        curves: &[
+            GraphExampleCurve {
+                label: "u(t)",
+                expr: "4cos(t)",
+                dashed: false,
+            },
+            GraphExampleCurve {
+                label: "i(t)",
+                expr: "2cos(t - pi/3)",
+                dashed: true,
+            },
+        ],
+        x_min: "0",
+        x_max: "12,6",
+        y_min: "-5",
+        y_max: "5",
+        equal_aspect: false,
+    },
+    // Physics: time on the horizontal axis (`name(t) = …`).
+    GraphExample {
+        id: GraphExampleId::Decay,
+        mode: GraphMode::Function,
+        curves: &[
+            GraphExampleCurve {
+                label: "N(t)",
+                expr: "100e^(-0,35t)",
+                dashed: false,
+            },
+        ],
+        x_min: "0",
+        x_max: "12",
+        y_min: "0",
+        y_max: "110",
+        equal_aspect: false,
     },
 ];
 
@@ -728,9 +833,11 @@ fn is_explicit_function_lhs(lhs: &str) -> bool {
     if clean.eq_ignore_ascii_case("y") {
         return true;
     }
+    // `v(t) = …` (physics) is an explicit function of time; time is plotted on the x axis.
     if let Some(prefix) = clean
         .strip_suffix("(x)")
         .or_else(|| clean.strip_suffix("(X)"))
+        .or_else(|| clean.strip_suffix("(t)"))
     {
         if prefix.is_empty() {
             return false;
@@ -3723,7 +3830,7 @@ mod tests {
 
     #[test]
     fn all_curated_graph_examples_load_and_render_cleanly() {
-        assert_eq!(GRAPH_EXAMPLES.len(), 6);
+        assert_eq!(GRAPH_EXAMPLES.len(), 11);
         for example in &GRAPH_EXAMPLES {
             let mut state = GraphState::default();
             state.apply_example(example);
@@ -3781,5 +3888,60 @@ mod tests {
             pole_analysis.curves[0].discontinuity_note.as_deref(),
             Some("Undefined at x = 0; graph splits into two branches.")
         );
+    }
+}
+
+/// Axis names for the Function-mode plot: `("t", "v")` when the first curve is written as
+/// `v(t) = …`, `("t", "y")` when it only uses `t`, otherwise `("x", "y")`.
+#[must_use]
+pub(crate) fn function_axis_names(curves: &[GraphCurve]) -> (String, String) {
+    let Some(curve) = curves.iter().find(|c| c.visible && !c.expr.trim().is_empty()) else {
+        return ("x".to_owned(), "y".to_owned());
+    };
+    let expr = curve.expr.trim();
+    // Physics examples keep the name in the curve label (`v(t)`) and only the body in `expr`.
+    if let Some(name) = curve.label.trim().strip_suffix("(t)")
+        && !name.is_empty()
+        && !expr.contains('=')
+    {
+        return ("t".to_owned(), name.to_owned());
+    }
+    if let Some(eq) = find_top_level_delim(expr, '=') {
+        let lhs: String = expr[..eq].chars().filter(|c| !c.is_whitespace()).collect();
+        if let Some(name) = lhs.strip_suffix("(t)")
+            && !name.is_empty()
+            && is_explicit_function_lhs(&lhs)
+        {
+            return ("t".to_owned(), name.to_owned());
+        }
+        if lhs.eq_ignore_ascii_case("y") || lhs.ends_with("(x)") {
+            return ("x".to_owned(), "y".to_owned());
+        }
+    }
+    let uses_t = expr.chars().any(|c| c == 't')
+        && !expr.chars().any(|c| c == 'x' || c == 'y');
+    if uses_t {
+        ("t".to_owned(), "y".to_owned())
+    } else {
+        ("x".to_owned(), "y".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod physics_axis_tests {
+    use super::{GraphCurve, function_axis_names};
+
+    fn curve(expr: &str) -> GraphCurve {
+        GraphCurve { id: 0, label: String::new(), expr: expr.to_owned(), visible: true, dashed: false }
+    }
+
+    #[test]
+    fn names_axes_after_physics_function_declarations() {
+        assert_eq!(function_axis_names(&[curve("v(t) = 2 + 1,5t")]), ("t".into(), "v".into()));
+        assert_eq!(function_axis_names(&[curve("sin(x)")]), ("x".into(), "y".into()));
+        assert_eq!(function_axis_names(&[curve("y = x^2")]), ("x".into(), "y".into()));
+        let mut labelled = curve("4cos(2t)");
+        labelled.label = "x(t)".to_owned();
+        assert_eq!(function_axis_names(&[labelled]), ("t".into(), "x".into()));
     }
 }

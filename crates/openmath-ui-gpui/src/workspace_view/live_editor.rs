@@ -152,6 +152,10 @@ impl EquationWorkspace {
                 cx.notify();
                 true
             }
+            "t" if platform_shortcut && !modifiers.shift => {
+                self.new_doc(String::new(), window, cx);
+                true
+            }
             "1" if platform_shortcut && !modifiers.shift => {
                 self.select_preview_tab(PreviewTab::Visual, window, cx);
                 true
@@ -473,7 +477,7 @@ impl EquationWorkspace {
         self.visual_drag.take().is_some_and(|drag| drag.active)
     }
 
-    fn select_all_visual(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn select_all_visual(&mut self, cx: &mut Context<Self>) {
         if !self.can_edit_visual(cx) {
             return;
         }
@@ -496,7 +500,7 @@ impl EquationWorkspace {
         cx.notify();
     }
 
-    fn copy_visual_selection(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn copy_visual_selection(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_edit_visual(cx) || self.editor.read(cx).value().trim().is_empty() {
             return;
         }
@@ -541,7 +545,7 @@ impl EquationWorkspace {
         }
     }
 
-    fn undo_visual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_visual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.inline_command = None;
         let current = self.current_visual_snapshot(cx);
         if let Some(prev) = self.visual_history.undo(current) {
@@ -549,7 +553,7 @@ impl EquationWorkspace {
         }
     }
 
-    fn redo_visual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn redo_visual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.inline_command = None;
         let current = self.current_visual_snapshot(cx);
         if let Some(next) = self.visual_history.redo(current) {
@@ -596,7 +600,7 @@ impl EquationWorkspace {
         cx.notify();
     }
 
-    fn paste_in_visual_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn paste_in_visual_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_edit_visual(cx) {
             return;
         }

@@ -1,5 +1,5 @@
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{AnyElement, ParentElement as _, Styled as _, div, px};
+use gpui_kit::{AnyElement, IntoElement as _, ParentElement as _, Styled as _, div, px};
 
 use crate::design::Design;
 use crate::i18n::Messages;
@@ -9,12 +9,7 @@ use super::common::{
     sym_btn,
 };
 
-#[cfg(target_os = "windows")]
-const UI_FONT: &str = "Segoe UI";
-#[cfg(target_os = "macos")]
-const UI_FONT: &str = ".SystemUIFont";
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-const UI_FONT: &str = "sans-serif";
+use crate::design::UI_FONT;
 
 pub(super) fn render(
     on_insert: &InsertFn,
@@ -35,6 +30,35 @@ pub(super) fn render(
         ribbon_divider(design),
         physics,
     ]
+}
+
+/// Iron displacing copper, with the electron each atom gives or takes bracketed: the usual
+/// first example of electron balancing, ready for the teacher to edit.
+const REDOX_TEMPLATE: &str = r"\redoxmark{a}\overset{0}{\ce{Fe}} + \redoxmark{b}\overset{+2}{\ce{Cu}}\ce{SO4} \to \redoxmark{c}\overset{+2}{\ce{Fe}}\ce{SO4} + \redoxmark{d}\overset{0}{\ce{Cu}}\redoxover{a}{c}{nhường 2e}\redoxunder{b}{d}{nhận 2e}";
+
+/// Two atoms joined by a bracket, the shape the template draws.
+fn redox_preview(design: &Design) -> AnyElement {
+    v_flex()
+        .items_center()
+        .font_family(UI_FONT)
+        .text_color(design.text)
+        .child(div().text_size(px(8.0)).line_height(px(9.0)).child("2e"))
+        .child(
+            div()
+                .w(px(26.0))
+                .h(px(4.0))
+                .border_l_1()
+                .border_r_1()
+                .border_t_1()
+                .border_color(design.text2),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .line_height(px(13.0))
+                .child("Fe → Fe"),
+        )
+        .into_any_element()
 }
 
 fn render_chemistry_group(
@@ -90,6 +114,14 @@ fn render_chemistry_group(
             si_preview,
             design,
             insert_cb(on_insert, "kg·m²", r"\,\mathrm{}"),
+        ))
+        .child(large_struct_btn(
+            "chem-redox",
+            m.ribbon.chem_redox_tip.as_str(),
+            m.ribbon.chem_redox_label.as_str(),
+            redox_preview(&design),
+            design,
+            insert_cb(on_insert, "Fe + Cu²⁺", REDOX_TEMPLATE),
         ));
 
     ribbon_group(design, m.ribbon.grp_chemistry.as_str(), true, row)
@@ -103,18 +135,8 @@ fn render_reactions_group(
     let cond_arrow = v_flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .text_size(px(9.0))
-                .line_height(px(8.0))
-                .child("t°"),
-        )
-        .child(
-            div()
-                .text_size(px(15.0))
-                .line_height(px(11.0))
-                .child("→"),
-        );
+        .child(div().text_size(px(9.0)).line_height(px(8.0)).child("t°"))
+        .child(div().text_size(px(15.0)).line_height(px(11.0)).child("→"));
 
     let items = vec![
         sym_btn(
@@ -314,11 +336,7 @@ fn render_particles_group(
     )
 }
 
-fn render_physics_group(
-    on_insert: &InsertFn,
-    design: Design,
-    m: &'static Messages,
-) -> AnyElement {
+fn render_physics_group(on_insert: &InsertFn, design: Design, m: &'static Messages) -> AnyElement {
     let hbar = rb_btn(
         "phys-hbar",
         m.ribbon.phys_hbar.as_str(),
@@ -441,7 +459,11 @@ fn render_physics_group(
             .child(div().italic().child("b"))
             .child("⟩"),
         design,
-        insert_cb(on_insert, "⟨a|b⟩", r"\left\langle  \right|\left.  \right\rangle"),
+        insert_cb(
+            on_insert,
+            "⟨a|b⟩",
+            r"\left\langle  \right|\left.  \right\rangle",
+        ),
     );
 
     let boltzmann = rb_btn(
@@ -505,8 +527,9 @@ mod tests {
             r"\left\langle  \right|",
             r"\left\langle  \right|\left.  \right\rangle",
             r"k_{\mathrm{B}}",
+            super::REDOX_TEMPLATE,
         ];
-        assert_eq!(templates.len(), 24);
+        assert_eq!(templates.len(), 25);
         for template in templates {
             assert!(
                 LatexSource::parse(template).is_ok(),

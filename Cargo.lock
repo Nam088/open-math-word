@@ -4953,6 +4953,7 @@ dependencies = [
  "openmath-domain",
  "quick-xml 0.37.5",
  "resvg",
+ "ttf-parser",
  "zip",
 ]
 
@@ -5015,6 +5016,7 @@ dependencies = [
  "openmath-app",
  "openmath-domain",
  "openmath-i18n",
+ "ttf-parser",
 ]
 
 [[package]]

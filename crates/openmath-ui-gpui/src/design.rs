@@ -16,6 +16,10 @@ pub(crate) const MATH_FONT: &str = MATH_FONT_STIX_TEXT;
 
 pub(crate) const MONO_FONT: &str = "JetBrains Mono";
 
+/// Bundled UI face: same metrics on macOS and Windows, full Vietnamese coverage, and tabular
+/// figures for the status bar, unlike whichever system sans each platform happens to ship.
+pub(crate) const UI_FONT: &str = "Inter";
+
 /// Application 3-theme mode: Light, Dark, and WCAG AAA High Contrast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ThemeMode {
@@ -303,6 +307,7 @@ impl Design {
         let design = Self::get(cx);
         Theme::update(cx, |theme| {
             theme.font_size = px(13.);
+            theme.font_family = UI_FONT.into();
             theme.mono_font_family = MONO_FONT.into();
             theme.mono_font_size = px(13.);
             theme.radius = px(4.);

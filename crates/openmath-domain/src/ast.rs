@@ -197,4 +197,15 @@ pub enum MathNode {
         numerator: Box<Self>,
         denominator: Box<Self>,
     },
+    /// Invisible anchor naming the atom that follows it (`\redoxmark{id}`), the end point of a
+    /// redox electron-transfer bracket.
+    RedoxMark(String),
+    /// Electron-transfer bracket drawn between two anchors, above or below the equation
+    /// (`\redoxover{from}{to}{label}` / `\redoxunder{from}{to}{label}`). Takes no width.
+    RedoxLink {
+        from: String,
+        to: String,
+        label: String,
+        position: StackPosition,
+    },
 }
