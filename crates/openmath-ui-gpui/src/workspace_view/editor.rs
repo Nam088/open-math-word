@@ -102,12 +102,11 @@ impl EquationWorkspace {
 
         h_flex()
             .flex_wrap()
-            .min_h(px(38.))
+            .min_h(px(40.))
             .flex_shrink_0()
             .gap(px(8.))
-            .pl(px(6.))
-            .pr(px(8.))
-            .pt(px(4.))
+            .px(px(12.))
+            .py(px(4.))
             .child(
                 style
                     .icon_button(
@@ -132,7 +131,7 @@ impl EquationWorkspace {
             )
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(m.editor.title_latex.as_str()),
             )
             .when(!self.latex_collapsed, |toolbar| {
@@ -165,15 +164,15 @@ impl EquationWorkspace {
                         } else if visual_focused {
                             Some(
                                 h_flex()
-                                    .h(px(22.))
+                                    .h(px(24.))
                                     .px(px(8.))
-                                    .gap(px(5.))
-                                    .rounded(px(4.))
+                                    .gap(px(6.))
+                                    .rounded(px(6.))
                                     .bg(style.subtle)
                                     .when(style.is_hc, |badge| {
                                         badge.border_1().border_color(style.stroke)
                                     })
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
                                     .text_color(style.text2)
                                     .child(
                                         div()
@@ -186,29 +185,30 @@ impl EquationWorkspace {
                         } else if !is_empty || !self.last_edit_was_visual {
                             Some(
                                 h_flex()
-                                    .h(px(22.))
+                                    .h(px(24.))
                                     .px(px(8.))
-                                    .gap(px(5.))
-                                    .rounded(px(4.))
-                                    .bg(style.accent_soft)
-                                    .border_1()
-                                    .border_color(style.accent_line)
-                                    .text_size(px(11.5))
-                                    .text_color(style.accent_text)
+                                    .gap(px(6.))
+                                    .rounded(px(6.))
+                                    .bg(style.subtle)
+                                    .when(style.is_hc, |badge| {
+                                        badge.border_1().border_color(style.stroke)
+                                    })
+                                    .text_size(px(12.))
+                                    .text_color(style.text2)
                                     .child(
                                         div()
                                             .size(px(6.))
                                             .rounded(px(3.))
-                                            .bg(style.accent_text),
+                                            .bg(style.success),
                                     )
                                     .child(m.editor.sync_latex_active.as_str()),
                             )
                         } else {
                             Some(
                                 h_flex()
-                                    .h(px(22.))
+                                    .h(px(24.))
                                     .px(px(8.))
-                                    .rounded(px(4.))
+                                    .rounded(px(6.))
                                     .bg(style.subtle)
                                     .when(style.is_hc, |badge| {
                                         badge.border_1().border_color(style.stroke)
@@ -232,7 +232,9 @@ impl EquationWorkspace {
                                 div()
                                     .font_family(MONO_FONT)
                                     .text_size(px(12.))
-                                    .text_color(style.brace)
+                                    // Icons take their text role's color, like every
+                                    // other toolbar glyph.
+                                    .text_color(style.text3)
                                     .child("{}"),
                             )
                             .child(m.editor.next_slot.as_str())
@@ -327,7 +329,7 @@ impl EquationWorkspace {
             .flex_shrink_0()
             .items_center()
             .overflow_x_scroll()
-            .gap(px(6.))
+            .gap(px(8.))
             .px(px(12.))
             .py(px(8.))
             .border_t_1()
@@ -347,8 +349,8 @@ impl EquationWorkspace {
                 Button::new(("latex-suggestion", index))
                     .ghost()
                     .flex_shrink_0()
-                    .with_size(px(24.))
-                    .h(px(24.))
+                    .with_size(px(28.))
+                    .h(px(28.))
                     .px(px(8.))
                     .gap(px(6.))
                     .border_1()
@@ -357,7 +359,7 @@ impl EquationWorkspace {
                     } else {
                         style.stroke2
                     })
-                    .rounded(px(12.))
+                    .rounded(px(6.))
                     .text_size(px(12.))
                     .text_color(if selected {
                         style.accent_text
@@ -385,6 +387,7 @@ fn tool(id: impl Into<ElementId>) -> Button {
         .with_size(px(28.))
         .h(px(28.))
         .px(px(8.))
+        .rounded(px(6.))
         .text_size(px(13.))
 }
 
@@ -399,9 +402,9 @@ fn wrap_rb_button(id: impl Into<ElementId>, style: Design, cx: &App) -> Button {
         )
         .with_size(px(28.))
         .h(px(28.))
-        .min_w(px(30.))
+        .min_w(px(28.))
         .px(px(6.))
-        .rounded(px(4.))
-        .text_size(px(13.))
+        .rounded(px(6.))
+        .text_size(px(12.))
         .text_color(style.text)
 }

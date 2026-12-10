@@ -142,14 +142,14 @@ impl Design {
                 mode,
                 is_dark: false,
                 is_hc: false,
-                bg: rgb(0x00f5_f5f5),
+                bg: rgb(0x00f6_f6f7),
                 surface: rgb(0x00ff_ffff),
-                subtle: rgb(0x00f0_f0f0),
-                hover: rgb(0x00f5_f5f5),
-                stroke: rgb(0x00e0_e0e0),
-                stroke2: rgb(0x00d1_d1d1),
-                text: rgb(0x0024_2424),
-                text2: rgb(0x0061_6161),
+                subtle: rgb(0x00f0_f1f3),
+                hover: rgb(0x00ea_ecee),
+                stroke: rgba(0x1717_1714),
+                stroke2: rgba(0x1717_1724),
+                text: rgb(0x0017_1717),
+                text2: rgb(0x0052_5252),
                 text3: rgb(0x0066_6666),
                 accent: rgb(0x000f_6cbd),
                 accent_text: rgb(0x000f_6cbd),
@@ -158,8 +158,8 @@ impl Design {
                 accent_pressed: rgb(0x000c_3b5e),
                 on_accent: rgb(0x00ff_ffff),
                 paper: rgb(0x00ff_ffff),
-                canvas: rgb(0x00eb_ebeb),
-                seg: rgb(0x00eb_ebeb),
+                canvas: rgb(0x00ee_eff1),
+                seg: rgb(0x00ea_ecef),
                 success: rgb(0x0010_7c10),
                 success_soft: rgb(0x00f1_faf1),
                 success_line: rgb(0x009f_d89f),
@@ -184,31 +184,31 @@ impl Design {
                 grid: rgb(0x00ed_ebe9),
                 axis: rgb(0x008a_8a8a),
                 ink: rgb(0x000f_3c7a),
-                shadow: rgba(0x0000_0019),
+                shadow: rgba(0x0000_000d),
                 accent_hover: rgb(0x0011_5ea3),
             },
             ThemeMode::Dark => Self {
                 mode,
                 is_dark: true,
                 is_hc: false,
-                bg: rgb(0x001f_1f1f),
-                surface: rgb(0x0029_2929),
-                subtle: rgb(0x0024_2424),
-                hover: rgb(0x0033_3333),
-                stroke: rgb(0x003d_3d3d),
-                stroke2: rgb(0x004d_4d4d),
-                text: rgb(0x00ff_ffff),
-                text2: rgb(0x00d6_d6d6),
-                text3: rgb(0x00ad_adad),
+                bg: rgb(0x0014_1415),
+                surface: rgb(0x0019_191b),
+                subtle: rgb(0x0023_2325),
+                hover: rgb(0x002b_2b2e),
+                stroke: rgba(0xeded_ed14),
+                stroke2: rgba(0xeded_ed24),
+                text: rgb(0x00ed_eded),
+                text2: rgb(0x00a1_a1a6),
+                text3: rgb(0x0085_858b),
                 accent: rgb(0x0011_5ea3),
                 accent_text: rgb(0x0056_a8f7),
                 accent_soft: rgb(0x000e_2a45),
                 accent_line: rgb(0x002b_5c8a),
                 accent_pressed: rgb(0x000a_3a63),
                 on_accent: rgb(0x00ff_ffff),
-                paper: rgb(0x0026_2626),
-                canvas: rgb(0x001a_1a1a),
-                seg: rgb(0x001f_1f1f),
+                paper: rgb(0x0019_191b),
+                canvas: rgb(0x000f_0f10),
+                seg: rgb(0x000f_0f10),
                 success: rgb(0x0054_b054),
                 success_soft: rgb(0x001f_2e1f),
                 success_line: rgb(0x002f_5f2f),
@@ -230,10 +230,10 @@ impl Design {
                 c1: rgb(0x0056_a8f7),
                 c2: rgb(0x00f7_894a),
                 c3: rgb(0x00b6_96e6),
-                grid: rgb(0x0033_3333),
+                grid: rgb(0x002b_2b2e),
                 axis: rgb(0x00a0_a0a0),
                 ink: rgb(0x009c_c9ff),
-                shadow: rgba(0x0000_0059),
+                shadow: rgba(0x0000_0040),
                 accent_hover: rgb(0x000f_6cbd),
             },
             ThemeMode::HighContrast => Self {
@@ -310,8 +310,8 @@ impl Design {
             theme.font_family = UI_FONT.into();
             theme.mono_font_family = MONO_FONT.into();
             theme.mono_font_size = px(13.);
-            theme.radius = px(4.);
-            theme.radius_lg = px(8.);
+            theme.radius = px(6.);
+            theme.radius_lg = px(12.);
             theme.background = design.bg.into();
             theme.foreground = design.text.into();
             theme.border = design.stroke.into();
@@ -362,11 +362,11 @@ impl Design {
             .bg(self.surface)
             .border_1()
             .border_color(self.stroke)
-            .rounded(px(8.));
-        if self.is_hc {
+            .rounded(px(12.));
+        if self.is_dark {
             base
         } else {
-            base.shadow(vec![self.drop_shadow(1., 4.)])
+            base.shadow(vec![self.drop_shadow(1., 2.)])
         }
     }
 
@@ -454,7 +454,7 @@ impl Design {
     }
 
     pub(crate) fn segmented(self) -> Div {
-        let track = h_flex().p(px(2.)).rounded(px(6.)).bg(self.seg);
+        let track = h_flex().p(px(2.)).rounded(px(8.)).bg(self.seg);
         if self.is_hc {
             track.border_1().border_color(self.stroke)
         } else {
@@ -466,9 +466,10 @@ impl Design {
         let mut button = Button::new(id)
             .ghost()
             .toggled(selected)
-            .with_size(px(26.))
-            .h(px(26.))
-            .px(px(10.))
+            .with_size(px(28.))
+            .h(px(28.))
+            .px(px(12.))
+            .rounded(px(6.))
             .text_size(px(13.))
             .text_color(self.text2);
         if selected {
@@ -479,11 +480,11 @@ impl Design {
                 } else {
                     self.text
                 })
-                .font_weight(FontWeight::SEMIBOLD);
+                .font_weight(FontWeight::MEDIUM);
             if self.is_hc {
                 button = button.border_1().border_color(self.accent_line);
-            } else {
-                button = button.shadow(vec![self.drop_shadow(1., 3.)]);
+            } else if !self.is_dark {
+                button = button.shadow(vec![self.drop_shadow(1., 2.)]);
             }
         }
         button
@@ -517,6 +518,7 @@ impl Design {
             .h(px(size))
             .w(px(size))
             .p(px(0.))
+            .rounded(px(6.))
             .child(Icon::new(icon).with_size(px(16.)))
             .accessibility_label(label)
             .tooltip(label)

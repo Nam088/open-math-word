@@ -98,7 +98,7 @@ fn render_chemistry_group(
         );
 
     let row = h_flex()
-        .gap(px(2.0))
+        .gap(px(super::common::LARGE_BTN_GAP))
         .child(large_struct_btn(
             "chem-ce-struct",
             m.ribbon.chem_ce_tip.as_str(),

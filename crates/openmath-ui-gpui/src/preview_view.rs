@@ -1,17 +1,18 @@
-use std::{rc::Rc, sync::OnceLock};
+use std::{cell::Cell, rc::Rc, sync::OnceLock};
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, FontWeight, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px, rgb,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels, Point, Render, Role,
+    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
+    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 use openmath_app::all_symbols;
 use openmath_domain::{CopyFormat, InsertMode, MathFontChoice, MathNode, MatrixKind, OfficeTarget};
@@ -59,46 +60,6 @@ pub(crate) fn format_font_size_pt(pt: f64) -> String {
         format!("{clamped:.1}")
     }
 }
-
-const GRAPH_TAB_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M15.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M13 5.5a2.5 2.5 0 1 1 1.56 2.32l-1.29 1.92A2.5 2.5 0 0 1 11.5 14a2.5 2.5 0 0 1-2.05-1.08L6.95 14A2.5 2.5 0 0 1 4.5 17a2.5 2.5 0 1 1 2.05-3.92L9.05 12A2.5 2.5 0 0 1 11.5 9q.5 0 .94.18l1.29-1.92A2.5 2.5 0 0 1 13 5.5m-3 6a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m-7 3a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/>
-</svg>"#;
-
-const SLIDE_BADGE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M5.5 7a.5.5 0 0 0 0 1h4a.5.5 0 0 0 0-1zm0 2.5a.5.5 0 0 0 0 1h7a.5.5 0 0 0 0-1zm-.5 3c0-.28.22-.5.5-.5h5a.5.5 0 0 1 0 1h-5a.5.5 0 0 1-.5-.5M4.5 4A2.5 2.5 0 0 0 2 6.5v7A2.5 2.5 0 0 0 4.5 16h11a2.5 2.5 0 0 0 2.5-2.5v-7A2.5 2.5 0 0 0 15.5 4zM3 6.5C3 5.67 3.67 5 4.5 5h11c.83 0 1.5.67 1.5 1.5v7c0 .83-.67 1.5-1.5 1.5h-11A1.5 1.5 0 0 1 3 13.5z"/>
-</svg>"#;
-
-const PANEL_LEFT_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="2.5" y="3.5" width="15" height="13" rx="2"/>
-  <path d="M7.5 3.5v13"/>
-</svg>"#;
-
-const ALIGN_LEFT_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-  <path d="M3 5h14M3 10h9M3 15h12"/>
-</svg>"#;
-
-const ALIGN_CENTER_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-  <path d="M3 5h14M5.5 10h9M4 15h12"/>
-</svg>"#;
-
-const ALIGN_RIGHT_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-  <path d="M3 5h14M8 10h9M5 15h12"/>
-</svg>"#;
-
-const VALIGN_TOP_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3 3.5h14"/>
-  <rect x="6" y="6.8" width="8" height="5.2" rx="1.2"/>
-</svg>"#;
-
-const VALIGN_MIDDLE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M2.5 10h3.5M14 10h3.5"/>
-  <rect x="6" y="7.4" width="8" height="5.2" rx="1.2"/>
-</svg>"#;
-
-const VALIGN_BOTTOM_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="6" y="8" width="8" height="5.2" rx="1.2"/>
-  <path d="M3 16.5h14"/>
-</svg>"#;
 
 /// Active tab displayed in the Hero Stage / Preview pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +193,7 @@ fn control(id: impl Into<gpui_kit::ElementId>, design: Design, cx: &App) -> Butt
                 .hover(design.hover.into())
                 .active(design.seg.into()),
         )
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .text_size(px(13.0))
 }
 
@@ -663,14 +624,18 @@ fn render_paper_footer<T: Render>(
         .min_w_0()
         .flex_wrap()
         .items_center()
-        .gap(px(2.0))
-        .text_size(px(11.5));
+        .gap(px(4.0))
+        .text_size(px(12.0));
 
-    if data.breadcrumbs.is_empty() {
+    let at_root = data.breadcrumbs.len() <= 1;
+    // At the top level the trail is just "Formula", which says nothing: show it only once the
+    // cursor is inside a structure (Formula › Fraction › Numerator).
+    if at_root {
+    } else if data.breadcrumbs.is_empty() {
         crumbs = crumbs.child(
             div()
                 .px(px(4.0))
-                .py(px(1.0))
+                .py(px(2.0))
                 .text_color(design.text3)
                 .child(m.breadcrumbs.root.as_str()),
         );
@@ -683,10 +648,20 @@ fn render_paper_footer<T: Render>(
                 crumbs = crumbs.child(
                     div()
                         .px(px(4.0))
-                        .py(px(1.0))
-                        .rounded(px(3.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(design.accent_text)
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .font_weight(if at_root {
+                            FontWeight::NORMAL
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if at_root {
+                            design.text3
+                        } else if design.is_hc {
+                            design.accent_text
+                        } else {
+                            design.text
+                        })
                         .child(item.label),
                 );
             } else {
@@ -695,8 +670,8 @@ fn render_paper_footer<T: Render>(
                     div()
                         .id(("visual-breadcrumb", idx))
                         .px(px(4.0))
-                        .py(px(1.0))
-                        .rounded(px(3.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
                         .text_color(design.text3)
                         .cursor_pointer()
                         .hover(move |style| style.bg(design.hover).text_color(design.text))
@@ -725,7 +700,7 @@ fn render_paper_footer<T: Render>(
         .justify_between()
         .gap(px(12.0))
         .px(px(16.0))
-        .py(px(6.0))
+        .py(px(8.0))
         .border_t_1()
         .border_color(border_col)
         .bg(design.paper)
@@ -736,7 +711,7 @@ fn render_paper_footer<T: Render>(
             footer.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(design.text3)
                     .child(hint),
             )
@@ -754,44 +729,44 @@ fn toggled_control(
         Button::new(id)
             .custom(
                 ButtonCustomVariant::new(cx)
-                    .color(design.accent_soft.into())
-                    .foreground(design.accent_text.into())
-                    .hover(design.accent_soft.into())
+                    .color(design.subtle.into())
+                    .foreground(if design.is_hc {
+                        design.accent_text.into()
+                    } else {
+                        design.text.into()
+                    })
+                    .hover(design.hover.into())
                     .active(design.seg.into()),
             )
-            .rounded(px(4.0))
+            .rounded(px(6.0))
             .border_1()
-            .border_color(design.accent_line)
-            .text_size(px(12.5))
+            .border_color(if design.is_hc {
+                design.accent_line
+            } else {
+                design.stroke2
+            })
+            .text_size(px(13.0))
     } else {
         control(id, design, cx)
     }
 }
 
 fn render_align_segment_content(
-    icon_data: &'static [u8],
-    label: &'static str,
+    icon_name: IconName,
     selected: bool,
     design: Design,
 ) -> impl IntoElement {
-    h_flex()
-        .items_center()
-        .gap(px(4.0))
-        .child(
-            Icon::default()
-                .data(icon_data)
-                .size(px(13.0))
-                .text_color(if selected {
-                    if design.is_hc {
-                        design.accent_text
-                    } else {
-                        design.text
-                    }
-                } else {
-                    design.text2
-                }),
-        )
-        .child(label)
+    Icon::new(icon_name)
+        .with_size(px(14.0))
+        .text_color(if selected {
+            if design.is_hc {
+                design.accent_text
+            } else {
+                design.text
+            }
+        } else {
+            design.text2
+        })
 }
 
 fn render_editor_format_strip<T: Render>(
@@ -810,18 +785,21 @@ fn render_editor_format_strip<T: Render>(
     let on_toggle_num = handlers.toggle_eq_number;
 
     let rail_btn = toggled_control("editor-toggle-rail", data.vertical_rail_visible, design, cx)
-        .w(px(30.0))
-        .h(px(24.0))
+        .w(px(28.0))
+        .h(px(28.0))
         .p_0()
         .flex_shrink_0()
         .accessibility_label(m.preview.toggle_rail.as_str())
         .tooltip(m.preview.toggle_rail.as_str())
         .child(
-            Icon::default()
-                .data(PANEL_LEFT_ICON)
-                .size(px(15.0))
+            Icon::new(IconName::PanelLeft)
+                .with_size(px(16.0))
                 .text_color(if data.vertical_rail_visible {
-                    design.accent_text
+                    if design.is_hc {
+                        design.accent_text
+                    } else {
+                        design.text
+                    }
                 } else {
                     design.text2
                 }),
@@ -833,20 +811,17 @@ fn render_editor_format_strip<T: Render>(
     let align_options = [
         (
             EditorAlign::Left,
-            ALIGN_LEFT_ICON,
-            m.preview.align_left.as_str(),
+            IconName::TextAlignStart,
             m.preview.align_left_tip.as_str(),
         ),
         (
             EditorAlign::Center,
-            ALIGN_CENTER_ICON,
-            m.preview.align_center.as_str(),
+            IconName::TextAlignCenter,
             m.preview.align_center_tip.as_str(),
         ),
         (
             EditorAlign::Right,
-            ALIGN_RIGHT_ICON,
-            m.preview.align_right.as_str(),
+            IconName::TextAlignEnd,
             m.preview.align_right_tip.as_str(),
         ),
     ];
@@ -858,19 +833,17 @@ fn render_editor_format_strip<T: Render>(
         .aria_label(m.preview.align_group_aria.as_str())
         .flex_shrink_0()
         .children(align_options.into_iter().enumerate().map(
-            |(idx, (align, icon_data, label, tip))| {
+            |(idx, (align, icon_name, tip))| {
                 let selected = data.editor_align == align;
                 design
                     .segment(("editor-align-btn", idx), selected)
-                    .h(px(22.0))
-                    .px(px(7.0))
-                    .text_size(px(12.0))
+                    .w(px(28.0))
+                    .h(px(24.0))
+                    .px(px(0.0))
                     .selected(selected)
                     .accessibility_label(tip)
                     .tooltip(tip)
-                    .child(render_align_segment_content(
-                        icon_data, label, selected, design,
-                    ))
+                    .child(render_align_segment_content(icon_name, selected, design))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         on_align(this, align, window, cx);
                     }))
@@ -880,20 +853,17 @@ fn render_editor_format_strip<T: Render>(
     let valign_options = [
         (
             EditorVAlign::Top,
-            VALIGN_TOP_ICON,
-            m.preview.valign_top.as_str(),
+            IconName::AlignStartHorizontal,
             m.preview.valign_top_tooltip.as_str(),
         ),
         (
             EditorVAlign::Middle,
-            VALIGN_MIDDLE_ICON,
-            m.preview.valign_middle.as_str(),
+            IconName::AlignCenterHorizontal,
             m.preview.valign_middle_tooltip.as_str(),
         ),
         (
             EditorVAlign::Bottom,
-            VALIGN_BOTTOM_ICON,
-            m.preview.valign_bottom.as_str(),
+            IconName::AlignEndHorizontal,
             m.preview.valign_bottom_tooltip.as_str(),
         ),
     ];
@@ -905,19 +875,17 @@ fn render_editor_format_strip<T: Render>(
         .aria_label(m.preview.valign_group_aria.as_str())
         .flex_shrink_0()
         .children(valign_options.into_iter().enumerate().map(
-            |(idx, (valign, icon_data, label, tip))| {
+            |(idx, (valign, icon_name, tip))| {
                 let selected = data.editor_valign == valign;
                 design
                     .segment(("editor-valign-btn", idx), selected)
-                    .h(px(22.0))
-                    .px(px(7.0))
-                    .text_size(px(12.0))
+                    .w(px(28.0))
+                    .h(px(24.0))
+                    .px(px(0.0))
                     .selected(selected)
                     .accessibility_label(tip)
                     .tooltip(tip)
-                    .child(render_align_segment_content(
-                        icon_data, label, selected, design,
-                    ))
+                    .child(render_align_segment_content(icon_name, selected, design))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         on_valign(this, valign, window, cx);
                     }))
@@ -930,10 +898,10 @@ fn render_editor_format_strip<T: Render>(
         .gap(px(2.0))
         .child(
             control("editor-style-rm", design, cx)
-                .h(px(26.0))
-                .px(px(7.0))
+                .h(px(28.0))
+                .px(px(8.0))
                 .font_family(MATH_FONT)
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(design.text)
                 .accessibility_label(m.preview.style_rm_tip.as_str())
                 .tooltip(m.preview.style_rm_tip.as_str())
@@ -944,8 +912,8 @@ fn render_editor_format_strip<T: Render>(
         )
         .child(
             control("editor-style-bf", design, cx)
-                .h(px(26.0))
-                .px(px(7.0))
+                .h(px(28.0))
+                .px(px(8.0))
                 .font_family(MATH_FONT)
                 .text_size(px(13.0))
                 .font_weight(FontWeight::BOLD)
@@ -959,9 +927,9 @@ fn render_editor_format_strip<T: Render>(
         )
         .child(
             control("editor-style-text", design, cx)
-                .h(px(26.0))
-                .px(px(7.0))
-                .text_size(px(12.5))
+                .h(px(28.0))
+                .px(px(8.0))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(design.text)
                 .accessibility_label(m.preview.style_text_tip.as_str())
@@ -972,8 +940,13 @@ fn render_editor_format_strip<T: Render>(
                 })),
         );
 
+    let default_ink = if design.is_dark {
+        0x00ED_EDED
+    } else {
+        0x0017_1717
+    };
     let color_options: [(&'static str, u32, &'static str); 6] = [
-        ("black", 0x0024_2424, m.preview.color_black_tip.as_str()),
+        ("black", default_ink, m.preview.color_black_tip.as_str()),
         ("red", 0x00C5_0F1F, m.preview.color_red_tip.as_str()),
         ("blue", 0x000F_6CBD, m.preview.color_blue_tip.as_str()),
         ("green", 0x0010_7C10, m.preview.color_green_tip.as_str()),
@@ -994,16 +967,14 @@ fn render_editor_format_strip<T: Render>(
                 .enumerate()
                 .map(|(idx, (name, hex, tip))| {
                     control(("editor-color", idx), design, cx)
-                        .w(px(20.0))
+                        .w(px(24.0))
                         .h(px(24.0))
                         .p_0()
                         .accessibility_label(tip)
                         .tooltip(tip)
                         .child(
-                            // Round dots read as a colour picker; six hard squares looked like a row of
-                            // stray toolbar icons.
                             div()
-                                .size(px(11.0))
+                                .size(px(12.0))
                                 .rounded_full()
                                 .bg(rgb(hex))
                                 .border_1()
@@ -1021,14 +992,14 @@ fn render_editor_format_strip<T: Render>(
         .gap(px(4.0))
         .child(
             control("editor-new-line", design, cx)
-                .h(px(26.0))
+                .h(px(28.0))
                 .px(px(8.0))
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .text_size(px(12.0))
                 .text_color(design.text)
                 .accessibility_label(m.preview.new_line_tip.as_str())
                 .tooltip(m.preview.new_line_tip.as_str())
-                .child(div().text_color(design.accent_text).child("↵"))
+                .child(Icon::new(IconName::CornerDownLeft).with_size(px(14.0)).text_color(design.text2))
                 .child(m.preview.new_line_btn.as_str())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     on_new_line(this, window, cx);
@@ -1036,12 +1007,16 @@ fn render_editor_format_strip<T: Render>(
         )
         .child(
             toggled_control("editor-toggle-eq-num", data.show_eq_number, design, cx)
-                .h(px(26.0))
-                .px(px(7.0))
-                .font_family(MATH_FONT)
-                .text_size(px(12.5))
+                .h(px(28.0))
+                .px(px(8.0))
+                .font_family(MONO_FONT)
+                .text_size(px(12.0))
                 .text_color(if data.show_eq_number {
-                    design.accent_text
+                    if design.is_hc {
+                        design.accent_text
+                    } else {
+                        design.text
+                    }
                 } else {
                     design.text2
                 })
@@ -1057,7 +1032,7 @@ fn render_editor_format_strip<T: Render>(
         .id("preview-format-strip")
         .role(Role::Toolbar)
         .aria_label(m.preview.format_strip_aria.as_str())
-        .h(px(34.0))
+        .h(px(40.0))
         .flex_shrink_0()
         .w_full()
         .min_w_0()
@@ -1066,7 +1041,7 @@ fn render_editor_format_strip<T: Render>(
         .px(px(12.0))
         .border_b_1()
         .border_color(design.stroke)
-        .bg(design.bg)
+        .bg(design.subtle)
         .overflow_x_scroll()
         .child(rail_btn)
         .child(design.separator(16.0))
@@ -1079,18 +1054,6 @@ fn render_editor_format_strip<T: Render>(
         .child(color_group)
         .child(design.separator(16.0))
         .child(multiline_tools)
-        .child(div().flex_1().min_w(px(8.0)))
-        .child(
-            // Shrinks with an ellipsis instead of being cut mid-word; the canvas footer repeats
-            // the same keys, so losing the tail costs nothing.
-            div()
-                .flex_shrink(1.0)
-                .min_w_0()
-                .truncate()
-                .text_size(px(11.0))
-                .text_color(design.text3)
-                .child(m.preview.hint_editor_strip.as_str()),
-        )
 }
 
 fn render_vertical_rail<T: Render>(
@@ -1133,7 +1096,7 @@ fn render_vertical_rail<T: Render>(
         .role(Role::Toolbar)
         .aria_label(m.preview.rail_aria.as_str())
         .flex_shrink_0()
-        .w(px(40.0))
+        .w(px(44.0))
         .h_full()
         .min_h_0()
         .items_center()
@@ -1148,11 +1111,11 @@ fn render_vertical_rail<T: Render>(
         rail = rail.child(
             control(id, design, cx)
                 .flex_shrink_0()
-                .w(px(30.0))
-                .h(px(30.0))
+                .w(px(32.0))
+                .h(px(32.0))
                 .p_0()
                 .font_family(MATH_FONT)
-                .text_size(px(13.5))
+                .text_size(px(14.0))
                 .text_color(design.text)
                 .accessibility_label(tip)
                 .tooltip(tip)
@@ -1166,23 +1129,22 @@ fn render_vertical_rail<T: Render>(
     rail = rail
         .child(
             div()
-                .w(px(22.0))
+                .w(px(24.0))
                 .h(px(1.0))
-                .my(px(2.0))
+                .my(px(4.0))
                 .flex_shrink_0()
                 .bg(design.stroke),
         )
         .child(
             control("rail-newline", design, cx)
                 .flex_shrink_0()
-                .w(px(30.0))
-                .h(px(30.0))
+                .w(px(32.0))
+                .h(px(32.0))
                 .p_0()
-                .text_size(px(15.0))
-                .text_color(design.accent_text)
+                .text_color(design.text2)
                 .accessibility_label(m.preview.rail_newline.as_str())
                 .tooltip(m.preview.rail_newline.as_str())
-                .child("↵")
+                .child(Icon::new(IconName::CornerDownLeft).with_size(px(16.0)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     on_new_line(this, window, cx);
                 })),
@@ -1207,6 +1169,64 @@ fn apply_editor_valign(child: AnyElement, valign: EditorVAlign) -> AnyElement {
         EditorVAlign::Bottom => wrapper.mt_auto(),
     }
     .into_any_element()
+}
+
+fn zoom_delta_from_scroll(delta: ScrollDelta, accum_px: &mut f32) -> i16 {
+    const PX_PER_ZOOM_PERCENT: f32 = 4.0;
+    match delta {
+        ScrollDelta::Lines(pt) => {
+            *accum_px = 0.0;
+            if pt.y.abs() < f32::EPSILON {
+                0
+            } else {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    (pt.y * 10.0).round().clamp(-30.0, 30.0) as i16
+                }
+            }
+        }
+        ScrollDelta::Pixels(pt) => {
+            let py = f32::from(pt.y);
+            if py.abs() < f32::EPSILON {
+                return 0;
+            }
+            if (py > 0.0 && *accum_px < 0.0) || (py < 0.0 && *accum_px > 0.0) {
+                *accum_px = 0.0;
+            }
+            *accum_px += py;
+            let steps = (*accum_px / PX_PER_ZOOM_PERCENT).trunc();
+            if steps.abs() >= 1.0 {
+                *accum_px -= steps * PX_PER_ZOOM_PERCENT;
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    steps.clamp(-30.0, 30.0) as i16
+                }
+            } else {
+                0
+            }
+        }
+    }
+}
+
+fn zoom_delta_from_pinch(delta: f32, accum_pct: &mut f32) -> i16 {
+    if delta.abs() < f32::EPSILON {
+        return 0;
+    }
+    let pct = delta * 100.0;
+    if (pct > 0.0 && *accum_pct < 0.0) || (pct < 0.0 && *accum_pct > 0.0) {
+        *accum_pct = 0.0;
+    }
+    *accum_pct += pct;
+    let steps = accum_pct.trunc();
+    if steps.abs() >= 1.0 {
+        *accum_pct -= steps;
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            steps.clamp(-30.0, 30.0) as i16
+        }
+    } else {
+        0
+    }
 }
 
 fn render_visual_preview<T: Render>(
@@ -1242,15 +1262,16 @@ fn render_visual_preview<T: Render>(
     let on_triple = handlers.triple_click;
     let on_stage_click = handlers.visual_stage_click;
     let on_key_down = handlers.visual_key_down;
+    let zoom_delta = handlers.zoom_delta;
     let show_number = data.show_eq_number && data.ast.is_some();
     let visual_focus = data.visual_focus_handle.clone();
     let editable = data.visual_editable;
     let is_multiline = is_multiline_root_ast(data.ast);
 
-    let top_pad = if is_ppt { 44.0 } else { 14.0 };
-    let bottom_pad = 16.0;
+    let top_pad = if is_ppt { 48.0 } else { 24.0 };
+    let bottom_pad = 24.0;
 
-    let stage_body: AnyElement = if is_empty_canvas {
+    let stage_body = if is_empty_canvas {
         let placeholder_line = h_flex()
             .flex_shrink_0()
             .items_center()
@@ -1305,7 +1326,6 @@ fn render_visual_preview<T: Render>(
                 aligned_line.into_any_element(),
                 data.editor_valign,
             ))
-            .into_any_element()
     } else {
         let stage_content = render_visual_stage_content(data, handlers, design, &hit_targets, cx);
         let content_row: AnyElement = if is_multiline {
@@ -1385,8 +1405,39 @@ fn render_visual_preview<T: Render>(
             .pb(px(bottom_pad))
             .px(px(32.0))
             .child(apply_editor_valign(content_row, data.editor_valign))
-            .into_any_element()
-    };
+    }
+    .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
+        if event.modifiers.platform || event.modifiers.control {
+            thread_local! {
+                static SCROLL_ZOOM_ACCUM: Cell<f32> = const { Cell::new(0.0) };
+            }
+            let delta = SCROLL_ZOOM_ACCUM.with(|cell| {
+                let mut accum = cell.get();
+                let step = zoom_delta_from_scroll(event.delta, &mut accum);
+                cell.set(accum);
+                step
+            });
+            if delta != 0 {
+                zoom_delta(this, delta, window, cx);
+            }
+            cx.stop_propagation();
+        }
+    }))
+    .on_pinch(cx.listener(move |this, event: &PinchEvent, window, cx| {
+        thread_local! {
+            static PINCH_ZOOM_ACCUM: Cell<f32> = const { Cell::new(0.0) };
+        }
+        let delta = PINCH_ZOOM_ACCUM.with(|cell| {
+            let mut accum = cell.get();
+            let step = zoom_delta_from_pinch(event.delta, &mut accum);
+            cell.set(accum);
+            step
+        });
+        if delta != 0 {
+            zoom_delta(this, delta, window, cx);
+        }
+        cx.stop_propagation();
+    }));
 
     let scroll_stage = div()
         .id("preview-visual-scroll")
@@ -1477,9 +1528,8 @@ fn render_visual_preview<T: Render>(
                     .text_size(px(12.0))
                     .text_color(design.text2)
                     .child(
-                        Icon::default()
-                            .data(SLIDE_BADGE_ICON)
-                            .size(px(14.0))
+                        Icon::new(IconName::Presentation)
+                            .with_size(px(14.0))
                             .text_color(design.text2),
                     )
                     .child({
@@ -1955,22 +2005,23 @@ fn render_font_selector<T: Render>(
     let trigger_font = math_font(current_font, cx);
 
     let trigger = control("math-font-menu", design, cx)
-        .h(px(28.0))
-        .min_w(px(126.0))
-        .pl(px(10.0))
-        .pr(px(6.0))
+        .h(px(32.0))
+        .min_w(px(124.0))
+        .pl(px(12.0))
+        .pr(px(8.0))
         .gap(px(8.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(design.stroke2)
         .bg(design.surface)
         .font_family(trigger_font)
-        .text_size(px(14.0))
+        .text_size(px(13.0))
         .text_color(design.text)
         .accessibility_label(m.preview.choose_math_font.as_str())
         .child(
             div()
                 .font_family(trigger_font)
-                .text_size(px(14.0))
+                .text_size(px(13.0))
                 .line_height(px(18.0))
                 .child(current_font.label()),
         )
@@ -2086,18 +2137,6 @@ fn render_font_selector<T: Render>(
         .child(popover)
 }
 
-const ZOOM_OUT_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-  <path d="M3.5 10h13" fill="none" stroke="currentColor" stroke-linecap="round"/>
-</svg>"#;
-const ZOOM_IN_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-  <path d="M3 10h14M10 3v14" fill="none" stroke="currentColor" stroke-linecap="round"/>
-</svg>"#;
-const ZOOM_RESET_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-  <rect x="6.5" y="6.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor"/>
-  <path d="M7.5 3.5l2.5-2 2.5 2m-5 13 2.5 2 2.5-2m-9-9-2 2.5 2 2.5m13-5 2 2.5-2 2.5"
-    fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>"#;
-
 fn render_zoom<T: Render>(
     percent: u16,
     handlers: &PreviewHandlers<T>,
@@ -2110,12 +2149,12 @@ fn render_zoom<T: Render>(
     h_flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(2.0))
+        .gap(px(4.0))
         .child(
             design
                 .icon_button(
                     "zoom-out",
-                    Icon::default().data(ZOOM_OUT_ICON),
+                    Icon::new(IconName::Minus),
                     m.preview.zoom_out.as_str(),
                     32.0,
                 )
@@ -2125,16 +2164,18 @@ fn render_zoom<T: Render>(
         )
         .child(
             div()
-                .min_w(px(44.0))
+                .min_w(px(48.0))
                 .text_center()
-                .text_color(design.text)
+                .font_family(MONO_FONT)
+                .text_size(px(12.0))
+                .text_color(design.text2)
                 .child(format!("{percent}%")),
         )
         .child(
             design
                 .icon_button(
                     "zoom-in",
-                    Icon::default().data(ZOOM_IN_ICON),
+                    Icon::new(IconName::Plus),
                     m.preview.zoom_in.as_str(),
                     32.0,
                 )
@@ -2146,7 +2187,7 @@ fn render_zoom<T: Render>(
             design
                 .icon_button(
                     "zoom-reset",
-                    Icon::default().data(ZOOM_RESET_ICON),
+                    Icon::new(IconName::Scan),
                     m.preview.zoom_fit.as_str(),
                     32.0,
                 )
@@ -2362,9 +2403,8 @@ pub(crate) fn render_preview_panel<T: Render>(
                         .items_center()
                         .gap(px(6.0))
                         .child(
-                            Icon::default()
-                                .data(GRAPH_TAB_ICON)
-                                .size(px(16.0))
+                            Icon::new(IconName::ChartSpline)
+                                .with_size(px(16.0))
                                 .text_color(if selected {
                                     if design.is_hc {
                                         design.accent_text
@@ -2388,9 +2428,8 @@ pub(crate) fn render_preview_panel<T: Render>(
         .flex_wrap()
         .items_center()
         .gap(px(12.0))
-        .pl(px(12.0))
-        .pr(px(8.0))
-        .py(px(4.0))
+        .px(px(12.0))
+        .py(px(8.0))
         .border_b_1()
         .border_color(design.stroke)
         .text_size(px(13.0))
@@ -2450,11 +2489,13 @@ pub(crate) fn render_preview_panel<T: Render>(
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{ScrollDelta, point, px};
+
     use crate::i18n::{Locale, tr_for};
 
     use super::{
         XmlTokenKind, brace_repair_candidate, format_font_size_pt, format_xml_lines,
-        inline_command_label, tokenize_xml_line,
+        inline_command_label, tokenize_xml_line, zoom_delta_from_pinch, zoom_delta_from_scroll,
     };
 
     #[test]
@@ -2505,5 +2546,37 @@ mod tests {
         assert_eq!(inline_command_label("\\frac", en), "Fraction");
         assert_eq!(inline_command_label("\\sqrt", en), "Square root");
         assert_eq!(inline_command_label("\\int", en), "Integral");
+    }
+
+    #[test]
+    fn converts_scroll_and_pinch_deltas_to_zoom_steps() {
+        let mut accum = 0.0;
+        assert_eq!(
+            zoom_delta_from_scroll(ScrollDelta::Lines(point(0.0, 1.0)), &mut accum),
+            10
+        );
+        assert_eq!(
+            zoom_delta_from_scroll(ScrollDelta::Lines(point(0.0, -1.0)), &mut accum),
+            -10
+        );
+
+        assert_eq!(
+            zoom_delta_from_scroll(ScrollDelta::Pixels(point(px(0.0), px(2.0))), &mut accum),
+            0
+        );
+        assert_eq!(
+            zoom_delta_from_scroll(ScrollDelta::Pixels(point(px(0.0), px(6.0))), &mut accum),
+            2
+        );
+        // Reversing direction discards residual accumulator immediately.
+        assert_eq!(
+            zoom_delta_from_scroll(ScrollDelta::Pixels(point(px(0.0), px(-4.0))), &mut accum),
+            -1
+        );
+
+        let mut pinch_accum = 0.0;
+        assert_eq!(zoom_delta_from_pinch(0.005, &mut pinch_accum), 0);
+        assert_eq!(zoom_delta_from_pinch(0.01, &mut pinch_accum), 1);
+        assert_eq!(zoom_delta_from_pinch(-0.12, &mut pinch_accum), -12);
     }
 }

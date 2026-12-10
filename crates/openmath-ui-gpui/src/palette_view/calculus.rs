@@ -76,7 +76,7 @@ fn render_structures_group(
 
     let content = h_flex()
         .items_center()
-        .gap(px(2.0))
+        .gap(px(super::common::LARGE_BTN_GAP))
         .child(large_struct_btn(
             "calc-struct-int",
             m.ribbon.calc_int_tip.as_str(),

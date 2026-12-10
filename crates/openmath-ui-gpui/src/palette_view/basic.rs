@@ -128,7 +128,7 @@ fn render_structures_group(
 
     let content = h_flex()
         .items_center()
-        .gap(px(2.0))
+        .gap(px(super::common::LARGE_BTN_GAP))
         .child(large_struct_btn(
             "basic-struct-frac",
             (BASIC_STRUCTURES[0].1)(m),

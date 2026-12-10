@@ -55,6 +55,8 @@ pub fn run_app(services: Arc<AppServices>) {
                 ))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("OpenMathWord".into()),
+                    // Native traffic lights, centered in our 40px title bar (12px buttons).
+                    traffic_light_position: Some(gpui_kit::point(px(14.0), px(14.0))),
                     ..TitleBar::title_bar_options()
                 }),
                 window_min_size: Some(size(px(360.0), px(640.0))),
@@ -66,8 +68,6 @@ pub fn run_app(services: Arc<AppServices>) {
                 let initial_mode = design::Design::current_mode(cx);
                 cx.set_global(design::AppThemeMode(initial_mode));
                 design::Design::apply(cx);
-                #[cfg(target_os = "macos")]
-                window.set_native_titlebar_visibility(false);
                 let workspace = cx.new(|cx| EquationWorkspace::new(services, window, cx));
                 // After the workspace: it re-applies the saved theme while it starts up.
                 render_gallery::maybe_capture_app(window, cx);

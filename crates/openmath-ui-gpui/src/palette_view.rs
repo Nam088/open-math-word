@@ -411,9 +411,9 @@ pub(crate) fn render_symbol_palette<T: Render>(
         .id("ribbon-content-scroll")
         .w_full()
         .min_w_0()
-        // Height of the tallest tab (two-line captions, tool buttons), so switching tabs no
-        // longer makes the ribbon and everything below it jump by a few pixels.
-        .min_h(px(88.0))
+        // Fixed height equal to the tallest tab (3x22 stacked rows + 28px group chrome <= 96px),
+        // so switching tabs never makes the ribbon or canvas jump vertically.
+        .h(px(96.0))
         .items_stretch()
         .overflow_x_scroll()
         .children(tab_elements)
@@ -434,9 +434,9 @@ pub(crate) fn render_symbol_palette<T: Render>(
             .min_w_0()
             .border_t_1()
             .border_color(design.stroke)
-            .px(px(4.0))
+            .px(px(8.0))
             .pt(px(4.0))
-            .pb(px(6.0))
+            .pb(px(8.0))
             .child(body),
     )
 }
@@ -461,7 +461,7 @@ fn render_header<T: Render>(
         .aria_label(m.ribbon.tabs_aria.as_str())
         .min_w_0()
         .flex_1()
-        .gap(px(2.0))
+        .gap(px(4.0))
         .overflow_x_scroll()
         .children(RibbonTab::all().enumerate().map(|(index, tab)| {
             let selected = tab == active_tab;
@@ -469,19 +469,19 @@ fn render_header<T: Render>(
             let label = div()
                 .relative()
                 .h_full()
-                .px(px(10.0))
+                .px(px(12.0))
                 .flex()
                 .items_center()
                 .whitespace_nowrap()
                 .text_size(px(13.0))
                 .font_weight(if selected {
-                    FontWeight::SEMIBOLD
+                    FontWeight::MEDIUM
                 } else {
                     FontWeight::NORMAL
                 })
                 .text_color(if selected { design.text } else { design.text2 })
                 .child(tab_label);
-            ribbon_button(("ribbon-tab", index), 34.0, design, cx)
+            ribbon_button(("ribbon-tab", index), 32.0, design, cx)
                 .role(Role::Tab)
                 .selected(selected)
                 .bg(gpui_kit::transparent_black())
@@ -492,10 +492,14 @@ fn render_header<T: Render>(
                             .absolute()
                             .left(px(12.0))
                             .right(px(12.0))
-                            .bottom(px(2.0))
-                            .h(px(3.0))
-                            .rounded(px(2.0))
-                            .bg(design.accent_text),
+                            .bottom(px(0.0))
+                            .h(px(2.0))
+                            .rounded(px(1.0))
+                            .bg(if design.is_hc {
+                                design.accent_text
+                            } else {
+                                design.text
+                            }),
                     )
                 } else {
                     label
@@ -511,6 +515,8 @@ fn render_header<T: Render>(
         .cleanable(true)
         .size_full()
         .px(px(8.0))
+        .rounded(px(8.0))
+        .border_color(design.stroke2)
         .bg(design.surface)
         .text_size(px(13.0))
         .text_color(design.text)
@@ -548,27 +554,18 @@ fn render_header<T: Render>(
         .w_full()
         .min_w_0()
         .min_h(px(40.0))
-        .px(px(8.0))
-        .py(px(2.0))
+        .px(px(12.0))
+        .py(px(4.0))
         .gap(px(8.0))
         .child(tabs)
         .child(
             div()
-                .w(px(260.0))
+                .w(px(240.0))
                 .min_w(px(140.0))
-                .h(px(30.0))
+                .h(px(32.0))
                 .flex_shrink_0()
                 .relative()
                 .child(input)
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(0.0))
-                        .left(px(2.0))
-                        .right(px(2.0))
-                        .h(px(1.0))
-                        .bg(design.text3),
-                )
                 .when_some(search_dropdown, |wrapper, dropdown| {
                     wrapper.child(
                         div().absolute().top_full().right_0().child(
@@ -614,7 +611,7 @@ fn ribbon_button(id: impl Into<ElementId>, height: f32, design: Design, cx: &App
                 .hover(design.hover.into())
                 .active(design.subtle.into()),
         )
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .h(px(height))
         .px_0()
 }

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::popover::Popover;
@@ -26,18 +27,6 @@ use crate::preview_view::WorkspaceChromeSnapshot;
 use crate::text_util::truncate_chars;
 use crate::tool_dialogs::ActiveDialog;
 use crate::workspace_view::{EquationWorkspace, StatusLevel};
-
-const HISTORY_EMPTY_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M10 4a6 6 0 1 1-5.98 5.54.5.5 0 1 0-1-.08L3 10a7 7 0 1 0 2-4.9V3.5a.5.5 0 0 0-1 0v3c0 .28.22.5.5.5h3a.5.5 0 0 0 0-1H5.53c1.1-1.23 2.7-2 4.47-2m0 2.5a.5.5 0 0 0-1 0v4c0 .28.22.5.5.5h3a.5.5 0 0 0 0-1H10z"/>
-</svg>"#;
-
-const LIBRARY_EMPTY_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M2 3.5C2 2.67 2.67 2 3.5 2h1C5.33 2 6 2.67 6 3.5v12.98c0 .83-.67 1.5-1.5 1.5h-1a1.5 1.5 0 0 1-1.5-1.5zM3.5 3a.5.5 0 0 0-.5.5v12.98c0 .28.22.5.5.5h1a.5.5 0 0 0 .5-.5V3.5a.5.5 0 0 0-.5-.5zm3.5.5C7 2.67 7.67 2 8.5 2h1c.83 0 1.5.67 1.5 1.5v12.98c0 .83-.67 1.5-1.5 1.5h-1a1.5 1.5 0 0 1-1.5-1.5zM8.5 3a.5.5 0 0 0-.5.5v12.98c0 .28.22.5.5.5h1a.5.5 0 0 0 .5-.5V3.5a.5.5 0 0 0-.5-.5zm7.22 3.16a1.5 1.5 0 0 0-1.87-1.1l-.75.2A1.5 1.5 0 0 0 12.04 7l2 9.8c.18.84 1.02 1.36 1.84 1.15l.99-.25c.79-.2 1.27-1 1.1-1.78zM14.12 6a.5.5 0 0 1 .62.37L17 16.14a.5.5 0 0 1-.37.6l-.98.25a.5.5 0 0 1-.61-.39l-2-9.8a.5.5 0 0 1 .35-.58z"/>
-</svg>"#;
-
-const UPLOAD_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M15 3a.5.5 0 0 0 .09-.99H4a.5.5 0 0 0-.09.98L4 3zM9.5 18a.5.5 0 0 0 .5-.41V5.7l3.64 3.65c.17.18.44.2.64.06l.07-.06a.5.5 0 0 0 .06-.63l-.06-.07-4.5-4.5A.5.5 0 0 0 9.6 4h-.1a.5.5 0 0 0-.4.19L4.64 8.65a.5.5 0 0 0 .64.76l.07-.06L9 5.71V17.5c0 .28.22.5.5.5"/>
-</svg>"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SidebarTab {
@@ -119,7 +108,7 @@ impl SidebarPreviews {
 
         let preview = match self.formulas.get(latex).and_then(Option::as_ref) {
             Some(ast) => {
-                let font_px = fit_px.map_or(17.0, |w| fit_font_px(ast, w, 15.0, 9.5));
+                let font_px = fit_px.map_or(17.0, |w| fit_font_px(ast, w, 16.0, 10.0));
                 render_math_ast(ast, MathRenderStyle::new(design, font_px, MATH_FONT))
             }
             None => div()
@@ -177,7 +166,7 @@ pub(crate) fn render_sidebar_panel<T: Render>(
         .id("library-tabs")
         .role(Role::TabList)
         .flex_shrink_0()
-        .px(px(8.0))
+        .px(px(12.0))
         .pt(px(4.0))
         .gap(px(4.0))
         .children(
@@ -193,13 +182,13 @@ pub(crate) fn render_sidebar_panel<T: Render>(
                                 .role(Role::Tab)
                                 .accessibility_label(label)
                                 .h(px(36.0))
-                                .px(px(10.0))
+                                .px(px(12.0))
                                 .text_color(if selected { design.text } else { design.text2 })
                                 .child(
                                     div()
                                         .text_size(px(13.0))
                                         .font_weight(if selected {
-                                            FontWeight::SEMIBOLD
+                                            FontWeight::MEDIUM
                                         } else {
                                             FontWeight::NORMAL
                                         })
@@ -213,12 +202,16 @@ pub(crate) fn render_sidebar_panel<T: Render>(
                             tab.child(
                                 div()
                                     .absolute()
-                                    .left(px(10.0))
-                                    .right(px(10.0))
+                                    .left(px(12.0))
+                                    .right(px(12.0))
                                     .bottom_0()
-                                    .h(px(3.0))
-                                    .rounded(px(2.0))
-                                    .bg(design.accent_text),
+                                    .h(px(2.0))
+                                    .rounded(px(1.0))
+                                    .bg(if design.is_hc {
+                                        design.accent_text
+                                    } else {
+                                        design.text
+                                    }),
                             )
                         })
                 }),
@@ -274,32 +267,26 @@ pub(crate) fn render_sidebar_panel<T: Render>(
                             .into_any_element()
                     }
                 } else {
-                    // Two-column grid of formula cards (AxMath-style gallery).
                     sidebar_list("snippets-scroll")
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .children(matches.into_iter().map(|snippet| {
-                                    render_snippet_row(
-                                        snippet,
-                                        selected_id == Some(snippet.id.as_str()),
-                                        &selected_snippet,
-                                        previews.render_sized(
-                                            &snippet.latex,
-                                            services,
-                                            design,
-                                            Some(CARD_FORMULA_PX),
-                                        ),
-                                        handlers,
-                                        design,
-                                        cx,
-                                    )
-                                })),
-                        )
+                        .gap(px(8.0))
+                        .px(px(12.0))
+                        .pb(px(12.0))
+                        .children(matches.into_iter().map(|snippet| {
+                            render_snippet_row(
+                                snippet,
+                                selected_id == Some(snippet.id.as_str()),
+                                &selected_snippet,
+                                previews.render_sized(
+                                    &snippet.latex,
+                                    services,
+                                    design,
+                                    Some(CARD_FORMULA_PX),
+                                ),
+                                handlers,
+                                design,
+                                cx,
+                            )
+                        }))
                         .into_any_element()
                 };
                 v_flex()
@@ -391,9 +378,9 @@ pub(crate) fn render_sidebar_panel<T: Render>(
         .child(
             h_flex()
                 .flex_shrink_0()
-                .pl(px(14.0))
-                .pr(px(6.0))
-                .pt(px(10.0))
+                .pl(px(16.0))
+                .pr(px(8.0))
+                .pt(px(12.0))
                 .gap(px(4.0))
                 .child(
                     div()
@@ -402,14 +389,14 @@ pub(crate) fn render_sidebar_panel<T: Render>(
                         .truncate()
                         .text_size(px(15.0))
                         .line_height(px(22.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(m.snippets.title.as_str()),
                 )
                 .child(render_library_menu(handlers, design, cx))
                 .child(
                     sidebar_icon_button(
                         "close-sidebar",
-                        include_bytes!("snippets_view/icons/close.svg"),
+                        IconName::X,
                         m.snippets.close_sidebar.as_str(),
                         32.0,
                         design,
@@ -430,16 +417,16 @@ fn sidebar_button(id: impl Into<ElementId>, design: Design, cx: &gpui_kit::App) 
                 .hover(design.hover.into())
                 .active(design.subtle.into()),
         )
-        .rounded(px(4.0))
+        .rounded(px(6.0))
 }
 
-fn library_icon(svg: &[u8]) -> Icon {
-    Icon::default().data(svg).size(px(16.0))
+fn library_icon(icon: IconName) -> Icon {
+    Icon::new(icon).with_size(px(16.0))
 }
 
 fn sidebar_icon_button(
     id: impl Into<ElementId>,
-    icon: &[u8],
+    icon: IconName,
     label: &'static str,
     edge: f32,
     design: Design,
@@ -467,9 +454,8 @@ fn render_library_menu<T: Render>(
         .size(px(32.0))
         .p_0()
         .child(
-            Icon::default()
-                .data(include_bytes!("snippets_view/icons/more.svg"))
-                .size(px(18.0))
+            Icon::new(IconName::Ellipsis)
+                .with_size(px(16.0))
                 .text_color(design.text2),
         )
         .tooltip(m.snippets.more_tooltip.as_str())
@@ -495,7 +481,7 @@ fn render_library_menu<T: Render>(
                 .id("library-more-menu")
                 .w(px(250.0))
                 .p(px(4.0))
-                .rounded(px(8.0))
+                .rounded(px(10.0))
                 .border_1()
                 .border_color(design.stroke)
                 .bg(design.surface)
@@ -517,12 +503,7 @@ fn render_library_menu<T: Render>(
                                 .w_full()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(
-                                    library_icon(include_bytes!(
-                                        "snippets_view/icons/import.svg"
-                                    ))
-                                    .text_color(design.text),
-                                )
+                                .child(library_icon(IconName::Upload).text_color(design.text))
                                 .child(div().flex_1().child(m.snippets.menu_import_json.as_str())),
                         )
                         .on_click(move |_, window, cx| {
@@ -546,12 +527,7 @@ fn render_library_menu<T: Render>(
                                 .w_full()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(
-                                    library_icon(include_bytes!(
-                                        "snippets_view/icons/export.svg"
-                                    ))
-                                    .text_color(design.text),
-                                )
+                                .child(library_icon(IconName::Download).text_color(design.text))
                                 .child(div().flex_1().child(m.snippets.menu_export_json.as_str())),
                         )
                         .on_click(move |_, window, cx| {
@@ -572,7 +548,7 @@ fn render_library_menu<T: Render>(
                                 .hover(design.hover.into())
                                 .active(design.subtle.into()),
                         )
-                        .rounded(px(4.0))
+                        .rounded(px(6.0))
                         .role(Role::MenuItem)
                         .w_full()
                         .h(px(32.0))
@@ -585,10 +561,7 @@ fn render_library_menu<T: Render>(
                                 .items_center()
                                 .gap(px(10.0))
                                 .child(
-                                    library_icon(include_bytes!(
-                                        "snippets_view/icons/delete.svg"
-                                    ))
-                                    .text_color(design.destructive),
+                                    library_icon(IconName::Trash).text_color(design.destructive),
                                 )
                                 .child(
                                     div()
@@ -623,7 +596,7 @@ fn sidebar_controls(design: Design) -> Div {
         .flex_shrink_0()
         .gap(px(8.0))
         .px(px(12.0))
-        .py(px(10.0))
+        .py(px(12.0))
         .border_t_1()
         .border_color(design.stroke)
 }
@@ -635,7 +608,7 @@ fn search_input(
 ) -> impl IntoElement {
     div()
         .relative()
-        .h(px(30.0))
+        .h(px(32.0))
         .flex_shrink_0()
         .child(
             Input::new(state)
@@ -644,17 +617,13 @@ fn search_input(
                 .size_full()
                 .px(px(8.0))
                 .py_0()
-                .rounded(px(4.0))
+                .rounded(px(8.0))
                 .border_color(design.stroke2)
                 .bg(design.surface)
                 .text_size(px(13.0))
-                .prefix(
-                    library_icon(include_bytes!("snippets_view/icons/search.svg"))
-                        .text_color(design.text2),
-                )
+                .prefix(library_icon(IconName::Search).text_color(design.text2))
                 .cleanable(true),
         )
-
 }
 
 fn render_save_control<T: Render>(
@@ -675,22 +644,21 @@ fn render_save_control<T: Render>(
     let trigger = sidebar_button("save-snippet", design, cx)
         .w_full()
         .h(px(32.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(design.stroke2)
         .accessibility_label(m.snippets.save_current.as_str())
         .child(
             h_flex()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(library_icon(include_bytes!(
-                    "snippets_view/icons/bookmark.svg"
-                )))
+                .font_weight(FontWeight::MEDIUM)
+                .child(library_icon(IconName::Bookmark).text_color(design.text2))
                 .child(m.snippets.save_current.as_str()),
         );
     Popover::new("save-snippet-popover")
         .anchor(Anchor::TopRight)
-        .rounded(px(8.0))
+        .rounded(px(10.0))
         .border_color(design.stroke)
         .shadow(design.shadow16())
         .trigger_style(trigger_style)
@@ -751,19 +719,19 @@ fn empty_sidebar_list(message: &'static str, design: Design) -> Div {
         .child(message)
 }
 
-fn render_empty_badge(svg: &[u8], design: Design) -> Div {
+fn render_empty_badge(icon: IconName, design: Design) -> Div {
     div()
-        .size(px(56.0))
-        .rounded(px(28.0))
+        .size(px(48.0))
+        .rounded(px(24.0))
         .bg(design.subtle)
         .when(design.is_hc, |badge| {
             badge.border_1().border_color(design.stroke)
         })
-        .mb(px(6.0))
+        .mb(px(8.0))
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::default().data(svg).size(px(32.0)).text_color(design.text2))
+        .child(Icon::new(icon).with_size(px(24.0)).text_color(design.text2))
 }
 
 fn render_empty_history_state<T: Render>(
@@ -785,16 +753,16 @@ fn render_empty_history_state<T: Render>(
                 .w_full()
                 .my_auto()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .px(px(16.0))
                 .py(px(16.0))
-                .child(render_empty_badge(HISTORY_EMPTY_ICON, design))
+                .child(render_empty_badge(IconName::Clock, design))
                 .child(
                     div()
                         .text_center()
                         .text_size(px(14.0))
                         .line_height(px(20.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text)
                         .child(m.snippets.empty_history_title.as_str()),
                 )
@@ -857,16 +825,16 @@ fn render_empty_snippets_state<T: Render>(
                 .w_full()
                 .my_auto()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .px(px(16.0))
                 .py(px(16.0))
-                .child(render_empty_badge(LIBRARY_EMPTY_ICON, design))
+                .child(render_empty_badge(IconName::BookOpen, design))
                 .child(
                     div()
                         .text_center()
                         .text_size(px(14.0))
                         .line_height(px(20.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(design.text)
                         .child(m.snippets.empty_templates_title.as_str()),
                 )
@@ -919,8 +887,8 @@ fn render_empty_snippets_state<T: Render>(
                                 .bg(design.surface)
                                 .child(
                                     h_flex()
-                                        .gap(px(6.0))
-                                        .child(library_icon(UPLOAD_ICON).text_color(design.text))
+                                        .gap(px(8.0))
+                                        .child(library_icon(IconName::Upload).text_color(design.text))
                                         .child(m.snippets.btn_import_file.as_str()),
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1109,7 +1077,7 @@ fn render_history_row<T: Render>(
 }
 
 /// Width a library card gives its formula preview, in pixels.
-const CARD_FORMULA_PX: f32 = 128.0;
+const CARD_FORMULA_PX: f32 = 244.0;
 
 #[allow(clippy::too_many_arguments)]
 fn render_snippet_row<T: Render>(
@@ -1138,69 +1106,69 @@ fn render_snippet_row<T: Render>(
 
     v_flex()
         .id(format!("snippet-{}", snippet.id))
-        // Two cards per row: each takes at least 40% and they share what is left.
-        .flex_basis(gpui_kit::relative(0.4))
-        .flex_grow(1.0)
+        .w_full()
+        .flex_shrink_0()
         .min_w_0()
         .overflow_hidden()
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .border_1()
-        .border_color(if selected { design.accent } else { design.stroke })
+        .border_color(if selected {
+            if design.is_hc {
+                design.accent
+            } else {
+                design.stroke2
+            }
+        } else {
+            design.stroke
+        })
         .bg(design.surface)
         .cursor_pointer()
-        .hover(move |card| card.border_color(design.accent_line))
+        .hover(move |card| card.border_color(design.stroke2))
         .on_click(cx.listener(move |this, _, window, cx| {
             selection.replace(Some(id_to_load.clone()));
             load(this, &latex_to_load, window, cx);
         }))
         .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .h(px(54.0))
-                .px(px(6.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .overflow_hidden()
-                .child(preview),
-        )
-        .child(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .h(px(24.0))
-                .px(px(6.0))
-                .gap(px(4.0))
+                .h(px(32.0))
+                .px(px(12.0))
+                .gap(px(8.0))
                 .items_center()
-                .border_t_1()
+                .border_b_1()
                 .border_color(design.stroke)
-                .bg(design.surface)
+                .bg(if selected && !design.is_hc {
+                    design.subtle
+                } else {
+                    design.surface
+                })
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(11.0))
-                        .text_color(if selected { design.accent_text } else { design.text2 })
-                        .when(selected, |t| t.font_weight(FontWeight::SEMIBOLD))
+                        .text_size(px(12.0))
+                        .text_color(if selected { design.text } else { design.text2 })
+                        .when(selected, |t| t.font_weight(FontWeight::MEDIUM))
                         .child(snippet.title.clone()),
                 )
                 .when(selected, |row| {
                     row.child(
-                        Button::new(format!("snippet-use-{}", snippet.id))
-                            .primary()
+                        sidebar_button(format!("snippet-use-{}", snippet.id), design, cx)
                             .flex_shrink_0()
-                            .h(px(18.0))
-                            .px(px(6.0))
-                            .rounded(px(3.0))
-                            .bg(design.accent)
-                            .text_color(design.on_accent)
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(design.stroke2)
+                            .bg(design.surface)
                             .accessibility_label(use_aria.clone())
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(design.text)
                                     .child(m.common.use_btn.as_str()),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1212,9 +1180,9 @@ fn render_snippet_row<T: Render>(
                     .child(
                         sidebar_icon_button(
                             format!("snippet-delete-{}", snippet.id),
-                            include_bytes!("snippets_view/icons/delete.svg"),
+                            IconName::Trash,
                             m.snippets.delete_template.as_str(),
-                            18.0,
+                            24.0,
                             design,
                             cx,
                         )
@@ -1225,6 +1193,19 @@ fn render_snippet_row<T: Render>(
                         })),
                     )
                 }),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .min_h(px(48.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(preview),
         )
 }
 

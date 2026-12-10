@@ -94,6 +94,10 @@ impl EquationWorkspace {
                         | "f1"
                         | "s"
                         | "r"
+                        | "="
+                        | "+"
+                        | "-"
+                        | "0"
                 )
             {
                 return;
@@ -170,6 +174,18 @@ impl EquationWorkspace {
             }
             "g" if platform_shortcut && !modifiers.shift => {
                 self.toggle_graph_view(window, cx);
+                true
+            }
+            "=" | "+" if platform_shortcut => {
+                self.adjust_zoom(15, window, cx);
+                true
+            }
+            "-" if platform_shortcut && !modifiers.shift => {
+                self.adjust_zoom(-15, window, cx);
+                true
+            }
+            "0" if platform_shortcut && !modifiers.shift => {
+                self.reset_zoom(window, cx);
                 true
             }
             "f1" if platform_shortcut && !modifiers.shift => {

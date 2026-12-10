@@ -279,37 +279,17 @@ fn render_insert_cta(
         .px(px(6.0))
         .py(px(2.0))
         .child(
-            v_flex()
-                .id("insert-matrix")
-                .role(Role::Button)
-                .aria_label(m.ribbon.btn_insert_matrix.as_str())
-                .flex_1()
-                .w(px(72.0))
-                .items_center()
-                .justify_center()
-                .gap(px(2.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(transparent_black())
-                .cursor_pointer()
-                .hover(move |s| s.bg(design.hover).border_color(design.stroke))
-                .active(move |s| s.bg(design.subtle))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .child(
-                    Icon::new(AssetIconName::Grid3x3)
-                        .with_size(px(22.0))
-                        .text_color(design.accent_text),
-                )
-                .child(
-                    div()
-                        .w(px(58.0))
-                        .text_center()
-                        .text_size(px(12.0))
-                        .line_height(px(15.0))
-                        .text_color(design.text)
-                        .child(m.ribbon.btn_insert_matrix.as_str()),
-                )
-                .on_click(move |_, window, cx| on_click(window, cx)),
+            // The shared large ribbon button; the accent icon marks the tab's primary action.
+            super::common::large_struct_btn(
+                "insert-matrix",
+                tip,
+                m.ribbon.btn_insert_matrix.as_str(),
+                Icon::new(AssetIconName::Grid3x3)
+                    .with_size(px(20.0))
+                    .text_color(design.accent_text),
+                design,
+                on_click,
+            ),
         )
         .child(
             div()

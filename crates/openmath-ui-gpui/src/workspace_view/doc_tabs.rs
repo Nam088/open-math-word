@@ -7,11 +7,13 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
+    Window, div, px,
 };
 use openmath_domain::CopyFormat;
 
@@ -198,53 +200,80 @@ impl EquationWorkspace {
         cx.notify();
     }
 
+    /// The open equations as a row of segment-style tabs: the same shape, height and type as the
+    /// canvas view switcher below it, so the editor's headers read as one family.
     pub(super) fn render_doc_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let m = tr(cx);
         let design = Design::get(cx);
         let ws = cx.entity().downgrade();
         let hover = design.hover;
-        let tabs: Vec<Tab> = self
-            .doc_tabs
-            .iter()
-            .enumerate()
-            .map(|(idx, tab)| {
-                let number = tab.number.to_string();
-                let title = tr_fmt(&m.editor.tab_title_fmt, &[("n", number.as_str())]);
-                let close = div()
-                    .id(("doc-tab-close", idx))
-                    .ml(px(6.0))
-                    .p(px(2.0))
-                    .rounded(px(3.0))
-                    .text_color(design.text3)
-                    .hover(move |s| s.bg(hover))
-                    .child(Icon::new(IconName::Close).with_size(px(12.0)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.close_doc(idx, window, cx);
-                    }));
-                Tab::new().label(title).suffix(close)
-            })
-            .collect();
+        let single = self.doc_tabs.len() == 1;
 
-        let add = div()
-            .id("doc-tab-new")
-            .mx(px(4.0))
-            .p(px(4.0))
-            .rounded(px(4.0))
-            .text_color(design.text2)
-            .hover(move |s| s.bg(hover))
-            .child(Icon::new(IconName::Plus).with_size(px(14.0)))
-            .on_click(cx.listener(|this, _, window, cx| this.new_doc(String::new(), window, cx)));
+        let mut strip = h_flex()
+            .id("doc-tabs")
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.))
+            .overflow_x_scroll();
 
-        TabBar::new("doc-tabs")
-            .small()
-            .selected_index(self.active_doc)
-            .children(tabs)
-            .suffix(add)
-            .on_click(cx.listener(|this, idx: &usize, window, cx| {
-                this.switch_doc(*idx, window, cx);
-            }))
-            .context_menu(move |idx, menu, _, _| {
+        for (idx, tab) in self.doc_tabs.iter().enumerate() {
+            let selected = idx == self.active_doc;
+            let group: SharedString = format!("doc-tab-{idx}").into();
+            let number = tab.number.to_string();
+            let title = tr_fmt(&m.editor.tab_title_fmt, &[("n", number.as_str())]);
+
+            let close = div()
+                .id(("doc-tab-close", idx))
+                .flex_shrink_0()
+                .size(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .text_color(design.text3)
+                // Shown on the current tab and on hover, like editor tabs: the row stays quiet.
+                .when(!selected, |c| c.opacity(0.))
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .hover(move |s| s.bg(hover))
+                .child(Icon::new(IconName::Close).with_size(px(12.)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.close_doc(idx, window, cx);
+                }));
+
+            let mut item = h_flex()
+                .id(("doc-tab", idx))
+                .group(group)
+                .flex_shrink_0()
+                .h(px(28.))
+                .pl(px(12.))
+                .pr(px(if single { 12. } else { 6. }))
+                .gap(px(6.))
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .child(div().whitespace_nowrap().child(title))
+                // A lone tab has nothing to close into: no button, no empty slot.
+                .when(!single, |row| row.child(close))
+                .on_click(cx.listener(move |this, _, window, cx| this.switch_doc(idx, window, cx)));
+            item = if selected {
+                let item = item
+                    .bg(design.surface)
+                    .text_color(if design.is_hc { design.accent_text } else { design.text })
+                    .font_weight(FontWeight::MEDIUM);
+                if design.is_hc {
+                    item.border_1().border_color(design.accent_line)
+                } else if design.is_dark {
+                    item
+                } else {
+                    item.shadow(vec![design.drop_shadow(1., 2.)])
+                }
+            } else {
+                item.text_color(design.text2).hover(move |s| s.bg(hover))
+            };
+
+            let ws = ws.clone();
+            strip = strip.child(item.context_menu(move |menu, _, _| {
                 menu.item(ws_item(&ws, m.editor.tab_new.as_str(), Some(IconName::Plus), |t, w, cx| {
                     t.new_doc(String::new(), w, cx);
                 }))
@@ -273,7 +302,18 @@ impl EquationWorkspace {
                     None,
                     move |t, w, cx| t.close_docs_right(idx, w, cx),
                 ))
-            })
+            }));
+        }
+
+        let add = design
+            .icon_button("doc-tab-new", IconName::Plus, m.editor.tab_new.as_str(), 28.)
+            .on_click(cx.listener(|this, _, window, cx| this.new_doc(String::new(), window, cx)));
+
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(4.))
+            .child(strip.child(add))
             .into_any_element()
     }
 

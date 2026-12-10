@@ -9,15 +9,11 @@ use gpui_kit::{
 use openmath_domain::{InsertMode, OfficeTarget};
 
 use crate::assets::equation_mark;
-use crate::design::{Design, ThemeMode};
+use crate::design::{Design, MONO_FONT, ThemeMode};
 use crate::i18n::{Messages, current_locale, fmt, toggle_locale, tr, tr_for};
 use crate::preview_view::{WorkspaceChromeSnapshot, format_font_size_pt};
 
 use super::{EquationWorkspace, OfficeProbeState, SHORTCUT_MODIFIER, StatusLevel};
-
-const HIGH_CONTRAST_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-  <path d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16m0 1.5v13a6.5 6.5 0 0 1 0-13"/>
-</svg>"#;
 
 impl EquationWorkspace {
     pub(super) fn render_title_bar(
@@ -60,14 +56,13 @@ impl EquationWorkspace {
         );
         let theme_icon = match theme_mode {
             ThemeMode::Light => Icon::new(IconName::Sun)
-                .with_size(px(18.))
+                .with_size(px(16.))
                 .text_color(style.text2),
             ThemeMode::Dark => Icon::new(IconName::Moon)
-                .with_size(px(18.))
+                .with_size(px(16.))
                 .text_color(style.text2),
-            ThemeMode::HighContrast => Icon::default()
-                .data(HIGH_CONTRAST_ICON)
-                .size(px(18.))
+            ThemeMode::HighContrast => Icon::new(IconName::Contrast)
+                .with_size(px(16.))
                 .text_color(style.accent_text),
         };
         let target_switch = style.segmented().children(
@@ -95,7 +90,11 @@ impl EquationWorkspace {
                         h_flex()
                             .gap(px(6.))
                             .child(Icon::new(icon).with_size(px(16.)).text_color(if selected {
-                                style.accent_text
+                                if style.is_hc {
+                                    style.accent_text
+                                } else {
+                                    style.text
+                                }
                             } else {
                                 style.text2
                             }))
@@ -145,6 +144,7 @@ impl EquationWorkspace {
                 .h(px(32.))
                 .min_w(px(36.))
                 .px(px(8.))
+                .rounded(px(6.))
                 .text_color(if style.is_hc {
                     style.accent_text
                 } else {
@@ -155,7 +155,7 @@ impl EquationWorkspace {
                 .child(
                     div()
                         .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(locale.short_label()),
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -183,6 +183,7 @@ impl EquationWorkspace {
                 .h(px(32.))
                 .w(px(32.))
                 .p(px(0.))
+                .rounded(px(6.))
                 .text_color(if style.is_hc {
                     style.accent_text
                 } else {
@@ -209,19 +210,31 @@ impl EquationWorkspace {
                 .h(px(32.))
                 .w(px(32.))
                 .p(px(0.))
+                .rounded(px(6.))
+                .when(self.sidebar_visible && !style.is_hc, |btn| {
+                    btn.bg(style.subtle)
+                })
                 .accessibility_label(sidebar_label)
                 .tooltip(sidebar_label)
                 .aria_expanded(self.sidebar_visible)
                 .text_color(if self.sidebar_visible {
-                    style.accent_text
+                    if style.is_hc {
+                        style.accent_text
+                    } else {
+                        style.text
+                    }
                 } else {
                     style.text2
                 })
                 .child(
                     Icon::new(IconName::PanelRight)
-                        .with_size(px(18.))
+                        .with_size(px(16.))
                         .text_color(if self.sidebar_visible {
-                            style.accent_text
+                            if style.is_hc {
+                                style.accent_text
+                            } else {
+                                style.text
+                            }
                         } else {
                             style.text2
                         }),
@@ -235,7 +248,9 @@ impl EquationWorkspace {
         TitleBar::new()
             .window_controls(false)
             .h(px(40.))
-            .pl(px(12.))
+            // macOS keeps its native traffic lights on the left: leave TitleBar's own
+            // inset for them. Windows and Linux draw our controls on the right.
+            .when(!cfg!(target_os = "macos"), |bar| bar.pl(px(12.)))
             .when(!style.is_hc, |bar| bar.border_b_0())
             .when(style.is_hc, |bar| bar.border_b_1().border_color(style.stroke))
             .bg(style.bg)
@@ -250,19 +265,13 @@ impl EquationWorkspace {
                                 h_flex()
                                     .size(px(20.))
                                     .justify_center()
-                                    .rounded(px(5.))
-                                    .bg(style.accent)
-                                    .when(style.is_hc, |badge| {
-                                        badge.border_1().border_color(style.stroke)
-                                    })
-                                    .text_color(style.on_accent)
-                                    .child(
-                                        equation_mark().size(px(16.)).text_color(style.on_accent),
-                                    ),
+                                    .items_center()
+                                    .child(equation_mark().size(px(18.)).text_color(style.text)),
                             )
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(m.chrome.app_title.as_str()),
                             ),
                     )
@@ -278,7 +287,13 @@ impl EquationWorkspace {
                             .child(theme_button)
                             .child(sidebar_button),
                     )
-                    .child(window_controls(style, window, m)),
+                    .map(|row| {
+                        if cfg!(target_os = "macos") {
+                            row.pr(px(8.))
+                        } else {
+                            row.child(window_controls(style, window, m))
+                        }
+                    }),
             )
     }
 
@@ -335,7 +350,8 @@ impl EquationWorkspace {
             .ghost()
             .with_size(px(28.))
             .h(px(28.))
-            .px(px(6.))
+            .px(px(8.))
+            .rounded(px(6.))
             .tooltip(m.chrome.office_refresh_tooltip.as_str())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.offline_mode = false;
@@ -344,7 +360,7 @@ impl EquationWorkspace {
             .child(
                 h_flex()
                     .gap(px(6.))
-                    .child(div().size(px(8.)).rounded_full().bg(dot_color))
+                    .child(div().size(px(6.)).rounded_full().bg(dot_color))
                     .child(
                         div()
                             .text_size(px(12.))
@@ -376,7 +392,7 @@ impl EquationWorkspace {
 
         h_flex()
             .w_full()
-            .h(px(28.))
+            .h(px(32.))
             .flex_shrink_0()
             .border_t_1()
             .border_color(style.stroke)
@@ -391,7 +407,7 @@ impl EquationWorkspace {
                     .gap(px(6.))
                     .child(
                         Icon::new(status_icon)
-                            .with_size(px(14.))
+                            .with_size(px(16.))
                             .text_color(status_color),
                     )
                     .child(
@@ -405,18 +421,36 @@ impl EquationWorkspace {
                             .child(message.clone()),
                     ),
             )
-            .child(div().flex_shrink_0().child(fmt(
-                &m.chrome.status_chars_fmt,
-                &[("count", char_count_str.as_str())],
-            )))
-            .child(div().flex_shrink_0().child(fmt(
-                &m.chrome.status_zoom_fmt,
-                &[("percent", zoom_str.as_str())],
-            )))
-            .child(div().flex_shrink_0().child(fmt(
-                &m.chrome.status_render_ms_fmt,
-                &[("ms", ms_str.as_str())],
-            )))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(MONO_FONT)
+                    .text_color(style.text3)
+                    .child(fmt(
+                        &m.chrome.status_chars_fmt,
+                        &[("count", char_count_str.as_str())],
+                    )),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(MONO_FONT)
+                    .text_color(style.text3)
+                    .child(fmt(
+                        &m.chrome.status_zoom_fmt,
+                        &[("percent", zoom_str.as_str())],
+                    )),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(MONO_FONT)
+                    .text_color(style.text3)
+                    .child(fmt(
+                        &m.chrome.status_render_ms_fmt,
+                        &[("ms", ms_str.as_str())],
+                    )),
+            )
             .child(div().flex_1())
             .child(
                 h_flex()
@@ -489,7 +523,7 @@ fn window_control(
         .child(
             style
                 .icon_button(id, icon, label, 40.)
-                .w(px(46.))
+                .w(px(44.))
                 .rounded_none()
                 .on_click(move |_, window, _| on_click(window)),
         )

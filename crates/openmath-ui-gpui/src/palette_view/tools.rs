@@ -28,7 +28,7 @@ pub(super) fn render(
         m.ribbon.grp_tables.as_str(),
         h_flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(super::common::LARGE_BTN_GAP))
             .child(large_tool_btn(
                 "tool-variation-table",
                 m.ribbon.tip_variation_table.as_str(),
@@ -65,7 +65,7 @@ pub(super) fn render(
         m.ribbon.grp_import.as_str(),
         h_flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(super::common::LARGE_BTN_GAP))
             .child(large_tool_btn(
                 "tool-ocr-image",
                 m.ribbon.tip_ocr_image.as_str(),
@@ -186,18 +186,18 @@ fn tools_group(design: Design, caption: &'static str, content: impl IntoElement)
         .items_center()
         .gap(px(4.0))
         .px(px(8.0))
-        .py(px(2.0))
+        .py(px(4.0))
         .child(
             h_flex()
                 .flex_1()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(4.0))
                 .child(content),
         )
         .child(
             div()
-                .text_size(px(11.0))
-                .line_height(px(14.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
                 .text_color(design.text3)
                 .whitespace_nowrap()
                 .child(caption),
@@ -205,7 +205,7 @@ fn tools_group(design: Design, caption: &'static str, content: impl IntoElement)
         .into_any_element()
 }
 
-/// 70x62 large Tools ribbon button with a 26x26 accent icon and 12px/14px centered caption.
+/// Large Tools button: the shared large ribbon button with a 20px line icon as its preview.
 fn large_tool_btn(
     id: impl Into<ElementId>,
     tooltip: impl Into<SharedString>,
@@ -214,42 +214,14 @@ fn large_tool_btn(
     design: Design,
     on_click: ClickFn,
 ) -> AnyElement {
-    let tooltip: SharedString = tooltip.into();
-    let tip = tooltip.clone();
-    v_flex()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(tooltip)
-        .w(px(70.0))
-        .h(px(62.0))
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap(px(4.0))
-        .px(px(2.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(transparent_black())
-        .cursor_pointer()
-        .hover(move |style| style.bg(design.hover).border_color(design.hover_border()))
-        .active(move |style| style.bg(design.subtle))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(
-            Icon::new(icon)
-                .with_size(px(22.0))
-                .text_color(design.accent_text),
-        )
-        .child(
-            div()
-                .w_full()
-                .text_center()
-                .text_size(px(12.0))
-                .line_height(px(14.0))
-                .text_color(design.text)
-                .child(label),
-        )
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .into_any_element()
+    super::common::large_struct_btn(
+        id,
+        tooltip,
+        label,
+        Icon::new(icon).with_size(px(20.0)).text_color(design.text),
+        design,
+        on_click,
+    )
 }
 
 /// 22px stacked Tools row button with 16x16 leading icon and HC-aware hover border.
@@ -268,10 +240,10 @@ fn tools_row_btn(
         .role(Role::Button)
         .aria_label(tooltip)
         .h(px(22.0))
-        .px(px(6.0))
+        .px(px(8.0))
         .items_center()
-        .gap(px(6.0))
-        .rounded(px(4.0))
+        .gap(px(8.0))
+        .rounded(px(6.0))
         .border_1()
         .border_color(transparent_black())
         .cursor_pointer()
@@ -282,7 +254,7 @@ fn tools_row_btn(
         .hover(move |style| style.bg(design.hover).border_color(design.hover_border()))
         .active(move |style| style.bg(design.subtle))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(Icon::new(icon).with_size(px(15.0)).text_color(design.text2))
+        .child(Icon::new(icon).with_size(px(16.0)).text_color(design.text2))
         .child(label)
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()

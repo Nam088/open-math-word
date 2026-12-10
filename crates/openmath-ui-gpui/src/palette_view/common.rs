@@ -84,13 +84,13 @@ pub(super) fn ribbon_group(
         .aria_label(caption)
         .items_center()
         .gap(px(4.0))
-        .px(px(if compact_px { 6.0 } else { 10.0 }))
-        .py(px(2.0))
-        .child(h_flex().flex_1().items_center().gap(px(2.0)).child(content))
+        .px(px(if compact_px { 8.0 } else { 12.0 }))
+        .py(px(4.0))
+        .child(h_flex().flex_1().items_center().gap(px(4.0)).child(content))
         .child(
             div()
-                .text_size(px(11.0))
-                .line_height(px(14.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
                 .text_color(design.text3)
                 .whitespace_nowrap()
                 .child(caption),
@@ -98,7 +98,12 @@ pub(super) fn ribbon_group(
         .into_any_element()
 }
 
-/// 64x62 large visual structure button with a 30px math glyph preview and 12px caption.
+/// Large ribbon button: a 32px preview over a one-line 12px caption, 64px tall, at least 64px
+/// wide and as wide as its caption needs. Every large button in the ribbon (structures,
+/// tools, insert matrix) uses this one shape, so rows line up and captions never wrap into a
+/// ragged second line.
+pub(super) const LARGE_BTN_GAP: f32 = 4.0;
+
 #[allow(dead_code)]
 pub(super) fn large_struct_btn(
     id: impl Into<ElementId>,
@@ -114,16 +119,14 @@ pub(super) fn large_struct_btn(
         .id(id)
         .role(Role::Button)
         .aria_label(tooltip)
-        .w(px(64.0))
-        .h(px(62.0))
+        .min_w(px(64.0))
+        .h(px(64.0))
+        .px(px(8.0))
         .flex_shrink_0()
         .items_center()
-        // Top-anchored with a fixed two-line caption slot: centring let a wrapped caption
-        // ("Phân số chéo") push its icon up, so a row of buttons had ragged icons and labels.
-        .justify_start()
-        .pt(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(4.0))
+        .justify_center()
+        .gap(px(4.0))
+        .rounded(px(8.0))
         .border_1()
         .border_color(transparent_black())
         .cursor_pointer()
@@ -132,8 +135,6 @@ pub(super) fn large_struct_btn(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(
             div()
-                // Caption shrinks to 11px so the icon gets 32px: at 30px with 12px captions the
-                // typeset icons read too small next to their labels.
                 .h(px(32.0))
                 .flex()
                 .items_center()
@@ -145,11 +146,10 @@ pub(super) fn large_struct_btn(
         )
         .child(
             div()
-                .w_full()
-                .h(px(26.0))
-                .text_center()
-                .text_size(px(11.0))
-                .line_height(px(13.0))
+                .h(px(16.0))
+                .whitespace_nowrap()
+                .text_size(px(12.0))
+                .line_height(px(16.0))
                 .text_color(design.text)
                 .child(label),
         )
@@ -177,7 +177,7 @@ pub(super) fn sym_btn(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .cursor_pointer()
         // STIX Two Math covers every operator/relation glyph; the text face lacks many (≅ ∝ ≙ ∡)
         // and the system fallback drew them visibly smaller than their neighbours.
@@ -213,16 +213,16 @@ pub(super) fn rb_btn(
         .aria_selected(selected)
         .h(px(28.0))
         .min_w(px(min_w))
-        .px(px(6.0))
+        .px(px(8.0))
         .flex()
         .items_center()
         .justify_center()
         .gap(px(4.0))
-        .rounded(px(4.0))
+        .rounded(px(6.0))
         .border_1()
         .cursor_pointer()
         .font_family(MATH_FONT)
-        .text_size(px(15.0))
+        .text_size(px(14.0))
         .line_height(px(16.0))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
 
@@ -259,10 +259,10 @@ pub(super) fn stacked_row_btn(
         .role(Role::Button)
         .aria_label(tooltip)
         .h(px(22.0))
-        .px(px(6.0))
+        .px(px(8.0))
         .items_center()
-        .gap(px(6.0))
-        .rounded(px(4.0))
+        .gap(px(8.0))
+        .rounded(px(6.0))
         .cursor_pointer()
         .text_size(px(12.0))
         .line_height(px(16.0))
@@ -537,16 +537,15 @@ pub(super) fn render_graph_group(
         .role(Role::Button)
         .aria_label(tooltip)
         .aria_selected(graph_active)
-        .w(px(64.0))
-        .h(px(62.0))
+        // Same geometry as `large_struct_btn`, plus a selected state.
+        .min_w(px(64.0))
+        .h(px(64.0))
+        .px(px(8.0))
         .flex_shrink_0()
         .items_center()
-        // Top-anchored with a fixed two-line caption slot: centring let a wrapped caption
-        // ("Phân số chéo") push its icon up, so a row of buttons had ragged icons and labels.
-        .justify_start()
-        .pt(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(4.0))
+        .justify_center()
+        .gap(px(4.0))
+        .rounded(px(8.0))
         .border_1()
         .cursor_pointer()
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
@@ -569,16 +568,18 @@ pub(super) fn render_graph_group(
 
     let button = styled
         .child(
-            Icon::new(IconName::ChartSpline)
-                .with_size(px(22.0))
-                .text_color(icon_color),
+            div().h(px(32.0)).flex().items_center().justify_center().child(
+                Icon::new(IconName::ChartSpline)
+                    .with_size(px(20.0))
+                    .text_color(icon_color),
+            ),
         )
         .child(
             div()
-                .w_full()
-                .text_center()
+                .h(px(16.0))
+                .whitespace_nowrap()
                 .text_size(px(12.0))
-                .line_height(px(14.0))
+                .line_height(px(16.0))
                 .child(m.ribbon.btn_plot_graph.as_str()),
         )
         .on_click(move |_, window, cx| on_toggle(window, cx));
