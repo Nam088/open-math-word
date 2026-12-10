@@ -11,14 +11,14 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, anchored, deferred, div,
-    point, prelude::FluentBuilder as _, px,
+    point, prelude::FluentBuilder as _, px, rgb,
 };
 use openmath_app::all_symbols;
 use openmath_domain::{
     CopyFormat, InsertMode, MathFontChoice, MathNode, MatrixKind, OfficeTarget,
 };
 
-use crate::design::{Design, MATH_FONT, MONO_FONT};
+use crate::design::{Design, MATH_FONT, MATH_FONT_STIX_TEXT, MONO_FONT};
 use crate::i18n::{Messages, fmt, tr};
 use crate::latex_editor::CommandSuggestion;
 use crate::math_render::{
@@ -170,6 +170,7 @@ pub(crate) struct PreviewHandlers<T> {
     pub(crate) set_editor_align: fn(&mut T, EditorAlign, &mut Window, &mut Context<T>),
     pub(crate) set_editor_valign: fn(&mut T, EditorVAlign, &mut Window, &mut Context<T>),
     pub(crate) apply_text_style: fn(&mut T, &str, &mut Window, &mut Context<T>),
+    pub(crate) apply_color: fn(&mut T, &str, &mut Window, &mut Context<T>),
     pub(crate) insert_new_line: fn(&mut T, &mut Window, &mut Context<T>),
     pub(crate) toggle_eq_number: fn(&mut T, &mut Window, &mut Context<T>),
     pub(crate) insert_quick_template: fn(&mut T, &str, &str, &mut Window, &mut Context<T>),
@@ -267,7 +268,7 @@ fn math_font(choice: MathFontChoice, cx: &App) -> &'static str {
             }) {
                 requested
             } else {
-                "STIX Two Text"
+                MATH_FONT_STIX_TEXT
             }
         }
         MathFontChoice::SystemSerif | MathFontChoice::TimesNewRoman => requested,
@@ -811,6 +812,7 @@ fn render_editor_format_strip<T: Render>(
     let on_align = handlers.set_editor_align;
     let on_valign = handlers.set_editor_valign;
     let on_style = handlers.apply_text_style;
+    let on_color = handlers.apply_color;
     let on_new_line = handlers.insert_new_line;
     let on_toggle_num = handlers.toggle_eq_number;
 
@@ -973,6 +975,42 @@ fn render_editor_format_strip<T: Render>(
                 })),
         );
 
+    let color_options: [(&'static str, u32, &'static str); 6] = [
+        ("black", 0x0024_2424, m.preview.color_black_tip.as_str()),
+        ("red", 0x00C5_0F1F, m.preview.color_red_tip.as_str()),
+        ("blue", 0x000F_6CBD, m.preview.color_blue_tip.as_str()),
+        ("green", 0x0010_7C10, m.preview.color_green_tip.as_str()),
+        ("orange", 0x00CA_5010, m.preview.color_orange_tip.as_str()),
+        ("purple", 0x0076_53A8, m.preview.color_purple_tip.as_str()),
+    ];
+
+    let color_group = h_flex()
+        .id("editor-color-group")
+        .role(Role::Group)
+        .aria_label(m.preview.color_group_aria.as_str())
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(2.0))
+        .children(color_options.into_iter().enumerate().map(|(idx, (name, hex, tip))| {
+            control(("editor-color", idx), design, cx)
+                .w(px(22.0))
+                .h(px(24.0))
+                .p_0()
+                .accessibility_label(tip)
+                .tooltip(tip)
+                .child(
+                    div()
+                        .size(px(12.0))
+                        .rounded(px(2.5))
+                        .bg(rgb(hex))
+                        .border_1()
+                        .border_color(design.stroke2),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    on_color(this, name, window, cx);
+                }))
+        }));
+
     let multiline_tools = h_flex()
         .flex_shrink_0()
         .items_center()
@@ -1033,6 +1071,8 @@ fn render_editor_format_strip<T: Render>(
         .child(valign_group)
         .child(design.separator(16.0))
         .child(style_buttons)
+        .child(design.separator(16.0))
+        .child(color_group)
         .child(design.separator(16.0))
         .child(multiline_tools)
         .child(div().flex_1().min_w(px(8.0)))

@@ -10,5 +10,6 @@ workspace = true
 [dependencies]
 openmath-domain = { workspace = true }
 openmath-app = { workspace = true }
+openmath-adapter-omml = { workspace = true }
 openmath-i18n = { workspace = true }
 gpui-kit = { workspace = true }

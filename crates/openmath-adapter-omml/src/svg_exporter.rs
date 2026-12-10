@@ -10,6 +10,8 @@ use openmath_domain::{
 use resvg::tiny_skia;
 use resvg::usvg;
 
+use crate::omml_writer::resolve_color_hex;
+
 const BASE_FONT_PX: f32 = 24.0;
 const PADDING_PX: f32 = 16.0;
 
@@ -122,6 +124,10 @@ fn layout_node(node: &MathNode, size: f32, font: &str) -> SvgBox {
             denominator,
             show_bar,
         } => layout_fraction(numerator, denominator, *show_bar, size, font),
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => layout_bevelled_fraction(numerator, denominator, size, font),
         MathNode::Radical { index, radicand } => {
             layout_radical(index.as_deref(), radicand, size, font)
         }
@@ -159,6 +165,22 @@ fn layout_node(node: &MathNode, size: f32, font: &str) -> SvgBox {
         MathNode::AlignedArray { alignments, rows } => {
             layout_array(alignments, rows, size, font)
         }
+        MathNode::Colored { color, body } => {
+            let mut inner = layout_node(body, size, font);
+            if let Some(hex) = resolve_color_hex(color) {
+                let css = format!("#{hex}");
+                inner.content = format!(
+                    "<g fill=\"{css}\" stroke=\"{css}\">{}</g>",
+                    inner.content
+                );
+            }
+            inner
+        }
+        MathNode::LabeledArrow {
+            arrow,
+            above,
+            below,
+        } => layout_labeled_arrow(arrow, above, below.as_deref(), size, font),
     }
 }
 
@@ -258,6 +280,136 @@ fn layout_fraction(
         width,
         ascent: (num_box.ascent - num_y).max(size * 0.8),
         descent: (den_y + den_box.descent).max(size * 0.3),
+        content,
+    }
+}
+
+fn layout_bevelled_fraction(
+    numerator: &MathNode,
+    denominator: &MathNode,
+    size: f32,
+    font: &str,
+) -> SvgBox {
+    let sub_size = (size * 0.78).max(9.0);
+    let num_box = layout_node(numerator, sub_size, font);
+    let den_box = layout_node(denominator, sub_size, font);
+    let slash_w = size * 0.42;
+    let num_y = -size * 0.24;
+    let den_y = size * 0.14;
+    let slash_x1 = num_box.width + size * 0.04;
+    let slash_x2 = slash_x1 + slash_w;
+    let den_x = slash_x2 + size * 0.04;
+    let width = den_x + den_box.width;
+    let top_y = (num_y - num_box.ascent).min(-size * 0.78);
+    let bot_y = (den_y + den_box.descent).max(size * 0.28);
+
+    let mut content = String::new();
+    let _ = write!(
+        content,
+        "<g transform=\"translate(0,{num_y:.2})\">{}</g>\
+         <line x1=\"{slash_x1:.2}\" y1=\"{bot_y:.2}\" x2=\"{slash_x2:.2}\" y2=\"{top_y:.2}\" stroke-width=\"1.4\"/>\
+         <g transform=\"translate({den_x:.2},{den_y:.2})\">{}</g>",
+        num_box.content, den_box.content
+    );
+
+    SvgBox {
+        width,
+        ascent: -top_y,
+        descent: bot_y,
+        content,
+    }
+}
+
+fn layout_labeled_arrow(
+    arrow: &str,
+    above: &MathNode,
+    below: Option<&MathNode>,
+    size: f32,
+    font: &str,
+) -> SvgBox {
+    let label_size = (size * 0.66).max(9.0);
+    let above_box = layout_node(above, label_size, font);
+    let below_box = below.map(|b| layout_node(b, label_size, font));
+    let label_w = above_box
+        .width
+        .max(below_box.as_ref().map_or(0.0, |b| b.width));
+    let arrow_w = (label_w + size * 0.75).max(size * 1.5);
+    let pad_x = size * 0.2;
+    let total_w = arrow_w + pad_x * 2.0;
+    let mid_y = -size * 0.28;
+    let head = (size * 0.22).max(4.0);
+    let x0 = pad_x;
+    let x1 = pad_x + arrow_w;
+    let is_double = matches!(arrow, "⇒" | "⇐" | "⇔");
+    let has_left = matches!(arrow, "←" | "↔" | "⇐" | "⇔");
+    let has_right = matches!(arrow, "→" | "↔" | "⇒" | "⇔") || (!has_left && !is_double);
+
+    let mut content = String::new();
+    if is_double {
+        let off = 2.0;
+        let sx0 = if has_left { x0 + head * 0.6 } else { x0 };
+        let sx1 = if has_right { x1 - head * 0.6 } else { x1 };
+        let _ = write!(
+            content,
+            "<line x1=\"{sx0:.2}\" y1=\"{:.2}\" x2=\"{sx1:.2}\" y2=\"{:.2}\" stroke-width=\"1.2\"/>\
+             <line x1=\"{sx0:.2}\" y1=\"{:.2}\" x2=\"{sx1:.2}\" y2=\"{:.2}\" stroke-width=\"1.2\"/>",
+            mid_y - off,
+            mid_y - off,
+            mid_y + off,
+            mid_y + off
+        );
+    } else {
+        let _ = write!(
+            content,
+            "<line x1=\"{x0:.2}\" y1=\"{mid_y:.2}\" x2=\"{x1:.2}\" y2=\"{mid_y:.2}\" stroke-width=\"1.4\"/>"
+        );
+    }
+    if has_right {
+        let _ = write!(
+            content,
+            "<path d=\"M {:.2} {:.2} L {x1:.2} {mid_y:.2} L {:.2} {:.2}\" fill=\"none\" stroke-width=\"1.4\"/>",
+            x1 - head,
+            mid_y - head * 0.65,
+            x1 - head,
+            mid_y + head * 0.65
+        );
+    }
+    if has_left {
+        let _ = write!(
+            content,
+            "<path d=\"M {:.2} {:.2} L {x0:.2} {mid_y:.2} L {:.2} {:.2}\" fill=\"none\" stroke-width=\"1.4\"/>",
+            x0 + head,
+            mid_y - head * 0.65,
+            x0 + head,
+            mid_y + head * 0.65
+        );
+    }
+
+    let above_x = (total_w - above_box.width) / 2.0;
+    let above_y = mid_y - head - above_box.descent - 2.0;
+    let _ = write!(
+        content,
+        "<g transform=\"translate({above_x:.2},{above_y:.2})\">{}</g>",
+        above_box.content
+    );
+    let ascent = (-above_y + above_box.ascent).max(size * 0.78);
+
+    let mut descent = size * 0.24;
+    if let Some(bb) = below_box {
+        let below_x = (total_w - bb.width) / 2.0;
+        let below_y = mid_y + head + bb.ascent + 2.0;
+        let _ = write!(
+            content,
+            "<g transform=\"translate({below_x:.2},{below_y:.2})\">{}</g>",
+            bb.content
+        );
+        descent = descent.max(below_y + bb.descent);
+    }
+
+    SvgBox {
+        width: total_w,
+        ascent,
+        descent,
         content,
     }
 }
@@ -599,6 +751,21 @@ fn layout_accent(symbol: &str, base: &MathNode, size: f32, font: &str) -> SvgBox
             content,
         };
     }
+    if symbol == "⌒" {
+        let y_base = -inner.ascent - 1.5;
+        let y_peak = y_base - (size * 0.32).max(5.0);
+        let mid_x = inner.width / 2.0;
+        let content = format!(
+            "{}<path d=\"M 0 {y_base:.2} Q {mid_x:.2} {y_peak:.2} {:.2} {y_base:.2}\" fill=\"none\" stroke-width=\"1.4\"/>",
+            inner.content, inner.width
+        );
+        return SvgBox {
+            width: inner.width,
+            ascent: -y_peak + 2.0,
+            descent: inner.descent,
+            content,
+        };
+    }
 
     let mark = match symbol {
         "\u{20D7}" => "→",
@@ -804,6 +971,26 @@ mod tests {
         );
         assert!(!svg.contains("fill=\"#ffffff\""));
         assert!(svg.contains("<rect "));
+        Ok(())
+    }
+
+    #[test]
+    fn renders_colored_labeled_arrows_overarc_and_sfrac_in_svg() -> Result<(), DomainError> {
+        let opts = ExportOptions::default();
+
+        let colored_svg = ast_to_svg(&parse_latex_ast("\\textcolor{red}{x + 1}")?, &opts);
+        assert!(colored_svg.contains("fill=\"#C50F1F\""));
+
+        let arrow_svg = ast_to_svg(&parse_latex_ast("\\xrightarrow[t]{\\text{xt}}")?, &opts);
+        assert!(arrow_svg.contains("<line "));
+        assert!(arrow_svg.contains("<path "));
+        assert!(arrow_svg.contains("xt"));
+
+        let arc_svg = ast_to_svg(&parse_latex_ast("\\overarc{AB}")?, &opts);
+        assert!(arc_svg.contains(" Q "));
+
+        let sfrac_svg = ast_to_svg(&parse_latex_ast("\\sfrac{a}{b}")?, &opts);
+        assert!(sfrac_svg.contains("<line "));
         Ok(())
     }
 }

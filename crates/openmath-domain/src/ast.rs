@@ -181,4 +181,20 @@ pub enum MathNode {
         alignments: Vec<ColumnAlign>,
         rows: Vec<Vec<Self>>,
     },
+    /// Colored math expression (`\textcolor{color}{body}` / `\color{color}{body}`).
+    Colored {
+        color: String,
+        body: Box<Self>,
+    },
+    /// Extensible arrow with labels above and optionally below (`\xrightarrow[below]{above}`, etc.).
+    LabeledArrow {
+        arrow: String,
+        above: Box<Self>,
+        below: Option<Box<Self>>,
+    },
+    /// Bevelled / slashed inline fraction (`\sfrac{num}{den}`).
+    BevelledFraction {
+        numerator: Box<Self>,
+        denominator: Box<Self>,
+    },
 }

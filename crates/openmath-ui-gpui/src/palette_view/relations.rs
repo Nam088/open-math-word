@@ -1,9 +1,13 @@
-use gpui_kit::AnyElement;
+use gpui_kit::component::v_flex;
+use gpui_kit::{AnyElement, ParentElement as _, Styled as _, div, px};
 
 use crate::design::Design;
 use crate::i18n::Messages;
 
-use super::common::{InsertFn, grid_2_rows, insert_cb, ribbon_divider, ribbon_group, sym_btn};
+use super::common::{
+    InsertFn, dashed_slot_sm, grid_2_rows, insert_cb, rb_btn, ribbon_divider, ribbon_group,
+    sym_btn,
+};
 
 struct RelationSymbol {
     glyph: &'static str,
@@ -74,6 +78,29 @@ const ARROWS: [RelationSymbol; 8] = [
     RelationSymbol { glyph: "⇐", template: r"\Leftarrow", tooltip: |m| m.ribbon.arr_doubleleft.as_str() },
 ];
 
+const LABELED_ARROWS: [RelationSymbol; 4] = [
+    RelationSymbol {
+        glyph: "→",
+        template: r"\xrightarrow[]{}",
+        tooltip: |m| m.ribbon.arr_xright.as_str(),
+    },
+    RelationSymbol {
+        glyph: "←",
+        template: r"\xleftarrow[]{}",
+        tooltip: |m| m.ribbon.arr_xleft.as_str(),
+    },
+    RelationSymbol {
+        glyph: "↔",
+        template: r"\xleftrightarrow[]{}",
+        tooltip: |m| m.ribbon.arr_xleftright.as_str(),
+    },
+    RelationSymbol {
+        glyph: "⇒",
+        template: r"\xRightarrow[]{}",
+        tooltip: |m| m.ribbon.arr_xrightarrow_double.as_str(),
+    },
+];
+
 pub(super) fn render(
     on_insert: &InsertFn,
     design: Design,
@@ -129,7 +156,48 @@ pub(super) fn render(
             design,
             m,
         ),
+        ribbon_divider(design),
+        render_labeled_arrows_group(on_insert, design, m),
     ]
+}
+
+fn render_labeled_arrows_group(
+    on_insert: &InsertFn,
+    design: Design,
+    m: &'static Messages,
+) -> AnyElement {
+    let items: Vec<AnyElement> = LABELED_ARROWS
+        .iter()
+        .enumerate()
+        .map(|(index, symbol)| {
+            let preview = v_flex()
+                .items_center()
+                .justify_center()
+                .gap(px(1.0))
+                .child(dashed_slot_sm(design))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(10.0))
+                        .child(symbol.glyph),
+                );
+            rb_btn(
+                ("rel-xarrow", index),
+                (symbol.tooltip)(m),
+                36.0,
+                false,
+                preview,
+                design,
+                insert_cb(on_insert, symbol.glyph, symbol.template),
+            )
+        })
+        .collect();
+    ribbon_group(
+        design,
+        m.ribbon.grp_labeled_arrows.as_str(),
+        false,
+        grid_2_rows(2, 2.0, items),
+    )
 }
 
 fn render_group(
@@ -159,7 +227,9 @@ fn render_group(
 
 #[cfg(test)]
 mod tests {
-    use super::{ARROWS, COMPARE, LOGIC, NUMBERS, SETS};
+    use openmath_domain::LatexSource;
+
+    use super::{ARROWS, COMPARE, LABELED_ARROWS, LOGIC, NUMBERS, SETS};
 
     #[test]
     fn relations_tab_matches_spec_button_counts() {
@@ -168,9 +238,18 @@ mod tests {
         assert_eq!(NUMBERS.len(), 6);
         assert_eq!(LOGIC.len(), 12);
         assert_eq!(ARROWS.len(), 8);
+        assert_eq!(LABELED_ARROWS.len(), 4);
         assert_eq!(
-            COMPARE.len() + SETS.len() + NUMBERS.len() + LOGIC.len() + ARROWS.len(),
-            48
+            COMPARE.len()
+                + SETS.len()
+                + NUMBERS.len()
+                + LOGIC.len()
+                + ARROWS.len()
+                + LABELED_ARROWS.len(),
+            52
         );
+        for item in &LABELED_ARROWS {
+            assert!(LatexSource::parse(item.template).is_ok());
+        }
     }
 }

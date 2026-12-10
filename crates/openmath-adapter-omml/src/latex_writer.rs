@@ -99,12 +99,55 @@ fn write_node(node: &MathNode, out: &mut String) {
             out.push('}');
         }
         MathNode::AlignedArray { alignments, rows } => write_array(alignments, rows, out),
+        MathNode::Colored { color, body } => {
+            out.push_str("\\textcolor{");
+            out.push_str(color);
+            out.push_str("}{");
+            write_node(body, out);
+            out.push('}');
+        }
+        MathNode::LabeledArrow {
+            arrow,
+            above,
+            below,
+        } => {
+            let cmd = match arrow.as_str() {
+                "←" => "\\xleftarrow",
+                "↔" => "\\xleftrightarrow",
+                "⇒" => "\\xRightarrow",
+                "⇐" => "\\xLeftarrow",
+                "⇔" => "\\xLeftrightarrow",
+                _ => "\\xrightarrow",
+            };
+            out.push_str(cmd);
+            if let Some(b) = below {
+                out.push('[');
+                write_node(b, out);
+                out.push(']');
+            }
+            out.push('{');
+            write_node(above, out);
+            out.push('}');
+        }
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => {
+            out.push_str("\\sfrac{");
+            write_node(numerator, out);
+            out.push_str("}{");
+            write_node(denominator, out);
+            out.push('}');
+        }
     }
 }
 
 fn write_row(items: &[MathNode], out: &mut String) {
     for (idx, item) in items.iter().enumerate() {
-        if idx > 0 && needs_space_before(item, out) {
+        if idx > 0
+            && !out.ends_with(' ')
+            && (needs_space_before(item, out) || needs_space_after_prev(items, idx, item))
+        {
             out.push(' ');
         }
         let next = items.get(idx + 1);
@@ -125,6 +168,80 @@ fn write_row(items: &[MathNode], out: &mut String) {
     }
 }
 
+fn needs_space_after_prev(items: &[MathNode], idx: usize, next: &MathNode) -> bool {
+    if matches!(
+        next,
+        MathNode::Operator(op) if matches!(op.as_str(), ")" | "]" | "}" | "," | ";" | ":" | "!")
+    ) {
+        return false;
+    }
+    match &items[idx - 1] {
+        MathNode::LabeledArrow { .. } => true,
+        MathNode::Operator(op) => {
+            if matches!(op.as_str(), "+" | "-" | "±" | "∓") {
+                idx >= 2
+                    && !matches!(
+                        &items[idx - 2],
+                        MathNode::Operator(prev_op)
+                            if !matches!(prev_op.as_str(), ")" | "]" | "}" | "!" | "′" | "°")
+                    )
+            } else {
+                is_binary_or_relation_operator(op)
+            }
+        }
+        _ => false,
+    }
+}
+
+fn is_binary_or_relation_operator(op: &str) -> bool {
+    matches!(
+        op,
+        "=" | "<"
+            | ">"
+            | "×"
+            | "·"
+            | "÷"
+            | "∗"
+            | "⋆"
+            | "⊕"
+            | "⊗"
+            | "⊙"
+            | "•"
+            | "≤"
+            | "≥"
+            | "≠"
+            | "≈"
+            | "≡"
+            | "∼"
+            | "≃"
+            | "≅"
+            | "∝"
+            | "→"
+            | "←"
+            | "↔"
+            | "⇒"
+            | "⇐"
+            | "⇔"
+            | "⟺"
+            | "⟹"
+            | "⟸"
+            | "↦"
+            | "∈"
+            | "∉"
+            | "⊂"
+            | "⊆"
+            | "⊃"
+            | "⊇"
+            | "∪"
+            | "∩"
+            | "∖"
+            | "∧"
+            | "∨"
+            | "⊥"
+            | "∥"
+    )
+}
+
 fn needs_space_before(next: &MathNode, current_out: &str) -> bool {
     if current_out.is_empty()
         || current_out.ends_with([' ', '{', '(', '[', '^', '_'])
@@ -133,7 +250,13 @@ fn needs_space_before(next: &MathNode, current_out: &str) -> bool {
     }
     if matches!(
         next,
-        MathNode::Operator(op) if !matches!(op.as_str(), ")" | "]" | "}" | "," | ";" | ":" | "!")
+        MathNode::LabeledArrow { .. }
+            | MathNode::Operator(_)
+                if !matches!(
+                    next,
+                    MathNode::Operator(op)
+                        if matches!(op.as_str(), ")" | "]" | "}" | "," | ";" | ":" | "!")
+                )
     ) {
         return true;
     }
@@ -335,7 +458,10 @@ fn script_base_needs_braces(base: &MathNode) -> bool {
         | MathNode::Chemistry(_)
         | MathNode::Enclosure { .. }
         | MathNode::Stacked { .. }
-        | MathNode::AlignedArray { .. } => false,
+        | MathNode::AlignedArray { .. }
+        | MathNode::Colored { .. }
+        | MathNode::LabeledArrow { .. }
+        | MathNode::BevelledFraction { .. } => false,
     }
 }
 
@@ -432,6 +558,7 @@ fn node_starts_with_nary_boundary(node: &MathNode, has_body: bool) -> bool {
             .first()
             .is_some_and(|first| node_starts_with_nary_boundary(first, has_body)),
         MathNode::Operator(op) => is_nary_boundary_operator(op, has_body),
+        MathNode::LabeledArrow { .. } => true,
         MathNode::Script { base, .. } => {
             !script_base_needs_braces(base) && node_starts_with_nary_boundary(base, has_body)
         }
@@ -579,6 +706,7 @@ fn write_accent(symbol: &str, base: &MathNode, out: &mut String) {
         "\u{0308}" => "\\ddot",
         "\u{0305}" => "\\overline",
         "\u{0332}" => "\\underline",
+        "⌒" => "\\overarc",
         _ => "\\bar",
     };
     out.push_str(cmd);
@@ -1528,6 +1656,47 @@ mod tests {
             },
         )?;
 
+        Ok(())
+    }
+
+    #[test]
+    fn round_trips_colored_labeled_arrows_and_school_geometry() -> Result<(), DomainError> {
+        let samples = [
+            "\\textcolor{red}{x + 1}",
+            "\\textcolor{#0F6CBD}{\\frac{a}{b}}",
+            "\\textcolor{blue}{}",
+            "\\xrightarrow[t^{\\circ}]{\\text{xt}}",
+            "\\xleftarrow[a]{b}",
+            "\\xleftrightarrow[\\text{thuận}]{\\text{nghịch}}",
+            "\\xRightarrow[\\text{điều kiện}]{\\text{suy ra}}",
+            "\\xrightarrow[]{}",
+            "\\xrightarrow{}",
+            "\\widehat{ABC}",
+            "\\overarc{AB}",
+            "\\overarc{}",
+            "\\sfrac{a}{b}",
+            "\\sfrac{}{}",
+            "\\binom{n}{k}",
+            "\\triangle ABC",
+            "\\angle ABC = 90^{\\circ}",
+            "AB \\perp CD",
+            "AB \\parallel CD",
+            "\\measuredangle A + \\sphericalangle B",
+        ];
+        for src in samples {
+            let ast = parse_latex_ast(src)?;
+            let generated = ast_to_latex(&ast);
+            let reparsed = parse_latex_ast(&generated)?;
+            assert_eq!(ast, reparsed, "round-trip mismatch on {src} -> {generated}");
+        }
+        assert_eq!(ast_to_latex(&parse_latex_ast("\\widehat{ABC}")?), "\\widehat{ABC}");
+        assert_eq!(ast_to_latex(&parse_latex_ast("\\overarc{AB}")?), "\\overarc{AB}");
+        assert_eq!(ast_to_latex(&parse_latex_ast("\\sfrac{a}{b}")?), "\\sfrac{a}{b}");
+        assert_eq!(ast_to_latex(&parse_latex_ast("\\binom{n}{k}")?), "\\binom{n}{k}");
+        assert_eq!(
+            ast_to_latex(&parse_latex_ast("\\color{red}{x+1}")?),
+            "\\textcolor{red}{x + 1}"
+        );
         Ok(())
     }
 }

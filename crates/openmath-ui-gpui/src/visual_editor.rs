@@ -43,6 +43,11 @@ pub(crate) enum PathStep {
     EnclosureLabel,
     StackedBase,
     StackedAnn,
+    ColorBody,
+    ArrowAbove,
+    ArrowBelow,
+    BevelNum,
+    BevelDen,
     TextContent,
 }
 
@@ -291,6 +296,20 @@ fn normalize_node_children(node: &mut MathNode) {
             normalize_slot(base);
             normalize_slot(annotation);
         }
+        MathNode::Colored { body, .. } => normalize_slot(body),
+        MathNode::LabeledArrow { above, below, .. } => {
+            normalize_slot(above);
+            if let Some(low) = below {
+                normalize_slot(low);
+            }
+        }
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => {
+            normalize_slot(numerator);
+            normalize_slot(denominator);
+        }
         MathNode::Identifier(_)
         | MathNode::Number(_)
         | MathNode::Operator(_)
@@ -423,6 +442,16 @@ fn step_child(node: &MathNode, step: PathStep) -> Option<&MathNode> {
             },
         ) => Some(lbl),
         (PathStep::StackedAnn, MathNode::Stacked { annotation, .. }) => Some(annotation),
+        (PathStep::ColorBody, MathNode::Colored { body, .. }) => Some(body),
+        (PathStep::ArrowAbove, MathNode::LabeledArrow { above, .. }) => Some(above),
+        (
+            PathStep::ArrowBelow,
+            MathNode::LabeledArrow {
+                below: Some(low), ..
+            },
+        ) => Some(low),
+        (PathStep::BevelNum, MathNode::BevelledFraction { numerator, .. }) => Some(numerator),
+        (PathStep::BevelDen, MathNode::BevelledFraction { denominator, .. }) => Some(denominator),
         (PathStep::TextContent, node) if is_editable_text_node(node) => Some(node),
         _ => None,
     }
@@ -642,6 +671,16 @@ fn direct_child_slots(node: &MathNode) -> Vec<PathStep> {
             out
         }
         MathNode::Stacked { .. } => vec![PathStep::StackedBase, PathStep::StackedAnn],
+        MathNode::Colored { .. } => vec![PathStep::ColorBody],
+        MathNode::LabeledArrow { below, .. } => {
+            let mut out = Vec::with_capacity(2);
+            out.push(PathStep::ArrowAbove);
+            if below.is_some() {
+                out.push(PathStep::ArrowBelow);
+            }
+            out
+        }
+        MathNode::BevelledFraction { .. } => vec![PathStep::BevelNum, PathStep::BevelDen],
         other if is_editable_text_node(other) => vec![PathStep::TextContent],
         MathNode::Row(_)
         | MathNode::Identifier(_)
@@ -983,6 +1022,14 @@ fn vertical_neighbor(parent: &MathNode, step: PathStep, down: bool) -> Option<Pa
     match (parent, step, down) {
         (MathNode::Fraction { .. }, PathStep::FracNum, true) => Some(PathStep::FracDen),
         (MathNode::Fraction { .. }, PathStep::FracDen, false) => Some(PathStep::FracNum),
+        (MathNode::BevelledFraction { .. }, PathStep::BevelNum, true) => Some(PathStep::BevelDen),
+        (MathNode::BevelledFraction { .. }, PathStep::BevelDen, false) => Some(PathStep::BevelNum),
+        (
+            MathNode::LabeledArrow { below: Some(_), .. },
+            PathStep::ArrowAbove,
+            true,
+        ) => Some(PathStep::ArrowBelow),
+        (MathNode::LabeledArrow { .. }, PathStep::ArrowBelow, false) => Some(PathStep::ArrowAbove),
 
         (MathNode::Script { .. }, PathStep::ScriptSup, true)
         | (MathNode::Script { .. }, PathStep::ScriptSub, false) => Some(PathStep::ScriptBase),
@@ -1175,6 +1222,26 @@ pub(crate) fn smart_exit_slot(ast: &MathNode, cursor: &mut VisualCursor) -> bool
         ) if is_empty_node(denominator) => {
             cursor.row_path.pop();
             cursor.row_path.push(PathStep::FracDen);
+            cursor.index = 0;
+            true
+        }
+        (
+            MathNode::BevelledFraction { denominator, .. },
+            PathStep::BevelNum,
+        ) if is_empty_node(denominator) => {
+            cursor.row_path.pop();
+            cursor.row_path.push(PathStep::BevelDen);
+            cursor.index = 0;
+            true
+        }
+        (
+            MathNode::LabeledArrow {
+                below: Some(low), ..
+            },
+            PathStep::ArrowAbove,
+        ) if is_empty_node(low) => {
+            cursor.row_path.pop();
+            cursor.row_path.push(PathStep::ArrowBelow);
             cursor.index = 0;
             true
         }
@@ -1951,6 +2018,19 @@ pub(crate) fn resolve_builtin_command(query: &str) -> Option<MathNode> {
             denominator: Box::new(MathNode::Row(Vec::new())),
             show_bar: true,
         }),
+        "sfrac" => Some(MathNode::BevelledFraction {
+            numerator: Box::new(MathNode::Row(Vec::new())),
+            denominator: Box::new(MathNode::Row(Vec::new())),
+        }),
+        "binom" => Some(MathNode::Delimiter {
+            left: DelimiterKind::ParenOpen,
+            right: DelimiterKind::ParenClose,
+            body: Box::new(MathNode::Fraction {
+                numerator: Box::new(MathNode::Row(Vec::new())),
+                denominator: Box::new(MathNode::Row(Vec::new())),
+                show_bar: false,
+            }),
+        }),
         "le" | "leq" => Some(MathNode::Operator("≤".to_string())),
         "ge" | "geq" => Some(MathNode::Operator("≥".to_string())),
         "ne" | "neq" => Some(MathNode::Operator("≠".to_string())),
@@ -1999,6 +2079,46 @@ pub(crate) fn resolve_builtin_command(query: &str) -> Option<MathNode> {
             symbol: "\u{0308}".to_string(),
             base: Box::new(MathNode::Row(Vec::new())),
         }),
+        "overarc" | "wideparen" => Some(MathNode::Accent {
+            symbol: "⌒".to_string(),
+            base: Box::new(MathNode::Row(Vec::new())),
+        }),
+        "xrightarrow" => Some(MathNode::LabeledArrow {
+            arrow: "→".to_string(),
+            above: Box::new(MathNode::Row(Vec::new())),
+            below: Some(Box::new(MathNode::Row(Vec::new()))),
+        }),
+        "xleftarrow" => Some(MathNode::LabeledArrow {
+            arrow: "←".to_string(),
+            above: Box::new(MathNode::Row(Vec::new())),
+            below: Some(Box::new(MathNode::Row(Vec::new()))),
+        }),
+        "xleftrightarrow" => Some(MathNode::LabeledArrow {
+            arrow: "↔".to_string(),
+            above: Box::new(MathNode::Row(Vec::new())),
+            below: Some(Box::new(MathNode::Row(Vec::new()))),
+        }),
+        "xRightarrow" => Some(MathNode::LabeledArrow {
+            arrow: "⇒".to_string(),
+            above: Box::new(MathNode::Row(Vec::new())),
+            below: Some(Box::new(MathNode::Row(Vec::new()))),
+        }),
+        "xLeftarrow" => Some(MathNode::LabeledArrow {
+            arrow: "⇐".to_string(),
+            above: Box::new(MathNode::Row(Vec::new())),
+            below: Some(Box::new(MathNode::Row(Vec::new()))),
+        }),
+        "xLeftrightarrow" => Some(MathNode::LabeledArrow {
+            arrow: "⇔".to_string(),
+            above: Box::new(MathNode::Row(Vec::new())),
+            below: Some(Box::new(MathNode::Row(Vec::new()))),
+        }),
+        "triangle" => Some(MathNode::Operator("△".to_string())),
+        "angle" => Some(MathNode::Operator("∠".to_string())),
+        "perp" => Some(MathNode::Operator("⊥".to_string())),
+        "parallel" => Some(MathNode::Operator("∥".to_string())),
+        "measuredangle" => Some(MathNode::Operator("∡".to_string())),
+        "sphericalangle" => Some(MathNode::Operator("∢".to_string())),
         "boxed" => Some(MathNode::Enclosure {
             kind: EnclosureKind::Boxed,
             body: Box::new(MathNode::Row(Vec::new())),
@@ -2163,6 +2283,20 @@ pub(crate) fn apply_text_style(
     insert_node_wrapping_selection(ast, cursor, selection, node);
 }
 
+/// Wraps active 2D selection in `\textcolor{color}{...}` or inserts an empty colored slot `□`.
+pub(crate) fn apply_color(
+    ast: &mut MathNode,
+    cursor: &mut VisualCursor,
+    selection: Option<&VisualRange>,
+    color: &str,
+) {
+    let node = MathNode::Colored {
+        color: color.trim().to_owned(),
+        body: Box::new(MathNode::Row(Vec::new())),
+    };
+    insert_node_wrapping_selection(ast, cursor, selection, node);
+}
+
 fn extract_plain_text(nodes: &[MathNode]) -> String {
     let mut out = String::new();
     for node in nodes {
@@ -2212,6 +2346,13 @@ fn primary_wrap_slot(node: &MathNode) -> Option<Vec<PathStep>> {
             Some(vec![PathStep::EnclosureBody])
         }
         MathNode::Stacked { base, .. } if is_empty_node(base) => Some(vec![PathStep::StackedBase]),
+        MathNode::Colored { body, .. } if is_empty_node(body) => Some(vec![PathStep::ColorBody]),
+        MathNode::LabeledArrow { above, .. } if is_empty_node(above) => {
+            Some(vec![PathStep::ArrowAbove])
+        }
+        MathNode::BevelledFraction { numerator, .. } if is_empty_node(numerator) => {
+            Some(vec![PathStep::BevelNum])
+        }
         MathNode::Script { base, .. } if is_empty_node(base) => Some(vec![PathStep::ScriptBase]),
         MathNode::Nary { body, .. } if is_empty_node(body) => Some(vec![PathStep::NaryBody]),
         _ => list_editable_slots(node)
@@ -2566,6 +2707,17 @@ fn unwrap_at_slot_start(ast: &mut MathNode, cursor: &mut VisualCursor) -> Backsp
                 cursor.index = 0;
                 return BackspaceOutcome::Mutated;
             }
+            // `\xrightarrow[]{a}` at start of empty `ArrowBelow`: drop optional `below`, keep `above`.
+            (MathNode::LabeledArrow { above, below, .. }, PathStep::ArrowBelow)
+                if below.as_deref().is_some_and(is_empty_node) =>
+            {
+                *below = None;
+                let above_len = row_len(above);
+                cursor.row_path = parent_path;
+                cursor.row_path.push(PathStep::ArrowAbove);
+                cursor.index = above_len;
+                return BackspaceOutcome::Mutated;
+            }
             // `x_i^{}` at start of empty `ScriptSup`: only remove superscript, keep `x_i`!
             (
                 MathNode::Script {
@@ -2822,6 +2974,34 @@ fn unwrap_compound_flat(node: &MathNode, last_step: PathStep) -> Option<(Vec<Mat
             },
             PathStep::StackedBase | PathStep::StackedAnn,
         ) if is_empty_node(annotation) => Some((flatten_clone(base), 0)),
+        (MathNode::Colored { body, .. }, PathStep::ColorBody) => Some((flatten_clone(body), 0)),
+        (
+            MathNode::LabeledArrow { above, below, .. },
+            PathStep::ArrowAbove | PathStep::ArrowBelow,
+        ) if below.as_deref().is_none_or(is_empty_node) => Some((flatten_clone(above), 0)),
+        (
+            MathNode::BevelledFraction {
+                numerator,
+                denominator,
+            },
+            PathStep::BevelDen,
+        ) => {
+            let mut items = flatten_clone(numerator);
+            let seam = items.len();
+            items.extend(flatten_clone(denominator));
+            Some((items, seam))
+        }
+        (
+            MathNode::BevelledFraction {
+                numerator,
+                denominator,
+            },
+            PathStep::BevelNum,
+        ) => {
+            let mut items = flatten_clone(numerator);
+            items.extend(flatten_clone(denominator));
+            Some((items, 0))
+        }
         (
             MathNode::Nary {
                 lower, upper, body, ..
@@ -3287,6 +3467,9 @@ pub(crate) fn cursor_breadcrumbs_for(
                         Some(b.matrix.as_str())
                     }
                     MathNode::Enclosure { .. } => Some(b.enclosure.as_str()),
+                    MathNode::Colored { .. } => Some(b.colored.as_str()),
+                    MathNode::LabeledArrow { .. } => Some(b.labeled_arrow.as_str()),
+                    MathNode::BevelledFraction { .. } => Some(b.fraction.as_str()),
                     _ => None,
                 };
                 if let Some(label) = container_label {
@@ -3302,18 +3485,21 @@ pub(crate) fn cursor_breadcrumbs_for(
             }
             slot_step => {
                 let label = match slot_step {
-                    PathStep::FracNum => b.numerator.as_str(),
-                    PathStep::FracDen => b.denominator.as_str(),
+                    PathStep::FracNum | PathStep::BevelNum => b.numerator.as_str(),
+                    PathStep::FracDen | PathStep::BevelDen => b.denominator.as_str(),
                     PathStep::RadIndex => b.radical_index.as_str(),
                     PathStep::RadBody
                     | PathStep::NaryBody
                     | PathStep::AccentBase
                     | PathStep::EnclosureBody
                     | PathStep::StackedBase
+                    | PathStep::ColorBody
                     | PathStep::ScriptBase
                     | PathStep::EnclosureLabel
                     | PathStep::StackedAnn
                     | PathStep::TextContent => b.body.as_str(),
+                    PathStep::ArrowAbove => b.above.as_str(),
+                    PathStep::ArrowBelow => b.below.as_str(),
                     PathStep::ScriptSub => b.subscript.as_str(),
                     PathStep::ScriptSup => b.superscript.as_str(),
                     PathStep::NaryLower => b.lower_limit.as_str(),
@@ -3552,6 +3738,16 @@ pub(crate) fn node_at_path_mut<'a>(
                 },
             ) => lbl,
             (PathStep::StackedAnn, MathNode::Stacked { annotation, .. }) => annotation,
+            (PathStep::ColorBody, MathNode::Colored { body, .. }) => body,
+            (PathStep::ArrowAbove, MathNode::LabeledArrow { above, .. }) => above,
+            (
+                PathStep::ArrowBelow,
+                MathNode::LabeledArrow {
+                    below: Some(low), ..
+                },
+            ) => low,
+            (PathStep::BevelNum, MathNode::BevelledFraction { numerator, .. }) => numerator,
+            (PathStep::BevelDen, MathNode::BevelledFraction { denominator, .. }) => denominator,
             (PathStep::TextContent, node) if is_editable_text_node(node) => node,
             _ => return None,
         };
@@ -3618,6 +3814,14 @@ mod tests {
             MathNode::Stacked {
                 base, annotation, ..
             } => has_nested_row(base) || has_nested_row(annotation),
+            MathNode::Colored { body, .. } => has_nested_row(body),
+            MathNode::LabeledArrow { above, below, .. } => {
+                has_nested_row(above) || below.as_deref().is_some_and(has_nested_row)
+            }
+            MathNode::BevelledFraction {
+                numerator,
+                denominator,
+            } => has_nested_row(numerator) || has_nested_row(denominator),
             _ => false,
         }
     }
@@ -5343,5 +5547,80 @@ mod tests {
         assert!(tab_step(&ast, &mut cursor, true));
         assert_eq!(cursor.row_path, vec![PathStep::RowChild(1), PathStep::DelimBody]);
         insert_char(&mut ast, &mut cursor, 'b');
+    }
+
+    #[test]
+    fn colored_labeled_arrow_sfrac_and_binom_support_slot_navigation_and_wrapping()
+    -> Result<(), &'static str> {
+        // 1. Colored wrapping selection and slot navigation
+        let mut ast = MathNode::Row(vec![id("x"), op("+"), num("1")]);
+        let anchor = VisualCursor {
+            row_path: Vec::new(),
+            index: 0,
+        };
+        let mut cursor = VisualCursor {
+            row_path: Vec::new(),
+            index: 3,
+        };
+        let range = VisualRange::between(&ast, &anchor, &cursor);
+        apply_color(&mut ast, &mut cursor, range.as_ref(), "red");
+        assert!(matches!(
+            &ast,
+            MathNode::Row(items) if matches!(&items[0], MathNode::Colored { color, .. } if color == "red")
+        ));
+
+        // 2. Empty Colored node jumps directly into ColorBody
+        let mut ast = MathNode::Row(Vec::new());
+        let mut cursor = VisualCursor::default();
+        apply_color(&mut ast, &mut cursor, None, "blue");
+        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::ColorBody]);
+        insert_char(&mut ast, &mut cursor, 'y');
+        assert_eq!(
+            node_at_path(&ast, &[PathStep::RowChild(0), PathStep::ColorBody]),
+            Some(&MathNode::Row(vec![id("y")]))
+        );
+
+        // 3. LabeledArrow enters ArrowAbove, Tab -> ArrowBelow, Tab -> root after
+        let mut ast = MathNode::Row(Vec::new());
+        let mut cursor = VisualCursor::default();
+        let arrow = resolve_builtin_command("xrightarrow").ok_or("xrightarrow missing")?;
+        insert_node_at_cursor(&mut ast, &mut cursor, arrow);
+        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::ArrowAbove]);
+        insert_char(&mut ast, &mut cursor, 't');
+        assert!(tab_step(&ast, &mut cursor, true));
+        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::ArrowBelow]);
+        insert_char(&mut ast, &mut cursor, 'p');
+        assert!(tab_step(&ast, &mut cursor, true));
+        assert_eq!(cursor.row_path, Vec::<PathStep>::new());
+        assert_eq!(cursor.index, 1);
+
+        // 4. BevelledFraction (\sfrac) enters BevelNum, Tab -> BevelDen
+        let mut ast = MathNode::Row(Vec::new());
+        let mut cursor = VisualCursor::default();
+        let sfrac = resolve_builtin_command("sfrac").ok_or("sfrac missing")?;
+        insert_node_at_cursor(&mut ast, &mut cursor, sfrac);
+        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::BevelNum]);
+        insert_char(&mut ast, &mut cursor, '1');
+        assert!(tab_step(&ast, &mut cursor, true));
+        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::BevelDen]);
+        insert_char(&mut ast, &mut cursor, '2');
+
+        // 5. Binomial (\binom) enters DelimBody -> FracNum, Tab -> DelimBody -> FracDen
+        let mut ast = MathNode::Row(Vec::new());
+        let mut cursor = VisualCursor::default();
+        let binom = resolve_builtin_command("binom").ok_or("binom missing")?;
+        insert_node_at_cursor(&mut ast, &mut cursor, binom);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::DelimBody, PathStep::FracNum]
+        );
+        insert_char(&mut ast, &mut cursor, 'n');
+        assert!(tab_step(&ast, &mut cursor, true));
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::DelimBody, PathStep::FracDen]
+        );
+        insert_char(&mut ast, &mut cursor, 'k');
+        Ok(())
     }
 }

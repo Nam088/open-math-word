@@ -11,7 +11,7 @@ use crate::preview_view::PreviewTab;
 use crate::tool_dialogs::ActiveDialog;
 use crate::visual_editor::{
     AutoCorrectUndo, BackspaceOutcome, EditorAlign, InlineCommandState, MatrixEditOp, PathStep,
-    VisualCursor, VisualRange, VisualSnapshot, apply_text_style, extend_horizontal,
+    VisualCursor, VisualRange, VisualSnapshot, apply_color, apply_text_style, extend_horizontal,
     insert_char_live, insert_fraction, insert_matrix_row_below, insert_node_at_cursor,
     insert_node_wrapping_selection, is_inside_matrix_cell, is_inside_text_content, move_home_end,
     move_horizontal, move_vertical, mutate_enclosing_matrix, node_at_path, normalize_cursor,
@@ -1195,20 +1195,44 @@ impl EquationWorkspace {
         self.insert_symbol_template(command, &template, window, cx);
     }
 
+    pub(crate) fn apply_visual_color(
+        &mut self,
+        color: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preview_tab == PreviewTab::Visual && self.can_edit_visual(cx) {
+            self.inline_command = None;
+            let range = self.visual_range();
+            self.apply_visual_mutation(
+                |ast, cursor| apply_color(ast, cursor, range.as_ref(), color),
+                window,
+                cx,
+            );
+            self.visual_focus.focus(window, cx);
+            return;
+        }
+        let template = format!("\\textcolor{{{color}}}{{}}");
+        self.insert_symbol_template(color, &template, window, cx);
+    }
+
     pub(crate) fn set_editor_align(&mut self, align: EditorAlign, cx: &mut Context<Self>) {
         if self.editor_align != align {
             self.editor_align = align;
+            self.persist_preferences(cx);
             cx.notify();
         }
     }
 
     pub(crate) fn toggle_eq_number(&mut self, cx: &mut Context<Self>) {
         self.show_eq_number = !self.show_eq_number;
+        self.persist_preferences(cx);
         cx.notify();
     }
 
     pub(crate) fn toggle_vertical_rail(&mut self, cx: &mut Context<Self>) {
         self.vertical_rail_visible = !self.vertical_rail_visible;
+        self.persist_preferences(cx);
         cx.notify();
     }
 

@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use openmath_domain::{
-    CopyFormat, ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode, OfficeContext,
-    OfficeTarget, RenderedPreview, Snippet,
+    AppPreferences, CopyFormat, ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode,
+    OfficeContext, OfficeTarget, RenderedPreview, Snippet,
 };
 
 use crate::{
@@ -256,6 +256,16 @@ impl AppServices {
     /// Deletes a saved snippet by its identifier.
     pub fn delete_snippet(&self, id: &str) -> Result<(), AppError> {
         self.snippet_repo.delete(id)
+    }
+
+    /// Loads persisted user interface and workflow preferences.
+    pub fn load_preferences(&self) -> Result<AppPreferences, AppError> {
+        self.snippet_repo.load_preferences()
+    }
+
+    /// Saves user interface and workflow preferences atomically.
+    pub fn save_preferences(&self, prefs: &AppPreferences) -> Result<(), AppError> {
+        self.snippet_repo.save_preferences(prefs)
     }
 
     /// Exports all saved snippets as a pretty-printed JSON array string.
@@ -509,17 +519,20 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct InMemorySnippets(Mutex<Vec<Snippet>>);
+    struct InMemorySnippets {
+        snippets: Mutex<Vec<Snippet>>,
+        prefs: Mutex<AppPreferences>,
+    }
     impl SnippetRepositoryPort for InMemorySnippets {
         fn list_all(&self) -> Result<Vec<Snippet>, AppError> {
-            let Ok(guard) = self.0.lock() else {
+            let Ok(guard) = self.snippets.lock() else {
                 return Err(AppError::StorageError("lock".into()));
             };
             Ok(guard.clone())
         }
 
         fn save(&self, snippet: &Snippet) -> Result<(), AppError> {
-            let Ok(mut guard) = self.0.lock() else {
+            let Ok(mut guard) = self.snippets.lock() else {
                 return Err(AppError::StorageError("lock".into()));
             };
             guard.retain(|existing| existing.id != snippet.id);
@@ -528,10 +541,25 @@ mod tests {
         }
 
         fn delete(&self, id: &str) -> Result<(), AppError> {
-            let Ok(mut guard) = self.0.lock() else {
+            let Ok(mut guard) = self.snippets.lock() else {
                 return Err(AppError::StorageError("lock".into()));
             };
             guard.retain(|s| s.id != id);
+            Ok(())
+        }
+
+        fn load_preferences(&self) -> Result<AppPreferences, AppError> {
+            let Ok(guard) = self.prefs.lock() else {
+                return Err(AppError::StorageError("lock".into()));
+            };
+            Ok(guard.clone())
+        }
+
+        fn save_preferences(&self, prefs: &AppPreferences) -> Result<(), AppError> {
+            let Ok(mut guard) = self.prefs.lock() else {
+                return Err(AppError::StorageError("lock".into()));
+            };
+            *guard = prefs.clone();
             Ok(())
         }
     }
@@ -728,6 +756,28 @@ mod tests {
         assert_eq!(imported, "a + b");
 
         assert_eq!(services.normalize_vni("\\text{Toaùn}"), "\\text{Toán}");
+        Ok(())
+    }
+
+    #[test]
+    fn loads_and_saves_app_preferences() -> Result<(), AppError> {
+        let bridge = Arc::new(FakeOfficeBridge::running(12.0));
+        let (services, _) = make_services(bridge);
+
+        assert_eq!(services.load_preferences()?, AppPreferences::default());
+
+        let updated = AppPreferences {
+            locale: "en".to_string(),
+            theme_mode: "dark".to_string(),
+            math_font: openmath_domain::MathFontChoice::CambriaMath,
+            editor_align: "center".to_string(),
+            editor_valign: "middle".to_string(),
+            show_eq_number: false,
+            vertical_rail_visible: false,
+            office_target: OfficeTarget::PowerPoint,
+        };
+        services.save_preferences(&updated)?;
+        assert_eq!(services.load_preferences()?, updated);
         Ok(())
     }
 }

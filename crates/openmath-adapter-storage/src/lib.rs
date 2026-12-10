@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use openmath_app::{AppError, HistoryRepositoryPort, SnippetRepositoryPort};
-use openmath_domain::{HistoryEntry, Snippet};
+use openmath_domain::{AppPreferences, HistoryEntry, Snippet};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 const MAX_HISTORY_ITEMS: usize = 200;
@@ -47,44 +48,48 @@ impl JsonFileStorage {
         }
     }
 
-    fn read_store(&self) -> Result<PersistedStore, AppError> {
-        if !self.path.exists() {
-            return Ok(PersistedStore::default());
+    fn preferences_path(&self) -> PathBuf {
+        self.path.with_file_name("preferences.json")
+    }
+
+    fn read_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> Result<T, AppError> {
+        if !path.exists() {
+            return Ok(T::default());
         }
 
-        let raw = match fs::read_to_string(&self.path) {
+        let raw = match fs::read_to_string(path) {
             Ok(content) => content,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Ok(PersistedStore::default());
+                return Ok(T::default());
             }
             Err(err) if err.kind() == io::ErrorKind::InvalidData => {
-                quarantine_corrupt_file(&self.path);
-                return Ok(PersistedStore::default());
+                quarantine_corrupt_file(path);
+                return Ok(T::default());
             }
             Err(err) => return Err(io_err(&err)),
         };
 
         if raw.trim().is_empty() {
-            return Ok(PersistedStore::default());
+            return Ok(T::default());
         }
 
-        if let Ok(store) = serde_json::from_str(&raw) {
-            Ok(store)
+        if let Ok(parsed) = serde_json::from_str(&raw) {
+            Ok(parsed)
         } else {
-            quarantine_corrupt_file(&self.path);
-            Ok(PersistedStore::default())
+            quarantine_corrupt_file(path);
+            Ok(T::default())
         }
     }
 
-    fn write_store(&self, store: &PersistedStore) -> Result<(), AppError> {
-        if let Some(parent) = self.path.parent()
+    fn write_json_atomically<T: Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
+        if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent).map_err(|e| io_err(&e))?;
         }
-        let json = serde_json::to_string_pretty(store)
+        let json = serde_json::to_string_pretty(value)
             .map_err(|e| AppError::StorageError(e.to_string()))?;
-        let tmp_path = sibling_with_suffix(&self.path, ".tmp");
+        let tmp_path = sibling_with_suffix(path, ".tmp");
 
         let write_result = (|| -> io::Result<()> {
             let mut file = File::create(&tmp_path)?;
@@ -97,8 +102,16 @@ impl JsonFileStorage {
             return Err(io_err(&err));
         }
 
-        replace_file_atomically(&tmp_path, &self.path).map_err(|e| io_err(&e))?;
+        replace_file_atomically(&tmp_path, path).map_err(|e| io_err(&e))?;
         Ok(())
+    }
+
+    fn read_store(&self) -> Result<PersistedStore, AppError> {
+        Self::read_json_or_default(&self.path)
+    }
+
+    fn write_store(&self, store: &PersistedStore) -> Result<(), AppError> {
+        Self::write_json_atomically(&self.path, store)
     }
 }
 
@@ -157,6 +170,24 @@ impl SnippetRepositoryPort for JsonFileStorage {
         let mut store = self.read_store()?;
         store.snippets.retain(|item| item.id != id);
         self.write_store(&store)
+    }
+
+    fn load_preferences(&self) -> Result<AppPreferences, AppError> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| AppError::StorageError("Storage lock poisoned".into()))?;
+        let prefs_path = self.preferences_path();
+        Self::read_json_or_default(&prefs_path)
+    }
+
+    fn save_preferences(&self, prefs: &AppPreferences) -> Result<(), AppError> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| AppError::StorageError("Storage lock poisoned".into()))?;
+        let prefs_path = self.preferences_path();
+        Self::write_json_atomically(&prefs_path, prefs)
     }
 }
 
@@ -412,5 +443,51 @@ mod tests {
             resolve_base_dir("macos", None, None, None, tmp.clone()),
             tmp
         );
+    }
+
+    #[test]
+    fn persists_app_preferences_atomically_across_restarts() -> Result<(), AppError> {
+        let dir = test_dir("preferences_roundtrip");
+        let store_file = dir.join("store.json");
+        let prefs_file = dir.join("preferences.json");
+
+        let storage = JsonFileStorage::new(store_file.clone());
+        assert_eq!(storage.load_preferences()?, AppPreferences::default());
+
+        let custom = AppPreferences {
+            locale: "en".to_string(),
+            theme_mode: "hc".to_string(),
+            math_font: openmath_domain::MathFontChoice::CambriaMath,
+            editor_align: "center".to_string(),
+            editor_valign: "bottom".to_string(),
+            show_eq_number: false,
+            vertical_rail_visible: false,
+            office_target: openmath_domain::OfficeTarget::PowerPoint,
+        };
+        storage.save_preferences(&custom)?;
+        assert!(prefs_file.exists());
+        assert!(!sibling_with_suffix(&prefs_file, ".tmp").exists());
+        assert!(!sibling_with_suffix(&prefs_file, ".bak").exists());
+
+        // Simulate app restart with a fresh JsonFileStorage instance.
+        let restarted = JsonFileStorage::new(store_file);
+        assert_eq!(restarted.load_preferences()?, custom);
+
+        // Partial JSON fills missing fields cleanly via #[serde(default)].
+        fs::write(&prefs_file, r#"{"locale":"en","show_eq_number":false}"#)
+            .map_err(|e| io_err(&e))?;
+        let partial = restarted.load_preferences()?;
+        assert_eq!(partial.locale, "en");
+        assert!(!partial.show_eq_number);
+        assert_eq!(partial.theme_mode, AppPreferences::default().theme_mode);
+        assert_eq!(partial.math_font, AppPreferences::default().math_font);
+
+        // Corrupt JSON is quarantined and falls back to defaults.
+        fs::write(&prefs_file, b"{broken preferences").map_err(|e| io_err(&e))?;
+        assert_eq!(restarted.load_preferences()?, AppPreferences::default());
+        assert!(sibling_with_suffix(&prefs_file, ".corrupt").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

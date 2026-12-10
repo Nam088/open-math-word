@@ -13,8 +13,8 @@ pub use ast::{
     TextStyle,
 };
 pub use equation::{
-    CopyFormat, ExportOptions, HistoryEntry, InsertMode, MathFontChoice, OfficeContext,
-    OfficeTarget, OmmlPayload, RenderedPreview, Snippet, SymbolCategory, SymbolItem,
+    AppPreferences, CopyFormat, ExportOptions, HistoryEntry, InsertMode, MathFontChoice,
+    OfficeContext, OfficeTarget, OmmlPayload, RenderedPreview, Snippet, SymbolCategory, SymbolItem,
 };
 pub use error::DomainError;
 pub use latex::LatexSource;

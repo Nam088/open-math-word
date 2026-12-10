@@ -1,8 +1,10 @@
 //! Pure Rust LaTeX -> AST -> OMML / `MathML` / `SVG` / `PNG` / Live Preview adapter.
 
 mod chemistry;
+pub mod docx_converter;
 mod latex_writer;
 mod mathml_writer;
+pub mod mtef;
 mod omml_writer;
 mod parser;
 mod preview_adapter;

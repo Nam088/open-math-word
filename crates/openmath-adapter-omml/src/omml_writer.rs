@@ -133,6 +133,12 @@ fn wrap_word_open_xml(omath_fragment: &str, mode: InsertMode) -> String {
     )
 }
 
+#[derive(Clone, Copy)]
+struct RunStyle<'a> {
+    half_pts: u32,
+    color_hex: Option<&'a str>,
+}
+
 fn write_omath_element(
     w: &mut Writer<Cursor<Vec<u8>>>,
     node: &MathNode,
@@ -145,19 +151,23 @@ fn write_omath_element(
         start.push_attribute(("xmlns:w", WORD_NS));
     }
     write_start(w, start)?;
-    write_node(w, node, half_pts)?;
+    let style = RunStyle {
+        half_pts,
+        color_hex: None,
+    };
+    write_node(w, node, style)?;
     write_end(w, "m:oMath")
 }
 
 fn write_node(
     w: &mut Writer<Cursor<Vec<u8>>>,
     node: &MathNode,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     match node {
         MathNode::Row(items) => {
             for item in items {
-                write_node(w, item, half_pts)?;
+                write_node(w, item, style)?;
             }
             Ok(())
         }
@@ -165,12 +175,12 @@ fn write_node(
             if text == "\\mathbb{}" {
                 Ok(())
             } else {
-                write_math_run(w, text, half_pts, false)
+                write_math_run(w, text, style, false)
             }
         }
-        MathNode::Number(num) | MathNode::Operator(num) => write_math_run(w, num, half_pts, true),
-        MathNode::Text { content, style } => write_plain_text_run(w, content, *style, half_pts),
-        MathNode::Chemistry(expr) => write_chemistry(w, expr, half_pts),
+        MathNode::Number(num) | MathNode::Operator(num) => write_math_run(w, num, style, true),
+        MathNode::Text { content, style: ts } => write_plain_text_run(w, content, *ts, style),
+        MathNode::Chemistry(expr) => write_chemistry(w, expr, style),
         MathNode::Fraction {
             numerator,
             denominator,
@@ -179,8 +189,16 @@ fn write_node(
             if !show_bar {
                 write_empty_with_attr(w, "m:fPr", "m:type", "noBar")?;
             }
-            write_tag(w, "m:num", |w| write_node(w, numerator, half_pts))?;
-            write_tag(w, "m:den", |w| write_node(w, denominator, half_pts))
+            write_tag(w, "m:num", |w| write_node(w, numerator, style))?;
+            write_tag(w, "m:den", |w| write_node(w, denominator, style))
+        }),
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => write_tag(w, "m:f", |w| {
+            write_empty_with_attr(w, "m:fPr", "m:type", "skw")?;
+            write_tag(w, "m:num", |w| write_node(w, numerator, style))?;
+            write_tag(w, "m:den", |w| write_node(w, denominator, style))
         }),
         MathNode::Radical { index, radicand } => write_tag(w, "m:rad", |w| {
             if index.is_none() {
@@ -188,11 +206,11 @@ fn write_node(
             }
             write_tag(w, "m:deg", |w| {
                 if let Some(deg) = index {
-                    write_node(w, deg, half_pts)?;
+                    write_node(w, deg, style)?;
                 }
                 Ok(())
             })?;
-            write_tag(w, "m:e", |w| write_node(w, radicand, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, radicand, style))
         }),
         MathNode::Script {
             base,
@@ -203,7 +221,7 @@ fn write_node(
             base,
             subscript.as_deref(),
             superscript.as_deref(),
-            half_pts,
+            style,
         ),
         MathNode::Nary {
             operator,
@@ -216,29 +234,115 @@ fn write_node(
             lower.as_deref(),
             upper.as_deref(),
             body,
-            half_pts,
+            style,
         ),
-        MathNode::Matrix { kind, rows } => write_matrix(w, *kind, rows, half_pts),
+        MathNode::Matrix { kind, rows } => write_matrix(w, *kind, rows, style),
         MathNode::Delimiter { left, right, body } => write_tag(w, "m:d", |w| {
             write_tag(w, "m:dPr", |w| {
                 write_val_tag(w, "m:begChr", left.as_str())?;
                 write_val_tag(w, "m:endChr", right.as_str())
             })?;
-            write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, body, style))
         }),
-        MathNode::Accent { symbol, base } => write_accent(w, symbol, base, half_pts),
+        MathNode::Accent { symbol, base } => write_accent(w, symbol, base, style),
         MathNode::Enclosure { kind, body, label } => {
-            write_enclosure(w, *kind, body, label.as_deref(), half_pts)
+            write_enclosure(w, *kind, body, label.as_deref(), style)
         }
         MathNode::Stacked {
             base,
             annotation,
             position,
-        } => write_stacked(w, base, annotation, *position, half_pts),
+        } => write_stacked(w, base, annotation, *position, style),
         MathNode::AlignedArray { alignments, rows } => {
-            write_aligned_array(w, alignments, rows, half_pts)
+            write_aligned_array(w, alignments, rows, style)
         }
+        MathNode::Colored { color, body } => {
+            let resolved = resolve_color_hex(color);
+            let next_style = RunStyle {
+                half_pts: style.half_pts,
+                color_hex: resolved.as_deref().or(style.color_hex),
+            };
+            write_node(w, body, next_style)
+        }
+        MathNode::LabeledArrow {
+            arrow,
+            above,
+            below,
+        } => write_labeled_arrow(w, arrow, above, below.as_deref(), style),
     }
+}
+
+fn is_empty_node(node: &MathNode) -> bool {
+    match node {
+        MathNode::Row(items) => items.iter().all(is_empty_node),
+        _ => false,
+    }
+}
+
+fn write_labeled_arrow(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    arrow: &str,
+    above: &MathNode,
+    below: Option<&MathNode>,
+    style: RunStyle<'_>,
+) -> Result<(), AppError> {
+    let arrow_run = |w: &mut Writer<Cursor<Vec<u8>>>| write_math_run(w, arrow, style, true);
+    match below {
+        Some(low) if is_empty_node(above) => write_tag(w, "m:limLow", |w| {
+            write_tag(w, "m:e", arrow_run)?;
+            write_tag(w, "m:lim", |w| write_node(w, low, style))
+        }),
+        Some(low) => write_tag(w, "m:limUpp", |w| {
+            write_tag(w, "m:e", |w| {
+                write_tag(w, "m:limLow", |w| {
+                    write_tag(w, "m:e", arrow_run)?;
+                    write_tag(w, "m:lim", |w| write_node(w, low, style))
+                })
+            })?;
+            write_tag(w, "m:lim", |w| write_node(w, above, style))
+        }),
+        None => write_tag(w, "m:limUpp", |w| {
+            write_tag(w, "m:e", arrow_run)?;
+            write_tag(w, "m:lim", |w| write_node(w, above, style))
+        }),
+    }
+}
+
+pub(crate) fn resolve_color_hex(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "red" => return Some("C50F1F".to_string()),
+        "blue" => return Some("0F6CBD".to_string()),
+        "green" => return Some("107C10".to_string()),
+        "orange" => return Some("CA5010".to_string()),
+        "purple" => return Some("7653A8".to_string()),
+        "black" => return Some("242424".to_string()),
+        "gray" | "grey" => return Some("6B7280".to_string()),
+        "teal" => return Some("0D9488".to_string()),
+        "cyan" => return Some("0891B2".to_string()),
+        "magenta" => return Some("C026D3".to_string()),
+        "brown" => return Some("92400E".to_string()),
+        "yellow" => return Some("CA8A04".to_string()),
+        "white" => return Some("FFFFFF".to_string()),
+        _ => {}
+    }
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(hex.to_ascii_uppercase());
+    }
+    if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let mut expanded = String::with_capacity(6);
+        for ch in hex.chars() {
+            let up = ch.to_ascii_uppercase();
+            expanded.push(up);
+            expanded.push(up);
+        }
+        return Some(expanded);
+    }
+    None
 }
 
 fn write_enclosure(
@@ -246,11 +350,11 @@ fn write_enclosure(
     kind: EnclosureKind,
     body: &MathNode,
     label: Option<&MathNode>,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     match kind {
         EnclosureKind::Boxed => write_tag(w, "m:borderBox", |w| {
-            write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, body, style))
         }),
         EnclosureKind::Cancel => write_tag(w, "m:borderBox", |w| {
             write_tag(w, "m:borderBoxPr", |w| {
@@ -260,7 +364,7 @@ fn write_enclosure(
                 write_val_tag(w, "m:hideRight", "1")?;
                 write_val_tag(w, "m:strikeBLTR", "1")
             })?;
-            write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, body, style))
         }),
         EnclosureKind::Overbrace | EnclosureKind::Underbrace => {
             let (chr, pos, lim_tag) = if kind == EnclosureKind::Overbrace {
@@ -274,13 +378,13 @@ fn write_enclosure(
                         write_val_tag(w, "m:chr", chr)?;
                         write_val_tag(w, "m:pos", pos)
                     })?;
-                    write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+                    write_tag(w, "m:e", |w| write_node(w, body, style))
                 })
             };
             if let Some(lbl) = label {
                 write_tag(w, lim_tag, |w| {
                     write_tag(w, "m:e", write_grouped)?;
-                    write_tag(w, "m:lim", |w| write_node(w, lbl, half_pts))
+                    write_tag(w, "m:lim", |w| write_node(w, lbl, style))
                 })
             } else {
                 write_grouped(w)
@@ -294,15 +398,15 @@ fn write_stacked(
     base: &MathNode,
     annotation: &MathNode,
     position: StackPosition,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     let tag = match position {
         StackPosition::Over => "m:limUpp",
         StackPosition::Under => "m:limLow",
     };
     write_tag(w, tag, |w| {
-        write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
-        write_tag(w, "m:lim", |w| write_node(w, annotation, half_pts))
+        write_tag(w, "m:e", |w| write_node(w, base, style))?;
+        write_tag(w, "m:lim", |w| write_node(w, annotation, style))
     })
 }
 
@@ -310,7 +414,7 @@ fn write_aligned_array(
     w: &mut Writer<Cursor<Vec<u8>>>,
     alignments: &[ColumnAlign],
     rows: &[Vec<MathNode>],
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     write_tag(w, "m:m", |w| {
         if !alignments.is_empty() {
@@ -336,7 +440,7 @@ fn write_aligned_array(
         for row in rows {
             write_tag(w, "m:mr", |w| {
                 for cell in row {
-                    write_tag(w, "m:e", |w| write_node(w, cell, half_pts))?;
+                    write_tag(w, "m:e", |w| write_node(w, cell, style))?;
                 }
                 Ok(())
             })?;
@@ -349,20 +453,20 @@ fn write_accent(
     w: &mut Writer<Cursor<Vec<u8>>>,
     symbol: &str,
     base: &MathNode,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     match symbol {
         "\u{0332}" => write_tag(w, "m:bar", |w| {
             write_empty_with_attr(w, "m:barPr", "m:pos", "bot")?;
-            write_tag(w, "m:e", |w| write_node(w, base, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, base, style))
         }),
         "\u{0305}" => write_tag(w, "m:bar", |w| {
             write_empty_with_attr(w, "m:barPr", "m:pos", "top")?;
-            write_tag(w, "m:e", |w| write_node(w, base, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, base, style))
         }),
         _ => write_tag(w, "m:acc", |w| {
             write_tag(w, "m:accPr", |w| write_val_tag(w, "m:chr", symbol))?;
-            write_tag(w, "m:e", |w| write_node(w, base, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, base, style))
         }),
     }
 }
@@ -370,19 +474,19 @@ fn write_accent(
 fn write_chemistry(
     w: &mut Writer<Cursor<Vec<u8>>>,
     expr: &str,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     let tokens = parse_chemistry(expr);
-    write_chem_tokens(w, &tokens, half_pts)
+    write_chem_tokens(w, &tokens, style)
 }
 
 fn write_chem_tokens(
     w: &mut Writer<Cursor<Vec<u8>>>,
     tokens: &[ChemToken],
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     for token in tokens {
-        write_chem_token(w, token, half_pts)?;
+        write_chem_token(w, token, style)?;
     }
     Ok(())
 }
@@ -390,23 +494,23 @@ fn write_chem_tokens(
 fn write_chem_token(
     w: &mut Writer<Cursor<Vec<u8>>>,
     token: &ChemToken,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     match token {
         ChemToken::Number(s) | ChemToken::Text(s) => {
             if !s.is_empty() {
-                write_plain_text_run(w, s, TextStyle::Normal, half_pts)?;
+                write_plain_text_run(w, s, TextStyle::Normal, style)?;
             }
             Ok(())
         }
-        ChemToken::Space => write_plain_text_run(w, " ", TextStyle::Normal, half_pts),
-        ChemToken::Operator(op) => write_math_run(w, op, half_pts, true),
+        ChemToken::Space => write_plain_text_run(w, " ", TextStyle::Normal, style),
+        ChemToken::Operator(op) => write_math_run(w, op, style, true),
         ChemToken::Group { open, close, inner } => {
             let mut open_buf = [0u8; 4];
             let mut close_buf = [0u8; 4];
-            write_math_run(w, open.encode_utf8(&mut open_buf), half_pts, true)?;
-            write_chem_tokens(w, inner, half_pts)?;
-            write_math_run(w, close.encode_utf8(&mut close_buf), half_pts, true)
+            write_math_run(w, open.encode_utf8(&mut open_buf), style, true)?;
+            write_chem_tokens(w, inner, style)?;
+            write_math_run(w, close.encode_utf8(&mut close_buf), style, true)
         }
         ChemToken::Script {
             base,
@@ -414,27 +518,27 @@ fn write_chem_token(
             superscript,
         } => match (subscript.as_deref(), superscript.as_deref()) {
             (Some(sub), Some(sup)) => write_tag(w, "m:sSubSup", |w| {
-                write_tag(w, "m:e", |w| write_chem_token(w, base, half_pts))?;
+                write_tag(w, "m:e", |w| write_chem_token(w, base, style))?;
                 write_tag(w, "m:sub", |w| {
-                    write_plain_text_run(w, sub, TextStyle::Normal, half_pts)
+                    write_plain_text_run(w, sub, TextStyle::Normal, style)
                 })?;
                 write_tag(w, "m:sup", |w| {
-                    write_plain_text_run(w, sup, TextStyle::Normal, half_pts)
+                    write_plain_text_run(w, sup, TextStyle::Normal, style)
                 })
             }),
             (Some(sub), None) => write_tag(w, "m:sSub", |w| {
-                write_tag(w, "m:e", |w| write_chem_token(w, base, half_pts))?;
+                write_tag(w, "m:e", |w| write_chem_token(w, base, style))?;
                 write_tag(w, "m:sub", |w| {
-                    write_plain_text_run(w, sub, TextStyle::Normal, half_pts)
+                    write_plain_text_run(w, sub, TextStyle::Normal, style)
                 })
             }),
             (None, Some(sup)) => write_tag(w, "m:sSup", |w| {
-                write_tag(w, "m:e", |w| write_chem_token(w, base, half_pts))?;
+                write_tag(w, "m:e", |w| write_chem_token(w, base, style))?;
                 write_tag(w, "m:sup", |w| {
-                    write_plain_text_run(w, sup, TextStyle::Normal, half_pts)
+                    write_plain_text_run(w, sup, TextStyle::Normal, style)
                 })
             }),
-            (None, None) => write_chem_token(w, base, half_pts),
+            (None, None) => write_chem_token(w, base, style),
         },
     }
 }
@@ -455,46 +559,46 @@ fn write_script(
     base: &MathNode,
     sub: Option<&MathNode>,
     sup: Option<&MathNode>,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     if is_limit_operator(base) {
         return match (sub, sup) {
             (Some(s), Some(p)) => write_tag(w, "m:limUpp", |w| {
                 write_tag(w, "m:e", |w| {
                     write_tag(w, "m:limLow", |w| {
-                        write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
-                        write_tag(w, "m:lim", |w| write_node(w, s, half_pts))
+                        write_tag(w, "m:e", |w| write_node(w, base, style))?;
+                        write_tag(w, "m:lim", |w| write_node(w, s, style))
                     })
                 })?;
-                write_tag(w, "m:lim", |w| write_node(w, p, half_pts))
+                write_tag(w, "m:lim", |w| write_node(w, p, style))
             }),
             (Some(s), None) => write_tag(w, "m:limLow", |w| {
-                write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
-                write_tag(w, "m:lim", |w| write_node(w, s, half_pts))
+                write_tag(w, "m:e", |w| write_node(w, base, style))?;
+                write_tag(w, "m:lim", |w| write_node(w, s, style))
             }),
             (None, Some(p)) => write_tag(w, "m:limUpp", |w| {
-                write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
-                write_tag(w, "m:lim", |w| write_node(w, p, half_pts))
+                write_tag(w, "m:e", |w| write_node(w, base, style))?;
+                write_tag(w, "m:lim", |w| write_node(w, p, style))
             }),
-            (None, None) => write_node(w, base, half_pts),
+            (None, None) => write_node(w, base, style),
         };
     }
 
     match (sub, sup) {
         (Some(s), Some(p)) => write_tag(w, "m:sSubSup", |w| {
-            write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
-            write_tag(w, "m:sub", |w| write_node(w, s, half_pts))?;
-            write_tag(w, "m:sup", |w| write_node(w, p, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, base, style))?;
+            write_tag(w, "m:sub", |w| write_node(w, s, style))?;
+            write_tag(w, "m:sup", |w| write_node(w, p, style))
         }),
         (Some(s), None) => write_tag(w, "m:sSub", |w| {
-            write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
-            write_tag(w, "m:sub", |w| write_node(w, s, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, base, style))?;
+            write_tag(w, "m:sub", |w| write_node(w, s, style))
         }),
         (None, Some(p)) => write_tag(w, "m:sSup", |w| {
-            write_tag(w, "m:e", |w| write_node(w, base, half_pts))?;
-            write_tag(w, "m:sup", |w| write_node(w, p, half_pts))
+            write_tag(w, "m:e", |w| write_node(w, base, style))?;
+            write_tag(w, "m:sup", |w| write_node(w, p, style))
         }),
-        (None, None) => write_node(w, base, half_pts),
+        (None, None) => write_node(w, base, style),
     }
 }
 
@@ -504,7 +608,7 @@ fn write_nary(
     lower: Option<&MathNode>,
     upper: Option<&MathNode>,
     body: &MathNode,
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     let ch = match operator {
         NaryOperator::Integral => "∫",
@@ -532,17 +636,17 @@ fn write_nary(
         })?;
         write_tag(w, "m:sub", |w| {
             if let Some(l) = lower {
-                write_node(w, l, half_pts)?;
+                write_node(w, l, style)?;
             }
             Ok(())
         })?;
         write_tag(w, "m:sup", |w| {
             if let Some(u) = upper {
-                write_node(w, u, half_pts)?;
+                write_node(w, u, style)?;
             }
             Ok(())
         })?;
-        write_tag(w, "m:e", |w| write_node(w, body, half_pts))
+        write_tag(w, "m:e", |w| write_node(w, body, style))
     })
 }
 
@@ -550,7 +654,7 @@ fn write_matrix(
     w: &mut Writer<Cursor<Vec<u8>>>,
     kind: MatrixKind,
     rows: &[Vec<MathNode>],
-    half_pts: u32,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     let (beg, end) = match kind {
         MatrixKind::Plain => ("", ""),
@@ -567,7 +671,7 @@ fn write_matrix(
             for row in rows {
                 write_tag(w, "m:mr", |w| {
                     for cell in row {
-                        write_tag(w, "m:e", |w| write_node(w, cell, half_pts))?;
+                        write_tag(w, "m:e", |w| write_node(w, cell, style))?;
                     }
                     Ok(())
                 })?;
@@ -592,14 +696,14 @@ fn write_matrix(
 fn write_math_run(
     w: &mut Writer<Cursor<Vec<u8>>>,
     text: &str,
-    half_pts: u32,
+    style: RunStyle<'_>,
     normal_style: bool,
 ) -> Result<(), AppError> {
     write_tag(w, "m:r", |w| {
         if normal_style {
             write_empty_with_attr(w, "m:rPr", "m:sty", "p")?;
         }
-        write_word_run_props(w, half_pts, false)?;
+        write_word_run_props(w, style, false)?;
         write_text_tag(w, "m:t", text)
     })
 }
@@ -607,26 +711,26 @@ fn write_math_run(
 fn write_plain_text_run(
     w: &mut Writer<Cursor<Vec<u8>>>,
     text: &str,
-    style: TextStyle,
-    half_pts: u32,
+    text_style: TextStyle,
+    style: RunStyle<'_>,
 ) -> Result<(), AppError> {
-    let is_bold = matches!(style, TextStyle::Bold | TextStyle::BoldItalic);
+    let is_bold = matches!(text_style, TextStyle::Bold | TextStyle::BoldItalic);
     write_tag(w, "m:r", |w| {
         write_tag(w, "m:rPr", |w| {
             write_val_tag(w, "m:nor", "1")?;
             write_val_tag(w, "m:sty", "p")
         })?;
-        write_word_run_props(w, half_pts, is_bold)?;
+        write_word_run_props(w, style, is_bold)?;
         write_text_tag(w, "m:t", text)
     })
 }
 
 fn write_word_run_props(
     w: &mut Writer<Cursor<Vec<u8>>>,
-    half_pts: u32,
+    style: RunStyle<'_>,
     bold: bool,
 ) -> Result<(), AppError> {
-    let sz = half_pts.to_string();
+    let sz = style.half_pts.to_string();
     write_tag(w, "w:rPr", |w| {
         let mut rfonts = BytesStart::new("w:rFonts");
         rfonts.push_attribute(("w:ascii", "Cambria Math"));
@@ -635,6 +739,12 @@ fn write_word_run_props(
             .map_err(|e| xml_err(&e))?;
         if bold {
             w.write_event(Event::Empty(BytesStart::new("w:b")))
+                .map_err(|e| xml_err(&e))?;
+        }
+        if let Some(hex) = style.color_hex {
+            let mut color_el = BytesStart::new("w:color");
+            color_el.push_attribute(("w:val", hex));
+            w.write_event(Event::Empty(color_el))
                 .map_err(|e| xml_err(&e))?;
         }
         let mut sz_el = BytesStart::new("w:sz");
@@ -827,6 +937,38 @@ mod tests {
         let nth = convert("\\sqrt[]{}", InsertMode::Inline)?;
         assert!(nth.omath_fragment.contains("<m:rad>"));
         assert!(!nth.omath_fragment.contains("m:degHide"));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_colored_labeled_arrows_and_geometry_to_omml() -> Result<(), AppError> {
+        let colored = convert("\\textcolor{red}{x + 1}", InsertMode::Inline)?;
+        assert!(colored.omath_fragment.contains("<w:color w:val=\"C50F1F\"/>"));
+
+        let hex_colored = convert("\\color{#0f6cbd}{a}", InsertMode::Inline)?;
+        assert!(hex_colored.omath_fragment.contains("<w:color w:val=\"0F6CBD\"/>"));
+
+        let arrow = convert("\\xrightarrow[t^\\circ]{\\text{xt}}", InsertMode::Display)?;
+        assert!(arrow.omath_fragment.contains("<m:limUpp>"));
+        assert!(arrow.omath_fragment.contains("<m:limLow>"));
+        assert!(arrow.omath_fragment.contains("<m:t>→</m:t>"));
+        assert!(arrow.omath_fragment.contains("<m:t>xt</m:t>"));
+
+        let arc = convert("\\overarc{AB}", InsertMode::Inline)?;
+        assert!(arc.omath_fragment.contains("<m:acc>"));
+        assert!(arc.omath_fragment.contains("m:val=\"⌒\""));
+
+        let sfrac = convert("\\sfrac{a}{b}", InsertMode::Inline)?;
+        assert!(sfrac.omath_fragment.contains("m:val=\"skw\""));
+
+        let binom = convert("\\binom{n}{k}", InsertMode::Inline)?;
+        assert!(binom.omath_fragment.contains("m:val=\"noBar\""));
+
+        let geom = convert("\\triangle ABC, \\angle A, AB \\perp CD, AB \\parallel EF", InsertMode::Inline)?;
+        assert!(geom.omath_fragment.contains("△"));
+        assert!(geom.omath_fragment.contains("∠"));
+        assert!(geom.omath_fragment.contains("⊥"));
+        assert!(geom.omath_fragment.contains("∥"));
         Ok(())
     }
 }

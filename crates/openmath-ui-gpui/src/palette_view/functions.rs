@@ -7,7 +7,9 @@ use gpui_kit::{
 use crate::design::Design;
 use crate::i18n::Messages;
 
-use super::common::{InsertFn, grid_2_rows, insert_cb, rb_btn, ribbon_divider, ribbon_group};
+use super::common::{
+    InsertFn, grid_2_rows, insert_cb, rb_btn, ribbon_divider, ribbon_group, sym_btn,
+};
 use super::{InsertSymbol, make_insert_fn};
 
 const FUNCTIONS: [(&str, &str); 12] = [
@@ -35,7 +37,7 @@ struct AccentSpec {
     tooltip: fn(&'static Messages) -> &'static str,
 }
 
-const ACCENTS: [AccentSpec; 6] = [
+const ACCENTS: [AccentSpec; 8] = [
     AccentSpec {
         id: "vec",
         mark: "→",
@@ -53,6 +55,24 @@ const ACCENTS: [AccentSpec; 6] = [
         display: "x̂",
         template: r"\hat{}",
         tooltip: |m| m.ribbon.acc_hat.as_str(),
+    },
+    AccentSpec {
+        id: "widehat",
+        mark: "ˆ",
+        mark_size: 14.0,
+        letter: "AB",
+        display: "AB̂",
+        template: r"\widehat{}",
+        tooltip: |m| m.ribbon.acc_widehat.as_str(),
+    },
+    AccentSpec {
+        id: "overarc",
+        mark: "⌒",
+        mark_size: 12.0,
+        letter: "AB",
+        display: "⌒AB",
+        template: r"\overarc{}",
+        tooltip: |m| m.ribbon.acc_overarc.as_str(),
     },
     AccentSpec {
         id: "bar",
@@ -92,6 +112,17 @@ const ACCENTS: [AccentSpec; 6] = [
     },
 ];
 
+type MsgFn = fn(&'static Messages) -> &'static str;
+
+const GEOMETRY_SYMBOLS: [(&str, &str, MsgFn); 6] = [
+    ("△", r"\triangle", |m| m.ribbon.geom_triangle.as_str()),
+    ("∠", r"\angle", |m| m.ribbon.geom_angle.as_str()),
+    ("⊥", r"\perp", |m| m.ribbon.geom_perp.as_str()),
+    ("∥", r"\parallel", |m| m.ribbon.geom_parallel.as_str()),
+    ("∡", r"\measuredangle", |m| m.ribbon.geom_measuredangle.as_str()),
+    ("∢", r"\sphericalangle", |m| m.ribbon.geom_sphericalangle.as_str()),
+];
+
 const CANCEL_SLASH_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 18">
   <path d="M1 17L13 1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
 </svg>"#;
@@ -121,6 +152,8 @@ pub(super) fn render_functions_gallery<T: Render>(
         .child(render_box_cancel_group(&on_insert, design, m))
         .child(ribbon_divider(design))
         .child(render_over_under_group(&on_insert, design, m))
+        .child(ribbon_divider(design))
+        .child(render_geometry_group(&on_insert, design, m))
         .into_any_element()
 }
 
@@ -159,6 +192,7 @@ fn render_accents_group(
     let items: Vec<AnyElement> = ACCENTS
         .iter()
         .map(|accent| {
+            let wide = accent.letter.len() > 1;
             let visual = v_flex()
                 .items_center()
                 .justify_center()
@@ -171,14 +205,14 @@ fn render_accents_group(
                 .child(
                     div()
                         .italic()
-                        .text_size(px(15.0))
-                        .line_height(px(15.0))
+                        .text_size(px(if wide { 12.0 } else { 15.0 }))
+                        .line_height(px(14.0))
                         .child(accent.letter),
                 );
             rb_btn(
                 (ElementId::from("ribbon-accent"), accent.id),
                 (accent.tooltip)(m),
-                34.0,
+                if wide { 38.0 } else { 34.0 },
                 false,
                 visual,
                 design,
@@ -190,7 +224,7 @@ fn render_accents_group(
         design,
         m.ribbon.grp_accents.as_str(),
         false,
-        grid_2_rows(3, 2.0, items),
+        grid_2_rows(4, 2.0, items),
     )
 }
 
@@ -358,23 +392,57 @@ fn render_over_under_group(
     )
 }
 
+fn render_geometry_group(
+    on_insert: &InsertFn,
+    design: Design,
+    m: &'static Messages,
+) -> AnyElement {
+    let items: Vec<AnyElement> = GEOMETRY_SYMBOLS
+        .iter()
+        .enumerate()
+        .map(|(idx, &(glyph, template, tooltip))| {
+            sym_btn(
+                ("ribbon-geom", idx),
+                tooltip(m),
+                glyph,
+                design,
+                insert_cb(on_insert, glyph, template),
+            )
+        })
+        .collect();
+
+    ribbon_group(
+        design,
+        m.ribbon.grp_geometry.as_str(),
+        false,
+        grid_2_rows(3, 2.0, items),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use openmath_domain::LatexSource;
 
-    use super::{ACCENTS, FUNCTIONS};
+    use super::{ACCENTS, FUNCTIONS, GEOMETRY_SYMBOLS};
 
     #[test]
     fn functions_tab_matches_spec_button_counts() {
         assert_eq!(FUNCTIONS.len(), 12);
-        assert_eq!(ACCENTS.len(), 6);
-        assert_eq!(FUNCTIONS.len() + ACCENTS.len() + 2 + 4, 24);
+        assert_eq!(ACCENTS.len(), 8);
+        assert_eq!(GEOMETRY_SYMBOLS.len(), 6);
+        assert_eq!(
+            FUNCTIONS.len() + ACCENTS.len() + GEOMETRY_SYMBOLS.len() + 2 + 4,
+            32
+        );
         for &(_, template) in &FUNCTIONS {
             assert!(template.contains(r"\left(  \right)"));
             assert!(LatexSource::parse(template).is_ok());
         }
         for accent in &ACCENTS {
             assert!(LatexSource::parse(accent.template).is_ok());
+        }
+        for &(_, template, _) in &GEOMETRY_SYMBOLS {
+            assert!(LatexSource::parse(template).is_ok());
         }
     }
 }

@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, PathBuilder, Pixels, Point, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div, point, px, relative,
+    Window, canvas, div, point, px, relative, rgb,
 };
 use openmath_domain::{
     ColumnAlign, DelimiterKind, EnclosureKind, MathNode, MatrixKind, NaryOperator, StackPosition,
@@ -132,6 +132,11 @@ fn is_compound_child_step(step: PathStep) -> bool {
             | PathStep::AccentBase
             | PathStep::StackedBase
             | PathStep::StackedAnn
+            | PathStep::ColorBody
+            | PathStep::ArrowAbove
+            | PathStep::ArrowBelow
+            | PathStep::BevelNum
+            | PathStep::BevelDen
             | PathStep::TextContent
     )
 }
@@ -582,6 +587,16 @@ fn render_node(
         MathNode::AlignedArray { alignments, rows } => {
             render_aligned_array(alignments, rows, style, path, ctx)
         }
+        MathNode::Colored { color, body } => render_colored(color, body, style, path, ctx),
+        MathNode::LabeledArrow {
+            arrow,
+            above,
+            below,
+        } => render_labeled_arrow(arrow, above, below.as_deref(), style, path, ctx),
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => render_bevelled_fraction(numerator, denominator, style, path, ctx),
         MathNode::Chemistry(expr) => {
             if let Some(chemistry) = &ctx.chemistry {
                 if let Some(field) = (chemistry.render_field)(path) {
@@ -791,6 +806,8 @@ fn render_placeholder_slot(
                 | PathStep::RadIndex
                 | PathStep::StackedAnn
                 | PathStep::EnclosureLabel
+                | PathStep::ArrowAbove
+                | PathStep::ArrowBelow
         )
     );
     let (min_w, min_h, radius, margin_x) = if is_compact_slot {
@@ -1732,7 +1749,12 @@ fn contains_tall_node(node: &MathNode) -> bool {
         MathNode::Delimiter { body, .. }
         | MathNode::Radical { radicand: body, .. }
         | MathNode::Enclosure { body, .. }
-        | MathNode::Stacked { base: body, .. } => contains_tall_node(body),
+        | MathNode::Stacked { base: body, .. }
+        | MathNode::Colored { body, .. } => contains_tall_node(body),
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => contains_tall_node(numerator) || contains_tall_node(denominator),
         _ => false,
     }
 }
@@ -1980,6 +2002,57 @@ fn render_accent(
             .child(render_node(base, style, &base_path, ctx))
             .into_any_element();
     }
+    if symbol == "\u{0302}" || symbol == "⌒" {
+        let is_arc = symbol == "⌒";
+        let ink = style.ink;
+        let stroke_w = (style.base_px * 0.062).clamp(1.2, 2.2);
+        let mark_h = (style.base_px * if is_arc { 0.34 } else { 0.30 }).max(7.0);
+        return div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .mx(px(1.0))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w(px(12.0))
+                    .h(px(mark_h))
+                    .mb(px(1.0))
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, (), window, _| {
+                                let x0 = f32::from(bounds.left()) + 1.0;
+                                let x1 = f32::from(bounds.right()) - 1.0;
+                                if x1 <= x0 {
+                                    return;
+                                }
+                                let y0 = f32::from(bounds.top()) + 1.0;
+                                let y1 = f32::from(bounds.bottom()) - 1.0;
+                                let mid_x = (x0 + x1) * 0.5;
+                                let mut path = PathBuilder::stroke(px(stroke_w));
+                                if is_arc {
+                                    let ctrl_y = y0 - (y1 - y0) * 0.45;
+                                    path.move_to(point(px(x0), px(y1)));
+                                    path.curve_to(point(px(x1), px(y1)), point(px(mid_x), px(ctrl_y)));
+                                } else {
+                                    path.move_to(point(px(x0), px(y1)));
+                                    path.line_to(point(px(mid_x), px(y0)));
+                                    path.line_to(point(px(x1), px(y1)));
+                                }
+                                if let Ok(built) = path.build() {
+                                    window.paint_path(built, ink);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
+            .child(render_node(base, style, &base_path, ctx))
+            .into_any_element();
+    }
 
     let mark = match symbol {
         "\u{20D7}" => "→",
@@ -2115,6 +2188,214 @@ fn render_stacked(
         StackPosition::Under => col = col.child(base_el).child(ann_el),
     }
     col.into_any_element()
+}
+
+pub(crate) fn resolve_color_hsla(raw: &str) -> Option<Hsla> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let hex_u32 = match trimmed.to_ascii_lowercase().as_str() {
+        "red" => Some(0x00C5_0F1F),
+        "blue" => Some(0x000F_6CBD),
+        "green" => Some(0x0010_7C10),
+        "orange" => Some(0x00CA_5010),
+        "purple" => Some(0x0076_53A8),
+        "black" => Some(0x0024_2424),
+        "gray" | "grey" => Some(0x006B_7280),
+        "teal" => Some(0x000D_9488),
+        "cyan" => Some(0x0008_91B2),
+        "magenta" => Some(0x00C0_26D3),
+        "brown" => Some(0x0092_400E),
+        "yellow" => Some(0x00CA_8A04),
+        "white" => Some(0x00FF_FFFF),
+        _ => {
+            let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+            if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                u32::from_str_radix(hex, 16).ok()
+            } else if hex.len() == 3 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let mut expanded = String::with_capacity(6);
+                for ch in hex.chars() {
+                    expanded.push(ch);
+                    expanded.push(ch);
+                }
+                u32::from_str_radix(&expanded, 16).ok()
+            } else {
+                None
+            }
+        }
+    }?;
+    Some(rgb(hex_u32).into())
+}
+
+fn render_colored(
+    color: &str,
+    body: &MathNode,
+    style: MathRenderStyle,
+    path: &[PathStep],
+    ctx: &InteractiveCtx<'_>,
+) -> AnyElement {
+    let mut colored_style = style;
+    if let Some(parsed) = resolve_color_hsla(color) {
+        colored_style.ink = parsed;
+    }
+    let body_path = child_path(path, PathStep::ColorBody);
+    render_node(body, colored_style, &body_path, ctx)
+}
+
+fn render_labeled_arrow(
+    arrow: &str,
+    above: &MathNode,
+    below: Option<&MathNode>,
+    style: MathRenderStyle,
+    path: &[PathStep],
+    ctx: &InteractiveCtx<'_>,
+) -> AnyElement {
+    let sub_style = style.scaled(0.66);
+    let above_path = child_path(path, PathStep::ArrowAbove);
+    let below_path = child_path(path, PathStep::ArrowBelow);
+    let ink = style.ink;
+    let stroke_w = (style.base_px * 0.062).clamp(1.2, 2.2);
+    let min_arrow_w = (style.base_px * 1.55).max(28.0);
+    let arrow_h = (style.base_px * 0.56).max(12.0);
+    let is_double = matches!(arrow, "⇒" | "⇐" | "⇔");
+    let has_left = matches!(arrow, "←" | "↔" | "⇐" | "⇔");
+    let has_right = matches!(arrow, "→" | "↔" | "⇒" | "⇔") || (!has_left && !is_double);
+
+    let arrow_track = div()
+        .relative()
+        .w_full()
+        .min_w(px(min_arrow_w))
+        .h(px(arrow_h))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    let x0 = f32::from(bounds.left()) + 2.0;
+                    let x1 = f32::from(bounds.right()) - 2.0;
+                    if x1 <= x0 + 4.0 {
+                        return;
+                    }
+                    let y0 = f32::from(bounds.top());
+                    let y1 = f32::from(bounds.bottom());
+                    let mid_y = (y0 + y1) * 0.5;
+                    let head = ((y1 - y0) * 0.42).clamp(4.0, 8.0);
+                    let mut p = PathBuilder::stroke(px(stroke_w));
+                    if is_double {
+                        let off = (stroke_w * 1.35).clamp(1.7, 3.0);
+                        let sx0 = if has_left { x0 + head * 0.55 } else { x0 };
+                        let sx1 = if has_right { x1 - head * 0.55 } else { x1 };
+                        p.move_to(point(px(sx0), px(mid_y - off)));
+                        p.line_to(point(px(sx1), px(mid_y - off)));
+                        p.move_to(point(px(sx0), px(mid_y + off)));
+                        p.line_to(point(px(sx1), px(mid_y + off)));
+                    } else {
+                        p.move_to(point(px(x0), px(mid_y)));
+                        p.line_to(point(px(x1), px(mid_y)));
+                    }
+                    if has_right {
+                        p.move_to(point(px(x1 - head), px(mid_y - head * 0.65)));
+                        p.line_to(point(px(x1), px(mid_y)));
+                        p.line_to(point(px(x1 - head), px(mid_y + head * 0.65)));
+                    }
+                    if has_left {
+                        p.move_to(point(px(x0 + head), px(mid_y - head * 0.65)));
+                        p.line_to(point(px(x0), px(mid_y)));
+                        p.line_to(point(px(x0 + head), px(mid_y + head * 0.65)));
+                    }
+                    if let Ok(built) = p.build() {
+                        window.paint_path(built, ink);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .mx(px(4.0))
+        .child(
+            div()
+                .px(px(6.0))
+                .mb(px(1.0))
+                .child(render_node(above, sub_style, &above_path, ctx)),
+        )
+        .child(arrow_track);
+
+    if let Some(low) = below {
+        col = col.child(
+            div()
+                .px(px(6.0))
+                .mt(px(1.0))
+                .child(render_node(low, sub_style, &below_path, ctx)),
+        );
+    }
+
+    col.into_any_element()
+}
+
+fn render_bevelled_fraction(
+    numerator: &MathNode,
+    denominator: &MathNode,
+    style: MathRenderStyle,
+    path: &[PathStep],
+    ctx: &InteractiveCtx<'_>,
+) -> AnyElement {
+    let sub_style = style.scaled(0.76);
+    let num_path = child_path(path, PathStep::BevelNum);
+    let den_path = child_path(path, PathStep::BevelDen);
+    let slash_w = (style.base_px * 0.44).max(9.0);
+    let slash_h = (style.base_px * 1.18).max(20.0);
+    let stroke_w = (style.base_px * 0.068).clamp(1.2, 2.4);
+    let ink = style.ink;
+
+    let slash = div()
+        .relative()
+        .w(px(slash_w))
+        .h(px(slash_h))
+        .flex_shrink_0()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    let x0 = f32::from(bounds.left()) + 1.5;
+                    let x1 = f32::from(bounds.right()) - 1.5;
+                    let y0 = f32::from(bounds.top()) + 2.0;
+                    let y1 = f32::from(bounds.bottom()) - 2.0;
+                    let mut p = PathBuilder::stroke(px(stroke_w));
+                    p.move_to(point(px(x0), px(y1)));
+                    p.line_to(point(px(x1), px(y0)));
+                    if let Ok(built) = p.build() {
+                        window.paint_path(built, ink);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .mx(px(2.0))
+        .child(
+            div()
+                .mb(px(style.base_px * 0.28))
+                .mr(px(1.0))
+                .child(render_node(numerator, sub_style, &num_path, ctx)),
+        )
+        .child(slash)
+        .child(
+            div()
+                .mt(px(style.base_px * 0.28))
+                .ml(px(1.0))
+                .child(render_node(denominator, sub_style, &den_path, ctx)),
+        )
+        .into_any_element()
 }
 
 /// Lightweight visual renderer for `\ce{...}` chemistry formulas.
@@ -2415,5 +2696,29 @@ mod tests {
                 index: 1,
             })
         );
+    }
+
+    #[test]
+    fn resolves_named_and_hex_formula_colors() {
+        use super::resolve_color_hsla;
+        use gpui_kit::{Hsla, rgb};
+
+        let expected = [
+            ("black", 0x0024_2424),
+            ("red", 0x00C5_0F1F),
+            ("blue", 0x000F_6CBD),
+            ("green", 0x0010_7C10),
+            ("orange", 0x00CA_5010),
+            ("purple", 0x0076_53A8),
+            ("#C50F1F", 0x00C5_0F1F),
+            ("0f6cbd", 0x000F_6CBD),
+            ("#F00", 0x00FF_0000),
+        ];
+        for (name, hex) in expected {
+            let expected_hsla: Hsla = rgb(hex).into();
+            assert_eq!(resolve_color_hsla(name), Some(expected_hsla));
+        }
+        assert_eq!(resolve_color_hsla(""), None);
+        assert_eq!(resolve_color_hsla("not-a-color"), None);
     }
 }

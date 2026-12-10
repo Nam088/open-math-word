@@ -201,3 +201,32 @@ pub struct SymbolItem {
     pub template: &'static str,
     pub tooltip: &'static str,
 }
+
+/// Persisted user interface and workflow preferences across application restarts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppPreferences {
+    pub locale: String,
+    pub theme_mode: String,
+    pub math_font: MathFontChoice,
+    pub editor_align: String,
+    pub editor_valign: String,
+    pub show_eq_number: bool,
+    pub vertical_rail_visible: bool,
+    pub office_target: OfficeTarget,
+}
+
+impl Default for AppPreferences {
+    fn default() -> Self {
+        Self {
+            locale: "vi".to_string(),
+            theme_mode: "light".to_string(),
+            math_font: MathFontChoice::StixTwo,
+            editor_align: "left".to_string(),
+            editor_valign: "top".to_string(),
+            show_eq_number: true,
+            vertical_rail_visible: true,
+            office_target: OfficeTarget::Word,
+        }
+    }
+}

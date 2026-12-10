@@ -1,6 +1,6 @@
 use openmath_domain::{
-    ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode, OfficeContext, OfficeTarget,
-    OmmlPayload, RenderedPreview, Snippet,
+    AppPreferences, ExportOptions, HistoryEntry, InsertMode, LatexSource, MathNode, OfficeContext,
+    OfficeTarget, OmmlPayload, RenderedPreview, Snippet,
 };
 
 use crate::AppError;
@@ -75,11 +75,21 @@ pub trait HistoryRepositoryPort: Send + Sync {
     fn list_recent(&self, limit: usize) -> Result<Vec<HistoryEntry>, AppError>;
 }
 
-/// Driven port for persisting user-saved equation snippets locally.
+/// Driven port for persisting user-saved equation snippets and application preferences locally.
 pub trait SnippetRepositoryPort: Send + Sync {
     fn list_all(&self) -> Result<Vec<Snippet>, AppError>;
     fn save(&self, snippet: &Snippet) -> Result<(), AppError>;
     fn delete(&self, id: &str) -> Result<(), AppError>;
+
+    /// Loads persisted user preferences, defaulting cleanly when unsupported.
+    fn load_preferences(&self) -> Result<AppPreferences, AppError> {
+        Ok(AppPreferences::default())
+    }
+
+    /// Persists user preferences atomically.
+    fn save_preferences(&self, _prefs: &AppPreferences) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 /// Driven port for copying equation output to the system clipboard.

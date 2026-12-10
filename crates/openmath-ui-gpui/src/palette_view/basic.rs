@@ -13,12 +13,24 @@ const UI_FONT: &str = ".SystemUIFont";
 
 type MsgFn = fn(&'static Messages) -> &'static str;
 
-const BASIC_STRUCTURES: [(MsgFn, MsgFn, &str, &str); 4] = [
+const BASIC_STRUCTURES: [(MsgFn, MsgFn, &str, &str); 6] = [
     (
         |m| m.ribbon.struct_frac.as_str(),
         |m| m.ribbon.struct_frac_tip.as_str(),
         "a/b",
         r"\frac{}{}",
+    ),
+    (
+        |m| m.ribbon.struct_sfrac.as_str(),
+        |m| m.ribbon.struct_sfrac_tip.as_str(),
+        "a⁄b",
+        r"\sfrac{}{}",
+    ),
+    (
+        |m| m.ribbon.struct_binom.as_str(),
+        |m| m.ribbon.struct_binom_tip.as_str(),
+        "C(n,k)",
+        r"\binom{}{}",
     ),
     (
         |m| m.ribbon.struct_scripts.as_str(),
@@ -90,6 +102,26 @@ fn render_structures_group(
         .child(div().w(px(16.0)).h(px(1.2)).bg(design.text))
         .child(dashed_slot(design));
 
+    let sfrac_preview = h_flex()
+        .items_center()
+        .gap(px(1.0))
+        .child(div().mb(px(7.0)).child(dashed_slot_sm(design)))
+        .child(div().text_size(px(18.0)).line_height(px(20.0)).child("/"))
+        .child(div().mt(px(7.0)).child(dashed_slot_sm(design)));
+
+    let binom_preview = h_flex()
+        .items_center()
+        .gap(px(1.5))
+        .child(div().text_size(px(22.0)).line_height(px(22.0)).child("("))
+        .child(
+            v_flex()
+                .items_center()
+                .gap(px(3.0))
+                .child(dashed_slot_sm(design))
+                .child(dashed_slot_sm(design)),
+        )
+        .child(div().text_size(px(22.0)).line_height(px(22.0)).child(")"));
+
     let scripts_preview = h_flex()
         .items_center()
         .child(div().italic().line_height(px(20.0)).child("x"))
@@ -140,28 +172,44 @@ fn render_structures_group(
             insert_cb(on_insert, BASIC_STRUCTURES[0].2, BASIC_STRUCTURES[0].3),
         ))
         .child(large_struct_btn(
-            "basic-struct-scripts",
+            "basic-struct-sfrac",
             (BASIC_STRUCTURES[1].1)(m),
             (BASIC_STRUCTURES[1].0)(m),
-            scripts_preview,
+            sfrac_preview,
             design,
             insert_cb(on_insert, BASIC_STRUCTURES[1].2, BASIC_STRUCTURES[1].3),
         ))
         .child(large_struct_btn(
-            "basic-struct-sqrt",
+            "basic-struct-binom",
             (BASIC_STRUCTURES[2].1)(m),
             (BASIC_STRUCTURES[2].0)(m),
-            sqrt_preview,
+            binom_preview,
             design,
             insert_cb(on_insert, BASIC_STRUCTURES[2].2, BASIC_STRUCTURES[2].3),
         ))
         .child(large_struct_btn(
-            "basic-struct-nthroot",
+            "basic-struct-scripts",
             (BASIC_STRUCTURES[3].1)(m),
             (BASIC_STRUCTURES[3].0)(m),
-            nthroot_preview,
+            scripts_preview,
             design,
             insert_cb(on_insert, BASIC_STRUCTURES[3].2, BASIC_STRUCTURES[3].3),
+        ))
+        .child(large_struct_btn(
+            "basic-struct-sqrt",
+            (BASIC_STRUCTURES[4].1)(m),
+            (BASIC_STRUCTURES[4].0)(m),
+            sqrt_preview,
+            design,
+            insert_cb(on_insert, BASIC_STRUCTURES[4].2, BASIC_STRUCTURES[4].3),
+        ))
+        .child(large_struct_btn(
+            "basic-struct-nthroot",
+            (BASIC_STRUCTURES[5].1)(m),
+            (BASIC_STRUCTURES[5].0)(m),
+            nthroot_preview,
+            design,
+            insert_cb(on_insert, BASIC_STRUCTURES[5].2, BASIC_STRUCTURES[5].3),
         ));
 
     ribbon_group(design, m.ribbon.grp_structures.as_str(), true, content)
@@ -282,15 +330,16 @@ mod tests {
 
     #[test]
     fn basic_tab_matches_spec_button_counts() {
-        assert_eq!(BASIC_STRUCTURES.len(), 4);
+        assert_eq!(BASIC_STRUCTURES.len(), 6);
         assert_eq!(BASIC_OPERATORS.len(), 12);
         assert_eq!(BASIC_FORMATS.len(), 6);
         assert_eq!(
             BASIC_STRUCTURES.len() + BASIC_OPERATORS.len() + BASIC_FORMATS.len(),
-            22
+            24
         );
         for &(_, _, _, template) in &BASIC_STRUCTURES {
             assert!(!template.trim().is_empty());
+            assert!(openmath_domain::LatexSource::parse(template).is_ok());
         }
         for &(_, template, _) in &BASIC_OPERATORS {
             assert!(!template.trim().is_empty());

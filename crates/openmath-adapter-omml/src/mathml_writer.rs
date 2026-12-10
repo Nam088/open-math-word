@@ -52,6 +52,17 @@ fn write_node(w: &mut Writer<Cursor<Vec<u8>>>, node: &MathNode) -> Result<(), Ap
             write_node(w, denominator)?;
             write_end(w, "mfrac")
         }
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => {
+            let mut el = BytesStart::new("mfrac");
+            el.push_attribute(("bevelled", "true"));
+            write_start(w, el)?;
+            write_node(w, numerator)?;
+            write_node(w, denominator)?;
+            write_end(w, "mfrac")
+        }
         MathNode::Radical { index, radicand } => {
             if let Some(deg) = index {
                 write_tag(w, "mroot", |w| {
@@ -96,6 +107,52 @@ fn write_node(w: &mut Writer<Cursor<Vec<u8>>>, node: &MathNode) -> Result<(), Ap
             position,
         } => write_stacked(w, base, annotation, *position),
         MathNode::AlignedArray { alignments, rows } => write_aligned_array(w, alignments, rows),
+        MathNode::Colored { color, body } => write_colored(w, color, body),
+        MathNode::LabeledArrow {
+            arrow,
+            above,
+            below,
+        } => write_labeled_arrow(w, arrow, above, below.as_deref()),
+    }
+}
+
+fn write_colored(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    color: &str,
+    body: &MathNode,
+) -> Result<(), AppError> {
+    let trimmed = color.trim();
+    let css_color = if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!("#{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    let mut el = BytesStart::new("mstyle");
+    if !css_color.is_empty() {
+        el.push_attribute(("mathcolor", css_color.as_str()));
+    }
+    write_start(w, el)?;
+    write_node(w, body)?;
+    write_end(w, "mstyle")
+}
+
+fn write_labeled_arrow(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    arrow: &str,
+    above: &MathNode,
+    below: Option<&MathNode>,
+) -> Result<(), AppError> {
+    if let Some(low) = below {
+        write_tag(w, "munderover", |w| {
+            write_text_tag(w, "mo", arrow)?;
+            write_node(w, low)?;
+            write_node(w, above)
+        })
+    } else {
+        write_tag(w, "mover", |w| {
+            write_text_tag(w, "mo", arrow)?;
+            write_node(w, above)
+        })
     }
 }
 
@@ -209,6 +266,7 @@ fn write_accent(
         "\u{0304}" => "¯",
         "\u{0307}" => "˙",
         "\u{0308}" => "¨",
+        "⌒" => "⌒",
         other => other,
     };
     write_tag(w, "mover", |w| {
@@ -508,6 +566,36 @@ mod tests {
 
         let nth = render("\\sqrt[]{}")?;
         assert!(nth.contains("<mroot><mrow></mrow><mrow></mrow></mroot>"));
+        Ok(())
+    }
+
+    #[test]
+    fn renders_colored_labeled_arrows_and_geometry_constructs() -> Result<(), AppError> {
+        let colored = render("\\textcolor{red}{x + 1}")?;
+        assert!(colored.contains("<mstyle mathcolor=\"red\">"));
+
+        let arrow_both = render("\\xrightarrow[t^\\circ]{\\text{xt}}")?;
+        assert!(arrow_both.contains("<munderover><mo>→</mo>"));
+        assert!(arrow_both.contains("<mtext>xt</mtext>"));
+
+        let arrow_above = render("\\xRightarrow{\\text{def}}")?;
+        assert!(arrow_above.contains("<mover><mo>⇒</mo>"));
+
+        let arc = render("\\overarc{AB}")?;
+        assert!(arc.contains("<mover>"));
+        assert!(arc.contains("<mo>⌒</mo></mover>"));
+
+        let sfrac = render("\\sfrac{a}{b}")?;
+        assert!(sfrac.contains("<mfrac bevelled=\"true\">"));
+
+        let binom = render("\\binom{n}{k}")?;
+        assert!(binom.contains("linethickness=\"0\""));
+
+        let geom = render("\\triangle ABC \\angle D \\perp E \\parallel F")?;
+        assert!(geom.contains("<mo>△</mo>"));
+        assert!(geom.contains("<mo>∠</mo>"));
+        assert!(geom.contains("<mo>⊥</mo>"));
+        assert!(geom.contains("<mo>∥</mo>"));
         Ok(())
     }
 }

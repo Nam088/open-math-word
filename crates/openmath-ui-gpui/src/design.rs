@@ -9,12 +9,10 @@ use gpui_kit::{
     Styled as _, Window, div, point, px, rgb, rgba,
 };
 
-#[cfg(target_os = "windows")]
-pub(crate) const MATH_FONT: &str = "Cambria Math";
-#[cfg(target_os = "macos")]
-pub(crate) const MATH_FONT: &str = "STIX Two Text";
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub(crate) const MATH_FONT: &str = "Times New Roman";
+#[allow(dead_code)]
+pub(crate) const MATH_FONT_STIX_MATH: &str = "STIX Two Math";
+pub(crate) const MATH_FONT_STIX_TEXT: &str = "STIX Two Text";
+pub(crate) const MATH_FONT: &str = MATH_FONT_STIX_TEXT;
 
 pub(crate) const MONO_FONT: &str = "JetBrains Mono";
 

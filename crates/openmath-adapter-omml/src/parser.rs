@@ -366,8 +366,16 @@ impl<'a> Parser<'a> {
 
         match name {
             "frac" | "dfrac" | "tfrac" => self.parse_fraction(true),
+            "sfrac" => self.parse_bevelled_fraction(),
             "binom" => self.parse_binom(),
             "sqrt" => self.parse_radical(),
+            "textcolor" | "color" => self.parse_colored(),
+            "xrightarrow" => self.parse_labeled_arrow("→"),
+            "xleftarrow" => self.parse_labeled_arrow("←"),
+            "xleftrightarrow" => self.parse_labeled_arrow("↔"),
+            "xRightarrow" => self.parse_labeled_arrow("⇒"),
+            "xLeftarrow" => self.parse_labeled_arrow("⇐"),
+            "xLeftrightarrow" => self.parse_labeled_arrow("⇔"),
             "text" | "textrm" | "mbox" | "mathrm" => self.parse_styled_text(TextStyle::Normal),
             "operatorname" => self.parse_operator_name(),
             "textbf" | "mathbf" => self.parse_styled_text(TextStyle::Bold),
@@ -383,7 +391,8 @@ impl<'a> Parser<'a> {
             "substack" => self.parse_substack(cmd_pos),
             "pmod" => self.parse_pmod(),
             "vec" | "overrightarrow" | "overleftarrow" | "hat" | "widehat" | "bar" | "tilde"
-            | "widetilde" | "dot" | "ddot" | "overline" | "underline" => self.parse_accent(name),
+            | "widetilde" | "dot" | "ddot" | "overline" | "underline" | "overarc"
+            | "wideparen" => self.parse_accent(name),
             "left" => self.parse_delimited_group(cmd_pos),
             "begin" => self.parse_environment(cmd_pos),
             "limits" | "nolimits" => Ok(MathNode::Row(Vec::new())),
@@ -400,6 +409,39 @@ impl<'a> Parser<'a> {
             numerator: Box::new(num),
             denominator: Box::new(den),
             show_bar,
+        })
+    }
+
+    fn parse_bevelled_fraction(&mut self) -> Result<MathNode, DomainError> {
+        let num = self.parse_script_arg()?;
+        let den = self.parse_script_arg()?;
+        Ok(MathNode::BevelledFraction {
+            numerator: Box::new(num),
+            denominator: Box::new(den),
+        })
+    }
+
+    fn parse_colored(&mut self) -> Result<MathNode, DomainError> {
+        let color = self.read_raw_brace_text()?.trim().to_string();
+        let body = self.parse_script_arg()?;
+        Ok(MathNode::Colored {
+            color,
+            body: Box::new(body),
+        })
+    }
+
+    fn parse_labeled_arrow(&mut self, arrow: &str) -> Result<MathNode, DomainError> {
+        self.skip_ws();
+        let below = if self.peek_char() == Some('[') {
+            Some(Box::new(self.parse_bracket_group()?))
+        } else {
+            None
+        };
+        let above = self.parse_script_arg()?;
+        Ok(MathNode::LabeledArrow {
+            arrow: arrow.to_string(),
+            above: Box::new(above),
+            below,
         })
     }
 
@@ -539,6 +581,7 @@ impl<'a> Parser<'a> {
             "ddot" => "\u{0308}",
             "overline" => "\u{0305}",
             "underline" => "\u{0332}",
+            "overarc" | "wideparen" => "⌒",
             _ => "\u{0304}",
         };
         Ok(MathNode::Accent {
@@ -751,6 +794,12 @@ fn is_relation_command(cmd: &str) -> bool {
             | "Rightarrow"
             | "Leftarrow"
             | "Leftrightarrow"
+            | "xrightarrow"
+            | "xleftarrow"
+            | "xleftrightarrow"
+            | "xRightarrow"
+            | "xLeftarrow"
+            | "xLeftrightarrow"
             | "iff"
             | "implies"
             | "impliedby"
@@ -1281,6 +1330,106 @@ mod tests {
                 MathNode::Identifier("x".to_string()),
             ])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn parses_colored_labeled_arrows_and_geometry_constructs() -> Result<(), DomainError> {
+        let colored = parse_latex_ast("\\textcolor{red}{x + 1}")?;
+        assert_eq!(
+            colored,
+            MathNode::Colored {
+                color: "red".to_string(),
+                body: Box::new(MathNode::Row(vec![
+                    MathNode::Identifier("x".to_string()),
+                    MathNode::Operator("+".to_string()),
+                    MathNode::Number("1".to_string()),
+                ])),
+            }
+        );
+
+        let color_empty = parse_latex_ast("\\color{blue}{}")?;
+        assert_eq!(
+            color_empty,
+            MathNode::Colored {
+                color: "blue".to_string(),
+                body: Box::new(MathNode::Row(Vec::new())),
+            }
+        );
+
+        let arrow = parse_latex_ast("\\xrightarrow[t^\\circ]{\\text{xt}}")?;
+        assert_eq!(
+            arrow,
+            MathNode::LabeledArrow {
+                arrow: "→".to_string(),
+                above: Box::new(MathNode::Text {
+                    content: "xt".to_string(),
+                    style: TextStyle::Normal,
+                }),
+                below: Some(Box::new(MathNode::Script {
+                    base: Box::new(MathNode::Identifier("t".to_string())),
+                    subscript: None,
+                    superscript: Some(Box::new(MathNode::Operator("∘".to_string()))),
+                })),
+            }
+        );
+
+        let empty_arrow = parse_latex_ast("\\xRightarrow[]{}")?;
+        assert_eq!(
+            empty_arrow,
+            MathNode::LabeledArrow {
+                arrow: "⇒".to_string(),
+                above: Box::new(MathNode::Row(Vec::new())),
+                below: Some(Box::new(MathNode::Row(Vec::new()))),
+            }
+        );
+
+        let arc = parse_latex_ast("\\overarc{AB}")?;
+        assert_eq!(
+            arc,
+            MathNode::Accent {
+                symbol: "⌒".to_string(),
+                base: Box::new(MathNode::Row(vec![
+                    MathNode::Identifier("A".to_string()),
+                    MathNode::Identifier("B".to_string()),
+                ])),
+            }
+        );
+        assert_eq!(parse_latex_ast("\\wideparen{AB}")?, arc);
+
+        let sfrac = parse_latex_ast("\\sfrac{a}{b}")?;
+        assert_eq!(
+            sfrac,
+            MathNode::BevelledFraction {
+                numerator: Box::new(MathNode::Identifier("a".to_string())),
+                denominator: Box::new(MathNode::Identifier("b".to_string())),
+            }
+        );
+
+        let binom = parse_latex_ast("\\binom{n}{k}")?;
+        assert_eq!(
+            binom,
+            MathNode::Delimiter {
+                left: DelimiterKind::ParenOpen,
+                right: DelimiterKind::ParenClose,
+                body: Box::new(MathNode::Fraction {
+                    numerator: Box::new(MathNode::Identifier("n".to_string())),
+                    denominator: Box::new(MathNode::Identifier("k".to_string())),
+                    show_bar: false,
+                }),
+            }
+        );
+
+        for (latex, glyph) in [
+            ("\\triangle", "△"),
+            ("\\angle", "∠"),
+            ("\\perp", "⊥"),
+            ("\\parallel", "∥"),
+            ("\\measuredangle", "∡"),
+            ("\\sphericalangle", "∢"),
+        ] {
+            assert_eq!(parse_latex_ast(latex)?, MathNode::Operator(glyph.to_string()));
+        }
         Ok(())
     }
 }

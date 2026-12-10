@@ -175,7 +175,36 @@ fn omml_children_to_ast(el: &XmlElem) -> MathNode {
         .filter(|c| !c.name.ends_with("Pr"))
         .map(omml_elem_to_ast)
         .collect();
-    collapse(items)
+    collapse(coalesce_adjacent_colored(items))
+}
+
+fn coalesce_adjacent_colored(items: Vec<MathNode>) -> Vec<MathNode> {
+    let mut out: Vec<MathNode> = Vec::with_capacity(items.len());
+    for item in items {
+        if let MathNode::Colored { color, body } = item {
+            let same_as_prev = matches!(
+                out.last(),
+                Some(MathNode::Colored { color: prev_c, .. }) if prev_c == &color
+            );
+            if same_as_prev && let Some(MathNode::Colored { body: prev_body, .. }) = out.last_mut() {
+                let prev = std::mem::replace(prev_body.as_mut(), MathNode::Row(Vec::new()));
+                let mut combined = match prev {
+                    MathNode::Row(v) => v,
+                    other => vec![other],
+                };
+                match *body {
+                    MathNode::Row(v) => combined.extend(v),
+                    other => combined.push(other),
+                }
+                **prev_body = MathNode::Row(combined);
+                continue;
+            }
+            out.push(MathNode::Colored { color, body });
+        } else {
+            out.push(item);
+        }
+    }
+    out
 }
 
 fn omml_elem_to_ast(el: &XmlElem) -> MathNode {
@@ -204,30 +233,64 @@ fn omml_run_to_ast(el: &XmlElem) -> MathNode {
     if text.is_empty() {
         return MathNode::Row(Vec::new());
     }
-    let is_nor = child_by_name(el, "rPr")
-        .and_then(|pr| child_by_name(pr, "nor"))
-        .is_some();
-    if is_nor {
-        return MathNode::Text {
+    let is_nor = el
+        .children
+        .iter()
+        .any(|c| c.name == "rPr" && child_by_name(c, "nor").is_some());
+    let color = el
+        .children
+        .iter()
+        .filter(|c| c.name == "rPr")
+        .find_map(|pr| attr_val(pr, "color", "val"))
+        .map(hex_to_color_name);
+
+    let node = if is_nor {
+        MathNode::Text {
             content: text,
             style: TextStyle::Normal,
-        };
+        }
+    } else if text.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        MathNode::Number(text)
+    } else if text.chars().count() == 1 && !text.chars().all(char::is_alphanumeric) {
+        MathNode::Operator(text)
+    } else {
+        MathNode::Identifier(text)
+    };
+
+    if let Some(color_name) = color {
+        MathNode::Colored {
+            color: color_name,
+            body: Box::new(node),
+        }
+    } else {
+        node
     }
-    if text.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return MathNode::Number(text);
+}
+
+fn hex_to_color_name(hex: &str) -> String {
+    let clean = hex.trim().trim_start_matches('#').to_ascii_uppercase();
+    match clean.as_str() {
+        "C50F1F" => "red".to_string(),
+        "0F6CBD" => "blue".to_string(),
+        "107C10" => "green".to_string(),
+        "CA5010" => "orange".to_string(),
+        "7653A8" => "purple".to_string(),
+        "242424" => "black".to_string(),
+        _ => format!("#{clean}"),
     }
-    if text.chars().count() == 1 && !text.chars().all(char::is_alphanumeric) {
-        return MathNode::Operator(text);
-    }
-    MathNode::Identifier(text)
 }
 
 fn omml_frac_to_ast(el: &XmlElem) -> MathNode {
-    let show_bar = child_by_name(el, "fPr")
-        .and_then(|pr| attr_val(pr, "type", "val"))
-        != Some("noBar");
+    let frac_type = child_by_name(el, "fPr").and_then(|pr| attr_val(pr, "type", "val"));
     let numerator = child_by_name(el, "num").map_or_else(|| MathNode::Row(Vec::new()), omml_elem_to_ast);
     let denominator = child_by_name(el, "den").map_or_else(|| MathNode::Row(Vec::new()), omml_elem_to_ast);
+    if frac_type == Some("skw") {
+        return MathNode::BevelledFraction {
+            numerator: Box::new(numerator),
+            denominator: Box::new(denominator),
+        };
+    }
+    let show_bar = frac_type != Some("noBar");
     MathNode::Fraction {
         numerator: Box::new(numerator),
         denominator: Box::new(denominator),
@@ -405,6 +468,39 @@ fn omml_lim_to_ast(el: &XmlElem) -> MathNode {
         };
     }
 
+    if !is_lower
+        && matches!(
+            &base,
+            MathNode::LabeledArrow { above, below: Some(_), .. }
+                if matches!(above.as_ref(), MathNode::Row(v) if v.is_empty())
+        )
+        && let MathNode::LabeledArrow { arrow, below, .. } = base
+    {
+        return MathNode::LabeledArrow {
+            arrow,
+            above: Box::new(lim),
+            below,
+        };
+    }
+
+    if let MathNode::Operator(ref arrow) = base
+        && matches!(arrow.as_str(), "→" | "←" | "↔" | "⇒" | "⇐" | "⇔")
+    {
+        return if is_lower {
+            MathNode::LabeledArrow {
+                arrow: arrow.clone(),
+                above: Box::new(MathNode::Row(Vec::new())),
+                below: Some(Box::new(lim)),
+            }
+        } else {
+            MathNode::LabeledArrow {
+                arrow: arrow.clone(),
+                above: Box::new(lim),
+                below: None,
+            }
+        };
+    }
+
     MathNode::Stacked {
         base: Box::new(base),
         annotation: Box::new(lim),
@@ -458,13 +554,32 @@ fn mathml_elem_to_ast(el: &XmlElem) -> MathNode {
             style: TextStyle::Normal,
         },
         "mfrac" => {
+            let bevelled = el.attrs.get("bevelled").map(String::as_str) == Some("true");
             let show_bar = el.attrs.get("linethickness").map(String::as_str) != Some("0");
             let num = el.children.first().map_or_else(|| MathNode::Row(Vec::new()), mathml_elem_to_ast);
             let den = el.children.get(1).map_or_else(|| MathNode::Row(Vec::new()), mathml_elem_to_ast);
-            MathNode::Fraction {
-                numerator: Box::new(num),
-                denominator: Box::new(den),
-                show_bar,
+            if bevelled {
+                MathNode::BevelledFraction {
+                    numerator: Box::new(num),
+                    denominator: Box::new(den),
+                }
+            } else {
+                MathNode::Fraction {
+                    numerator: Box::new(num),
+                    denominator: Box::new(den),
+                    show_bar,
+                }
+            }
+        }
+        "mstyle" => {
+            let body = collapse(el.children.iter().map(mathml_elem_to_ast).collect());
+            if let Some(color) = el.attrs.get("mathcolor").filter(|c| !c.trim().is_empty()) {
+                MathNode::Colored {
+                    color: color.trim().to_string(),
+                    body: Box::new(body),
+                }
+            } else {
+                body
             }
         }
         "msqrt" => MathNode::Radical {
@@ -536,8 +651,17 @@ fn mathml_under_over_to_ast(el: &XmlElem) -> MathNode {
     let base = el.children.first().map_or_else(|| MathNode::Row(Vec::new()), mathml_elem_to_ast);
     let second = el.children.get(1).map_or_else(|| MathNode::Row(Vec::new()), mathml_elem_to_ast);
     if el.name == "mover" {
+        if let MathNode::Operator(ref arrow) = base
+            && matches!(arrow.as_str(), "→" | "←" | "↔" | "⇒" | "⇐" | "⇔")
+        {
+            return MathNode::LabeledArrow {
+                arrow: arrow.clone(),
+                above: Box::new(second),
+                below: None,
+            };
+        }
         if let MathNode::Operator(ref op) = second
-            && matches!(op.as_str(), "→" | "^" | "~" | "‾" | "¯" | "˙" | "¨")
+            && matches!(op.as_str(), "→" | "^" | "~" | "‾" | "¯" | "˙" | "¨" | "⌒")
         {
             let sym = match op.as_str() {
                 "→" => "\u{20D7}",
@@ -546,6 +670,7 @@ fn mathml_under_over_to_ast(el: &XmlElem) -> MathNode {
                 "‾" => "\u{0305}",
                 "˙" => "\u{0307}",
                 "¨" => "\u{0308}",
+                "⌒" => "⌒",
                 _ => "\u{0304}",
             };
             return MathNode::Accent {
@@ -569,6 +694,15 @@ fn mathml_under_over_to_ast(el: &XmlElem) -> MathNode {
     }
 
     let third = el.children.get(2).map(mathml_elem_to_ast).map(Box::new);
+    if let MathNode::Operator(ref arrow) = base
+        && matches!(arrow.as_str(), "→" | "←" | "↔" | "⇒" | "⇐" | "⇔")
+    {
+        return MathNode::LabeledArrow {
+            arrow: arrow.clone(),
+            above: third.unwrap_or_else(|| Box::new(MathNode::Row(Vec::new()))),
+            below: Some(Box::new(second)),
+        };
+    }
     MathNode::Script {
         base: Box::new(base),
         subscript: Some(Box::new(second)),
@@ -633,6 +767,26 @@ mod tests {
         let mathml = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>x</mi><msqrt><mrow><msup><mi>y</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></mrow></msqrt></mfrac></math>"#;
         let latex = omml_or_mathml_to_latex(mathml)?;
         assert!(latex.contains("\\frac{x}{\\sqrt{y^{2} + 1}}") || latex.contains("\\frac{x}{\\sqrt{"));
+        Ok(())
+    }
+
+    #[test]
+    fn round_trips_colored_labeled_arrows_sfrac_and_overarc_through_omml_and_mathml()
+    -> Result<(), AppError> {
+        let codec = QuickXmlOmmlCodec::new();
+        for (src, expected_snippet) in [
+            ("\\textcolor{red}{x + 1}", "\\textcolor{red}{x + 1}"),
+            ("\\xrightarrow[t]{\\text{xt}}", "\\xrightarrow[t]{\\text{xt}}"),
+            ("\\overarc{AB}", "\\overarc{AB}"),
+            ("\\sfrac{a}{b}", "\\sfrac{a}{b}"),
+        ] {
+            let parsed = LatexSource::parse(src)?;
+            let payload = codec.latex_to_omml(&parsed, InsertMode::Inline, 12.0)?;
+            let from_omml = omml_or_mathml_to_latex(&payload.omath_fragment)?;
+            assert_eq!(from_omml, expected_snippet, "OMML reverse mismatch for {src}");
+            let from_mathml = omml_or_mathml_to_latex(&payload.mathml)?;
+            assert_eq!(from_mathml, expected_snippet, "MathML reverse mismatch for {src}");
+        }
         Ok(())
     }
 }

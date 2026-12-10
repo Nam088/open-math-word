@@ -68,6 +68,14 @@ fn format_unicode(node: &MathNode) -> String {
                 format!("C({n}, {d})")
             }
         }
+        MathNode::BevelledFraction {
+            numerator,
+            denominator,
+        } => {
+            let n = format_unicode(numerator);
+            let d = format_unicode(denominator);
+            format!("{n}/{d}")
+        }
         MathNode::Radical { index, radicand } => {
             let r = format_unicode(radicand);
             match index {
@@ -135,6 +143,21 @@ fn format_unicode(node: &MathNode) -> String {
             .map(|r| r.iter().map(format_unicode).collect::<Vec<_>>().join("  "))
             .collect::<Vec<_>>()
             .join(" ; "),
+        MathNode::Colored { body, .. } => format_unicode(body),
+        MathNode::LabeledArrow {
+            arrow,
+            above,
+            below,
+        } => {
+            let a = format_unicode(above);
+            let b = below.as_deref().map(format_unicode).unwrap_or_default();
+            match (a.is_empty(), b.is_empty()) {
+                (true, true) => arrow.clone(),
+                (false, true) => format!("{arrow}^({a})"),
+                (true, false) => format!("{arrow}_({b})"),
+                (false, false) => format!("{arrow}^({a})_({b})"),
+            }
+        }
     }
 }
 
@@ -192,6 +215,9 @@ fn format_matrix_unicode(kind: MatrixKind, rows: &[Vec<MathNode>]) -> String {
 
 fn format_accent_unicode(symbol: &str, base: &MathNode) -> String {
     let text = format_unicode(base);
+    if symbol == "⌒" {
+        return format!("⌒{text}");
+    }
     if matches!(symbol, "\u{0332}" | "\u{0305}") {
         let mut out = String::with_capacity(text.len() * 2);
         for ch in text.chars() {
@@ -230,7 +256,11 @@ fn needs_space_between(prev: &MathNode, next: &MathNode, current_out: &str) -> b
         return false;
     }
 
-    if is_spaced_operator(prev) || is_spaced_operator(next) {
+    if is_spaced_operator(prev)
+        || is_spaced_operator(next)
+        || matches!(prev, MathNode::LabeledArrow { .. })
+        || matches!(next, MathNode::LabeledArrow { .. })
+    {
         return true;
     }
 

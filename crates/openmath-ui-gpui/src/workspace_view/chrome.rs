@@ -105,6 +105,7 @@ impl EquationWorkspace {
                         if target != this.office_target {
                             this.office_target = target;
                             this.office_probe = OfficeProbeState::Unknown;
+                            this.persist_preferences(cx);
                             this.refresh_office_status(cx);
                             cx.notify();
                         }
@@ -168,6 +169,7 @@ impl EquationWorkspace {
                     {
                         this.status_message = next_m.status.ready.as_str().into();
                     }
+                    this.persist_preferences(cx);
                     window.refresh();
                     cx.notify();
                 })),

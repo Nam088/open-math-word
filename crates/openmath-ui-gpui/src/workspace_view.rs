@@ -14,20 +14,20 @@ use gpui_kit::component::input::{EditorState, InputEvent, InputState};
 use gpui_kit::component::{h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, px,
 };
 use openmath_app::{AppError, AppServices};
 use openmath_domain::{
-    CopyFormat, DelimiterKind, DomainError, ExportOptions, HistoryEntry, InsertMode,
-    MathFontChoice, MathNode, OfficeContext, OfficeTarget, Snippet, SymbolCategory,
+    AppPreferences, CopyFormat, DelimiterKind, DomainError, ExportOptions, HistoryEntry,
+    InsertMode, MathFontChoice, MathNode, OfficeContext, OfficeTarget, Snippet, SymbolCategory,
 };
 
 use crate::design::{Design, ThemeMode};
 use crate::graph_eval::{GraphState, export_graph_svg};
 use crate::graph_view::render_graph_view;
-use crate::i18n::{Locale, Messages, current_locale, fmt as tr_fmt, tr, tr_for};
+use crate::i18n::{Locale, Messages, current_locale, fmt as tr_fmt, set_locale, tr, tr_for};
 use crate::latex_assist::{apply_template_to_text, wrap_selection};
 use crate::latex_editor::{
     CommandSuggestion, LatexHighlighter, apply_command_completion, extract_command_prefix,
@@ -170,6 +170,7 @@ pub(crate) struct EquationWorkspace {
     pub(crate) shortcuts_search_input: Entity<InputState>,
     pub(crate) ocr_latex_input: Entity<InputState>,
     pub(crate) a11y_alt_input: Entity<InputState>,
+    pub(crate) batch_path_input: Entity<InputState>,
     pub(crate) visual_focus: FocusHandle,
     pub(crate) visual_cursor: VisualCursor,
     pub(crate) visual_anchor: Option<VisualCursor>,
@@ -286,13 +287,31 @@ impl EquationWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let prefs = services.load_preferences().unwrap_or_default();
+        let restored_locale = Locale::from_code(&prefs.locale).unwrap_or(Locale::Vi);
+        set_locale(restored_locale, cx);
         let applied_locale = current_locale(cx);
         let m = tr_for(applied_locale);
+        let theme_mode = match prefs.theme_mode.trim().to_ascii_lowercase().as_str() {
+            "dark" => ThemeMode::Dark,
+            "hc" | "high_contrast" | "highcontrast" => ThemeMode::HighContrast,
+            _ => ThemeMode::Light,
+        };
+        Design::apply_mode(theme_mode, Some(window), cx);
+        let editor_align = match prefs.editor_align.trim().to_ascii_lowercase().as_str() {
+            "center" => EditorAlign::Center,
+            "right" => EditorAlign::Right,
+            _ => EditorAlign::Left,
+        };
+        let editor_valign = match prefs.editor_valign.trim().to_ascii_lowercase().as_str() {
+            "middle" => EditorVAlign::Middle,
+            "bottom" => EditorVAlign::Bottom,
+            _ => EditorVAlign::Top,
+        };
         let editor = build_latex_editor(m.editor.placeholder.as_str(), window, cx);
         let graph_state = GraphState::default();
         let variation_table_state = VariationTableState::default();
         let ocr_state = OcrState::default();
-        let theme_mode = Design::current_mode(cx);
 
         let symbol_search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(m.ribbon.search_placeholder.as_str())
@@ -345,6 +364,9 @@ impl EquationWorkspace {
         );
         let a11y_alt_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(m.tools.a11y_alt_placeholder.as_str())
+        });
+        let batch_path_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(m.tools.convert_path_placeholder.as_str())
         });
 
         let editor_sub = cx.subscribe_in(&editor, window, |this, _, event, _, cx| match event {
@@ -480,6 +502,16 @@ impl EquationWorkspace {
                     cx.notify();
                 }
             });
+        let batch_path_sub =
+            cx.subscribe_in(&batch_path_input, window, |this, _, event, _, cx| match event {
+                InputEvent::PressEnter { .. } => this.scan_batch_docx_from_input(cx),
+                InputEvent::Change
+                    if this.batch_convert_state.error_message.take().is_some() =>
+                {
+                    cx.notify();
+                }
+                _ => {}
+            });
 
         let _ = services.seed_starter_snippets_if_empty();
         let recent_history = services
@@ -509,6 +541,7 @@ impl EquationWorkspace {
             shortcuts_search_input,
             ocr_latex_input,
             a11y_alt_input,
+            batch_path_input,
             visual_focus,
             visual_cursor: VisualCursor::default(),
             visual_anchor: None,
@@ -529,18 +562,18 @@ impl EquationWorkspace {
             right_pane: RightPaneMode::Snippets,
             active_dialog: ActiveDialog::None,
             narrow_latex_expanded: false,
-            office_target: OfficeTarget::Word,
+            office_target: prefs.office_target,
             office_probe: OfficeProbeState::Unknown,
             insert_mode: InsertMode::Display,
             copy_format: CopyFormat::Omml,
             export_format: ExportFormat::Svg,
-            math_font: MathFontChoice::CambriaMath,
+            math_font: prefs.math_font,
             preview_tab: PreviewTab::Visual,
             preview_zoom_percent: DEFAULT_ZOOM,
-            editor_align: EditorAlign::default(),
-            editor_valign: EditorVAlign::default(),
-            show_eq_number: false,
-            vertical_rail_visible: true,
+            editor_align,
+            editor_valign,
+            show_eq_number: prefs.show_eq_number,
+            vertical_rail_visible: prefs.vertical_rail_visible,
             preview_ast: None,
             requested_latex: None,
             preview_pending: false,
@@ -591,6 +624,7 @@ impl EquationWorkspace {
                 shortcuts_search_sub,
                 ocr_latex_sub,
                 a11y_alt_sub,
+                batch_path_sub,
             ],
         };
         workspace.refresh_preview(cx);
@@ -602,6 +636,39 @@ impl EquationWorkspace {
         self.editor.read(cx).value().to_string()
     }
 
+    pub(crate) fn current_preferences(&self, cx: &App) -> AppPreferences {
+        AppPreferences {
+            locale: current_locale(cx).code().to_string(),
+            theme_mode: match self.theme_mode {
+                ThemeMode::Light => "light",
+                ThemeMode::Dark => "dark",
+                ThemeMode::HighContrast => "hc",
+            }
+            .to_string(),
+            math_font: self.math_font,
+            editor_align: match self.editor_align {
+                EditorAlign::Left => "left",
+                EditorAlign::Center => "center",
+                EditorAlign::Right => "right",
+            }
+            .to_string(),
+            editor_valign: match self.editor_valign {
+                EditorVAlign::Top => "top",
+                EditorVAlign::Middle => "middle",
+                EditorVAlign::Bottom => "bottom",
+            }
+            .to_string(),
+            show_eq_number: self.show_eq_number,
+            vertical_rail_visible: self.vertical_rail_visible,
+            office_target: self.office_target,
+        }
+    }
+
+    pub(crate) fn persist_preferences(&self, cx: &App) {
+        let prefs = self.current_preferences(cx);
+        let _ = self.services.save_preferences(&prefs);
+    }
+
     pub(crate) fn set_theme_mode(
         &mut self,
         mode: ThemeMode,
@@ -611,6 +678,7 @@ impl EquationWorkspace {
         self.theme_mode = mode;
         Design::apply_mode(mode, Some(window), cx);
         self.editor.update(cx, configure_latex_highlighter);
+        self.persist_preferences(cx);
         cx.notify();
     }
 
@@ -678,6 +746,10 @@ impl EquationWorkspace {
         self.a11y_alt_input.update(cx, |state, cx| {
             state.set_placeholder(m.tools.a11y_alt_placeholder.as_str(), window, cx);
         });
+        self.batch_path_input.update(cx, |state, cx| {
+            state.set_placeholder(m.tools.convert_path_placeholder.as_str(), window, cx);
+        });
+        self.persist_preferences(cx);
     }
 
     pub(crate) fn select_preview_tab(
@@ -1632,6 +1704,15 @@ impl EquationWorkspace {
     pub(crate) fn set_editor_valign(&mut self, valign: EditorVAlign, cx: &mut Context<Self>) {
         if self.editor_valign != valign {
             self.editor_valign = valign;
+            self.persist_preferences(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_math_font(&mut self, font: MathFontChoice, cx: &mut Context<Self>) {
+        if self.math_font != font {
+            self.math_font = font;
+            self.persist_preferences(cx);
             cx.notify();
         }
     }
@@ -1735,8 +1816,7 @@ impl EquationWorkspace {
                             &PreviewHandlers {
                                 select_tab: Self::select_preview_tab,
                                 select_font: |this: &mut Self, font, _, cx| {
-                                    this.math_font = font;
-                                    cx.notify();
+                                    this.set_math_font(font, cx);
                                 },
                                 zoom_delta: Self::adjust_zoom,
                                 zoom_reset: Self::reset_zoom,
@@ -1750,6 +1830,7 @@ impl EquationWorkspace {
                                     this.set_editor_valign(valign, cx);
                                 },
                                 apply_text_style: Self::apply_visual_text_style,
+                                apply_color: Self::apply_visual_color,
                                 insert_new_line: Self::insert_new_equation_line,
                                 toggle_eq_number: |this: &mut Self, _, cx| {
                                     this.toggle_eq_number(cx);

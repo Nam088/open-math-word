@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -15,16 +16,20 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, ClipboardItem, Context, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled as _, Window, div, px, relative, rgba, transparent_black,
+    Anchor, AnyElement, AppContext as _, ClipboardItem, Context, ElementId, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, div, px, relative,
+    rgba, transparent_black,
+};
+use openmath_adapter_omml::docx_converter::{
+    ConvertedItemStatus, DocxConvertOptions, LegacyEquationKind, convert_docx, scan_docx,
 };
 
-use crate::design::{Design, MATH_FONT};
+use crate::design::{Design, MATH_FONT, MONO_FONT};
 use crate::i18n::{Messages, fmt, tr};
 use crate::palette_view::ensure_preset_preview_cache;
 use crate::text_util::truncate_chars;
-use crate::workspace_view::{EquationWorkspace, StatusLevel, target_label};
+use crate::workspace_view::{EquationWorkspace, StatusLevel};
 
 const PLAYBACK_SPEEDS: [(&str, f32); 4] = [
     ("0,75×", 0.75),
@@ -111,11 +116,11 @@ impl RightPaneMode {
     }
 }
 
-/// Per-item conversion outcome in the Batch Convert pane (Artboard 25).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Per-item conversion outcome in the Batch Convert pane.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum BatchItemStatus {
-    Done,
-    NeedsReview,
+    Converted { latex: String },
+    NeedsReview { reason: String },
     #[default]
     Pending,
 }
@@ -123,48 +128,63 @@ pub(crate) enum BatchItemStatus {
 /// Single legacy equation conversion row in Batch Convert.
 #[derive(Debug, Clone)]
 pub(crate) struct BatchConvertItem {
-    pub(crate) page: usize,
-    pub(crate) question: usize,
+    pub(crate) index: usize,
+    pub(crate) location_hint: String,
+    pub(crate) kind: LegacyEquationKind,
     pub(crate) status: BatchItemStatus,
 }
 
 impl BatchConvertItem {
+    fn kind_label<'a>(&self, m: &'a Messages) -> &'a str {
+        match self.kind {
+            LegacyEquationKind::MathType => m.tools.convert_kind_mathtype.as_str(),
+            LegacyEquationKind::Equation3 => m.tools.convert_kind_eq3.as_str(),
+            LegacyEquationKind::FormulaImage => m.tools.convert_kind_image.as_str(),
+        }
+    }
+
     fn format_location(&self, m: &'static Messages) -> String {
-        let page_str = fmt(&m.tools.numbers_page_fmt, &[("page", &self.page.to_string())]);
-        format!("{page_str}, #{}", self.question)
+        let kind = self.kind_label(m);
+        if self.location_hint.trim().is_empty() {
+            format!("#{} ({kind})", self.index + 1)
+        } else {
+            format!("{} ({kind})", self.location_hint)
+        }
     }
 }
 
-/// Execution state for Batch Convert (Artboard 25 + Artboard 31 State F).
+/// Execution state for Batch Convert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum BatchConvertRunStatus {
-    Idle,
     #[default]
-    Running,
-    Paused,
+    Idle,
+    Scanning,
+    Converting,
+    Done,
     Empty,
 }
 
-/// Shared state for the Batch Convert right pane (Artboard 25).
+/// Shared state for the Batch Convert right pane.
 #[derive(Debug, Clone)]
 pub(crate) struct BatchConvertState {
+    pub(crate) source_path: Option<PathBuf>,
+    pub(crate) output_path: Option<PathBuf>,
     pub(crate) document_name: String,
     pub(crate) mathtype_count: usize,
     pub(crate) equation3_count: usize,
     pub(crate) image_count: usize,
     pub(crate) converted_count: usize,
+    pub(crate) review_count: usize,
     pub(crate) vni_to_unicode: bool,
     pub(crate) keep_originals: bool,
-    pub(crate) ocr_images: bool,
     pub(crate) run_status: BatchConvertRunStatus,
+    pub(crate) error_message: Option<String>,
     pub(crate) items: Vec<BatchConvertItem>,
 }
 
 impl BatchConvertState {
-    pub(crate) fn total_count(&self) -> usize {
-        self.mathtype_count
-            + self.equation3_count
-            + if self.ocr_images { self.image_count } else { 0 }
+    pub(crate) const fn total_count(&self) -> usize {
+        self.mathtype_count + self.equation3_count + self.image_count
     }
 
     fn is_empty_state(&self) -> bool {
@@ -172,103 +192,296 @@ impl BatchConvertState {
     }
 
     fn is_complete(&self) -> bool {
-        let total = self.total_count();
-        total > 0 && self.converted_count >= total
+        self.run_status == BatchConvertRunStatus::Done
     }
 
-    fn clear_to_empty(&mut self) {
-        self.mathtype_count = 0;
-        self.equation3_count = 0;
-        self.image_count = 0;
-        self.converted_count = 0;
-        self.run_status = BatchConvertRunStatus::Empty;
-        self.items.clear();
-    }
-
-    fn rescan_sample_document(&mut self) {
-        let doc = self.document_name.clone();
-        let vni = self.vni_to_unicode;
-        let keep = self.keep_originals;
-        let ocr = self.ocr_images;
-        *self = Self::default();
-        self.document_name = doc;
-        self.vni_to_unicode = vni;
-        self.keep_originals = keep;
-        self.ocr_images = ocr;
-    }
-
-    fn advance_step(&mut self) {
-        let total = self.total_count();
-        if total == 0 {
-            self.run_status = BatchConvertRunStatus::Empty;
-            return;
-        }
-        if self.converted_count >= total {
-            self.converted_count = 0;
-            for (idx, item) in self.items.iter_mut().enumerate() {
-                item.status = if idx == 0 {
-                    BatchItemStatus::Done
-                } else {
-                    BatchItemStatus::Pending
-                };
-            }
-        }
-        self.converted_count = (self.converted_count + 13).min(total);
-        if self.converted_count >= total {
-            self.run_status = BatchConvertRunStatus::Idle;
-            for item in &mut self.items {
-                if item.status == BatchItemStatus::Pending {
-                    item.status = BatchItemStatus::Done;
-                }
-            }
-        } else {
-            self.run_status = BatchConvertRunStatus::Running;
-            if let Some(pending) = self
-                .items
-                .iter_mut()
-                .find(|item| item.status == BatchItemStatus::Pending)
-            {
-                pending.status = BatchItemStatus::Done;
-            }
-        }
+    fn is_busy(&self) -> bool {
+        matches!(
+            self.run_status,
+            BatchConvertRunStatus::Scanning | BatchConvertRunStatus::Converting
+        )
     }
 }
 
 impl Default for BatchConvertState {
     fn default() -> Self {
         Self {
-            document_name: "De thi HK1 Toan 12.docx".to_owned(),
-            mathtype_count: 28,
-            equation3_count: 9,
-            image_count: 3,
-            converted_count: 14,
+            source_path: None,
+            output_path: None,
+            document_name: String::new(),
+            mathtype_count: 0,
+            equation3_count: 0,
+            image_count: 0,
+            converted_count: 0,
+            review_count: 0,
             vni_to_unicode: true,
             keep_originals: false,
-            ocr_images: true,
-            run_status: BatchConvertRunStatus::Running,
-            items: vec![
-                BatchConvertItem {
-                    page: 1,
-                    question: 3,
-                    status: BatchItemStatus::Done,
-                },
-                BatchConvertItem {
-                    page: 2,
-                    question: 5,
-                    status: BatchItemStatus::Done,
-                },
-                BatchConvertItem {
-                    page: 2,
-                    question: 7,
-                    status: BatchItemStatus::NeedsReview,
-                },
-                BatchConvertItem {
-                    page: 3,
-                    question: 9,
-                    status: BatchItemStatus::Pending,
-                },
-            ],
+            run_status: BatchConvertRunStatus::Idle,
+            error_message: None,
+            items: Vec::new(),
         }
+    }
+}
+
+pub(crate) fn output_docx_path(input: &Path) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("converted");
+    let file_name = format!("{stem}_omml.docx");
+    match input.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
+        _ => PathBuf::from(file_name),
+    }
+}
+
+fn is_docx_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
+}
+
+impl EquationWorkspace {
+    pub(crate) fn pick_batch_docx(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.batch_convert_state.is_busy() {
+            return;
+        }
+        let prompt = tr(cx).tools.convert_picker_prompt.as_str();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = this.update(cx, |view, cx| {
+                    let display_path = path.display().to_string();
+                    view.batch_path_input.update(cx, |input, cx| {
+                        input.set_value(display_path, window, cx);
+                    });
+                    view.scan_batch_docx_path(path, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn scan_batch_docx_from_input(&mut self, cx: &mut Context<Self>) {
+        let raw = self.batch_path_input.read(cx).value().trim().to_owned();
+        if raw.is_empty() {
+            let msg = tr(cx).tools.convert_empty_no_file_title.clone();
+            self.batch_convert_state.error_message = Some(msg.clone());
+            self.set_status(StatusLevel::Error, msg, cx);
+            return;
+        }
+        self.scan_batch_docx_path(PathBuf::from(raw), cx);
+    }
+
+    pub(crate) fn scan_batch_docx_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.batch_convert_state.is_busy() {
+            return;
+        }
+        let m = tr(cx);
+        if !is_docx_path(&path) {
+            let msg = m.tools.convert_err_invalid_ext.clone();
+            self.batch_convert_state.error_message = Some(msg.clone());
+            self.set_status(StatusLevel::Error, msg, cx);
+            return;
+        }
+        if !path.is_file() {
+            let path_str = path.display().to_string();
+            let msg = fmt(&m.tools.convert_err_not_found_fmt, &[("path", &path_str)]);
+            self.batch_convert_state.error_message = Some(msg.clone());
+            self.set_status(StatusLevel::Error, msg, cx);
+            return;
+        }
+
+        self.batch_convert_state.source_path = Some(path.clone());
+        self.batch_convert_state.output_path = None;
+        self.batch_convert_state.document_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        self.batch_convert_state.error_message = None;
+        self.batch_convert_state.run_status = BatchConvertRunStatus::Scanning;
+        self.set_status(StatusLevel::Busy, m.tools.convert_scanning.as_str(), cx);
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { scan_docx(&path) })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                let m = tr(cx);
+                match outcome {
+                    Ok(report) => {
+                        view.batch_convert_state.source_path = Some(report.source_path.clone());
+                        view.batch_convert_state.output_path = None;
+                        view.batch_convert_state.document_name = report
+                            .source_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        view.batch_convert_state.mathtype_count = report.mathtype_count;
+                        view.batch_convert_state.equation3_count = report.equation3_count;
+                        view.batch_convert_state.image_count = report.image_count;
+                        view.batch_convert_state.converted_count = 0;
+                        view.batch_convert_state.review_count = 0;
+                        view.batch_convert_state.error_message = None;
+                        view.batch_convert_state.items = report
+                            .items
+                            .into_iter()
+                            .map(|item| BatchConvertItem {
+                                index: item.index,
+                                location_hint: item.location_hint,
+                                kind: item.kind,
+                                status: BatchItemStatus::Pending,
+                            })
+                            .collect();
+                        let total = view.batch_convert_state.total_count();
+                        view.batch_convert_state.run_status = if total == 0 {
+                            BatchConvertRunStatus::Empty
+                        } else {
+                            BatchConvertRunStatus::Idle
+                        };
+                        if total == 0 {
+                            view.set_status(
+                                StatusLevel::Ready,
+                                m.tools.convert_status_rescan_empty.as_str(),
+                                cx,
+                            );
+                        } else {
+                            let total_str = total.to_string();
+                            view.set_status(
+                                StatusLevel::Ready,
+                                fmt(
+                                    &m.tools.convert_status_rescan_found_fmt,
+                                    &[("total", &total_str)],
+                                ),
+                                cx,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        view.batch_convert_state.run_status = BatchConvertRunStatus::Idle;
+                        view.batch_convert_state.error_message = Some(err.clone());
+                        view.set_status(StatusLevel::Error, err, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn run_batch_convert_docx(&mut self, cx: &mut Context<Self>) {
+        if self.batch_convert_state.is_busy() {
+            return;
+        }
+        let m = tr(cx);
+        let candidate = self.batch_convert_state.source_path.clone().or_else(|| {
+            let raw = self.batch_path_input.read(cx).value().trim().to_owned();
+            (!raw.is_empty()).then(|| PathBuf::from(raw))
+        });
+        let Some(input_path) = candidate else {
+            let msg = m.tools.convert_empty_no_file_title.clone();
+            self.batch_convert_state.error_message = Some(msg.clone());
+            self.set_status(StatusLevel::Error, msg, cx);
+            return;
+        };
+        if !is_docx_path(&input_path) {
+            let msg = m.tools.convert_err_invalid_ext.clone();
+            self.batch_convert_state.error_message = Some(msg.clone());
+            self.set_status(StatusLevel::Error, msg, cx);
+            return;
+        }
+        if !input_path.is_file() {
+            let path_str = input_path.display().to_string();
+            let msg = fmt(&m.tools.convert_err_not_found_fmt, &[("path", &path_str)]);
+            self.batch_convert_state.error_message = Some(msg.clone());
+            self.set_status(StatusLevel::Error, msg, cx);
+            return;
+        }
+
+        let out_path = output_docx_path(&input_path);
+        let options = DocxConvertOptions {
+            convert_vni: self.batch_convert_state.vni_to_unicode,
+            keep_originals: self.batch_convert_state.keep_originals,
+        };
+
+        self.batch_convert_state.error_message = None;
+        self.batch_convert_state.run_status = BatchConvertRunStatus::Converting;
+        self.set_status(StatusLevel::Busy, m.tools.convert_converting.as_str(), cx);
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { convert_docx(&input_path, &out_path, &options) })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                let m = tr(cx);
+                match outcome {
+                    Ok(report) => {
+                        view.batch_convert_state.source_path = Some(report.source_path.clone());
+                        view.batch_convert_state.output_path = Some(report.output_path.clone());
+                        view.batch_convert_state.converted_count = report.converted_count;
+                        view.batch_convert_state.review_count = report.review_count;
+                        view.batch_convert_state.error_message = None;
+                        view.batch_convert_state.items = report
+                            .results
+                            .into_iter()
+                            .map(|res| BatchConvertItem {
+                                index: res.index,
+                                location_hint: res.location_hint,
+                                kind: res.kind,
+                                status: match res.status {
+                                    ConvertedItemStatus::Converted { latex } => {
+                                        BatchItemStatus::Converted { latex }
+                                    }
+                                    ConvertedItemStatus::NeedsReview { reason } => {
+                                        BatchItemStatus::NeedsReview { reason }
+                                    }
+                                },
+                            })
+                            .collect();
+                        view.batch_convert_state.run_status =
+                            if view.batch_convert_state.items.is_empty() {
+                                BatchConvertRunStatus::Empty
+                            } else {
+                                BatchConvertRunStatus::Done
+                            };
+                        let conv_str = report.converted_count.to_string();
+                        let rev_str = report.review_count.to_string();
+                        view.set_status(
+                            StatusLevel::Ready,
+                            fmt(
+                                &m.tools.convert_summary_fmt,
+                                &[("converted", &conv_str), ("review", &rev_str)],
+                            ),
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        view.batch_convert_state.run_status = BatchConvertRunStatus::Idle;
+                        view.batch_convert_state.error_message = Some(err.clone());
+                        view.set_status(StatusLevel::Error, err, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -542,19 +755,60 @@ fn render_batch_convert_body(
 ) -> AnyElement {
     let m = tr(cx);
     let state = &workspace.batch_convert_state;
-    let doc_name = state.document_name.clone();
+    let has_source = state.source_path.is_some();
+    let doc_name = if state.document_name.is_empty() {
+        m.tools.convert_no_file.clone()
+    } else {
+        state.document_name.clone()
+    };
 
     let header_block = v_flex()
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .child(
             div()
                 .text_size(px(13.0))
                 .line_height(px(19.0))
                 .text_color(design.text2)
                 .child(m.tools.convert_desc.as_str()),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    secondary_action_btn(
+                        "batch-choose-file",
+                        m.tools.convert_btn_choose_file.as_str(),
+                        Some(IconName::FileInput),
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.pick_batch_docx(window, cx);
+                    })),
+                )
+                .child(
+                    subtle_icon_btn(
+                        "batch-scan-path",
+                        IconName::RefreshCw,
+                        m.tools.convert_btn_scan.as_str(),
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.scan_batch_docx_from_input(cx);
+                    })),
+                ),
+        )
+        .child(
+            Input::new(&workspace.batch_path_input)
+                .aria_label(m.tools.convert_path_aria.as_str())
+                .small()
+                .w_full()
+                .font_family(MONO_FONT),
         )
         .child(
             h_flex()
@@ -565,7 +819,11 @@ fn render_batch_convert_body(
                 .child(
                     Icon::new(IconName::FileText)
                         .with_size(px(16.0))
-                        .text_color(design.text),
+                        .text_color(if has_source {
+                            design.accent_text
+                        } else {
+                            design.text3
+                        }),
                 )
                 .child(
                     div()
@@ -573,12 +831,32 @@ fn render_batch_convert_body(
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(design.text)
+                        .text_color(if has_source {
+                            design.text
+                        } else {
+                            design.text3
+                        })
                         .child(doc_name),
                 ),
-        );
+        )
+        .when_some(state.error_message.clone(), |col, err| {
+            col.child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(design.danger_soft)
+                    .border_1()
+                    .border_color(design.danger_line)
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(design.danger)
+                    .child(err),
+            )
+        });
 
-    if state.is_empty_state() {
+    if !has_source && state.items.is_empty() {
         return v_flex()
             .flex_shrink_0()
             .min_h_full()
@@ -586,30 +864,9 @@ fn render_batch_convert_body(
             .min_w_0()
             .gap(px(10.0))
             .child(header_block)
-            .child(render_batch_convert_empty_state(design, cx))
+            .child(render_batch_convert_empty_state(false, design, cx))
             .into_any_element();
     }
-
-    let total = state.total_count();
-    let done = state.converted_count.min(total);
-    let complete = state.is_complete();
-    #[allow(clippy::cast_precision_loss)]
-    let progress_ratio = if total == 0 {
-        0.0_f32
-    } else {
-        (done as f32 / total as f32).clamp(0.0, 1.0)
-    };
-    let progress_label = if complete {
-        m.tools.convert_done.as_str()
-    } else {
-        match state.run_status {
-            BatchConvertRunStatus::Running => m.tools.convert_running.as_str(),
-            BatchConvertRunStatus::Paused => m.tools.convert_paused.as_str(),
-            BatchConvertRunStatus::Idle => m.tools.convert_ready.as_str(),
-            BatchConvertRunStatus::Empty => m.tools.convert_no_items.as_str(),
-        }
-    };
-    let running = state.run_status == BatchConvertRunStatus::Running && !complete;
 
     let stat_cards = h_flex()
         .flex_shrink_0()
@@ -634,6 +891,45 @@ fn render_batch_convert_body(
             design.warn,
             design,
         ));
+
+    if state.is_empty_state() {
+        return v_flex()
+            .flex_shrink_0()
+            .min_h_full()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.0))
+            .child(header_block)
+            .child(stat_cards)
+            .child(render_batch_convert_empty_state(true, design, cx))
+            .into_any_element();
+    }
+
+    let total = state.total_count();
+    let done = (state.converted_count + state.review_count).min(total);
+    let complete = state.is_complete();
+    #[allow(clippy::cast_precision_loss)]
+    let progress_ratio = if total == 0 {
+        0.0_f32
+    } else if complete {
+        1.0_f32
+    } else {
+        (done as f32 / total as f32).clamp(0.0, 1.0)
+    };
+    let progress_label = match state.run_status {
+        BatchConvertRunStatus::Scanning => m.tools.convert_scanning.clone(),
+        BatchConvertRunStatus::Converting => m.tools.convert_converting.clone(),
+        BatchConvertRunStatus::Done => {
+            let conv_str = state.converted_count.to_string();
+            let rev_str = state.review_count.to_string();
+            fmt(
+                &m.tools.convert_summary_fmt,
+                &[("converted", &conv_str), ("review", &rev_str)],
+            )
+        }
+        BatchConvertRunStatus::Idle => m.tools.convert_ready.clone(),
+        BatchConvertRunStatus::Empty => m.tools.convert_no_items.clone(),
+    };
 
     let checkboxes = v_flex()
         .flex_shrink_0()
@@ -661,22 +957,6 @@ fn render_batch_convert_body(
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.batch_convert_state.keep_originals = !this.batch_convert_state.keep_originals;
-                cx.notify();
-            })),
-        )
-        .child(
-            fluent_checkbox(
-                "batch-opt-ocr-images",
-                m.tools.convert_chk_ocr.as_str(),
-                state.ocr_images,
-                design,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.batch_convert_state.ocr_images = !this.batch_convert_state.ocr_images;
-                let max_total = this.batch_convert_state.total_count();
-                if this.batch_convert_state.converted_count > max_total {
-                    this.batch_convert_state.converted_count = max_total;
-                }
                 cx.notify();
             })),
         );
@@ -707,7 +987,7 @@ fn render_batch_convert_body(
                     div()
                         .h(px(4.0))
                         .rounded(px(2.0))
-                        .bg(design.accent)
+                        .bg(if complete { design.success } else { design.accent })
                         .w(relative(progress_ratio)),
                 ),
         );
@@ -717,92 +997,188 @@ fn render_batch_convert_body(
         .flex_shrink_0()
         .w_full()
         .min_w_0()
-        .gap(px(2.0))
+        .gap(px(4.0))
         .children(state.items.iter().enumerate().map(|(idx, item)| {
-            let (icon, icon_color, status_text) = match item.status {
-                BatchItemStatus::Done => (
+            let (icon, icon_color, status_text, detail_text, loadable_latex) = match &item.status {
+                BatchItemStatus::Converted { latex } => (
                     IconName::CircleCheck,
                     design.success,
                     m.tools.convert_status_done.as_str(),
+                    Some(truncate_chars(latex, 44)),
+                    Some(latex.clone()),
                 ),
-                BatchItemStatus::NeedsReview => (
+                BatchItemStatus::NeedsReview { reason } => (
                     IconName::TriangleAlert,
                     design.warn,
                     m.tools.convert_status_review.as_str(),
+                    Some(truncate_chars(reason, 48)),
+                    None,
                 ),
                 BatchItemStatus::Pending => (
                     IconName::Circle,
                     design.text3,
                     m.tools.convert_status_pending.as_str(),
+                    None,
+                    None,
                 ),
             };
             let loc = item.format_location(m);
-            h_flex()
+            let is_converted = loadable_latex.is_some();
+            v_flex()
                 .id(("batch-item-row", idx))
-                .items_center()
-                .gap(px(8.0))
-                .min_h(px(30.0))
-                .px(px(4.0))
+                .w_full()
+                .min_w_0()
+                .px(px(6.0))
+                .py(px(5.0))
+                .gap(px(3.0))
                 .rounded(px(4.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(design.hover))
-                .child(Icon::new(icon).with_size(px(16.0)).text_color(icon_color))
+                .when(is_converted, |row| {
+                    row.cursor_pointer().hover(move |s| s.bg(design.hover))
+                })
                 .child(
-                    div()
-                        .flex_1()
+                    h_flex()
+                        .w_full()
                         .min_w_0()
-                        .truncate()
-                        .text_size(px(13.0))
-                        .text_color(design.text)
-                        .child(loc),
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(Icon::new(icon).with_size(px(15.0)).text_color(icon_color))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(design.text)
+                                .child(loc),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.5))
+                                .text_color(design.text2)
+                                .whitespace_nowrap()
+                                .child(status_text),
+                        )
+                        .when_some(loadable_latex.clone(), |row, latex_to_load| {
+                            let tip = m.tools.convert_load_latex_tip.as_str();
+                            row.child(
+                                div()
+                                    .id(("batch-load-eq", idx))
+                                    .role(Role::Button)
+                                    .aria_label(tip)
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .bg(design.accent_soft)
+                                    .border_1()
+                                    .border_color(design.accent_line)
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(design.accent_text)
+                                    .cursor_pointer()
+                                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                                    .child(m.tools.convert_btn_load_latex.as_str())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.load_latex(&latex_to_load, window, cx);
+                                    })),
+                            )
+                        }),
                 )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.0))
-                        .text_color(design.text2)
-                        .whitespace_nowrap()
-                        .child(status_text),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let m = tr(cx);
-                    if let Some(entry) = this.batch_convert_state.items.get_mut(idx) {
-                        let entry_loc = entry.format_location(m);
-                        if entry.status == BatchItemStatus::Done {
-                            this.set_status(
-                                StatusLevel::Ready,
-                                fmt(&m.tools.convert_status_selected_fmt, &[("loc", &entry_loc)]),
-                                cx,
-                            );
-                        } else {
-                            entry.status = BatchItemStatus::Done;
-                            let max_total = this.batch_convert_state.total_count();
-                            if this.batch_convert_state.converted_count < max_total {
-                                this.batch_convert_state.converted_count += 1;
-                            }
-                            this.set_status(
-                                StatusLevel::Ready,
-                                fmt(&m.tools.convert_status_confirmed_fmt, &[("loc", &entry_loc)]),
-                                cx,
-                            );
-                        }
-                    }
-                }))
+                .when_some(detail_text, |row, detail| {
+                    row.child(
+                        div()
+                            .pl(px(23.0))
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO_FONT)
+                            .text_size(px(11.0))
+                            .text_color(if is_converted {
+                                design.text2
+                            } else {
+                                design.warn
+                            })
+                            .child(detail),
+                    )
+                })
+                .when_some(loadable_latex, |row, latex_to_load| {
+                    row.on_click(cx.listener(move |this, _, window, cx| {
+                        this.load_latex(&latex_to_load, window, cx);
+                    }))
+                })
         }));
 
-    let toggle_label = if running {
-        m.tools.convert_btn_pause.as_str()
-    } else if complete {
-        m.tools.convert_btn_restart.as_str()
-    } else {
-        m.tools.convert_btn_start.as_str()
-    };
-    let toggle_icon = if running {
-        IconName::Pause
-    } else {
-        IconName::Play
-    };
-    let host = target_label(workspace.office_target);
+    let output_banner = state.output_path.as_ref().map(|out_path| {
+        let file_label = out_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("output_omml.docx")
+            .to_owned();
+        let open_path = out_path.clone();
+        let reveal_path = out_path.clone();
+        v_flex()
+            .flex_shrink_0()
+            .w_full()
+            .min_w_0()
+            .gap(px(6.0))
+            .p(px(10.0))
+            .rounded(px(6.0))
+            .bg(design.success_soft)
+            .border_1()
+            .border_color(design.success_line)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        Icon::new(IconName::CircleCheck)
+                            .with_size(px(15.0))
+                            .text_color(design.success),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(design.text)
+                            .child(fmt(
+                                &m.tools.convert_output_saved_fmt,
+                                &[("file", &file_label)],
+                            )),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .child(
+                        secondary_action_btn(
+                            "batch-open-output",
+                            m.tools.convert_btn_open_output.as_str(),
+                            None,
+                            design,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.open_with_system(&open_path);
+                        })),
+                    )
+                    .child(
+                        secondary_action_btn(
+                            "batch-reveal-output",
+                            m.tools.convert_btn_reveal_output.as_str(),
+                            None,
+                            design,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.reveal_path(&reveal_path);
+                        })),
+                    ),
+            )
+    });
 
     let action_row = h_flex()
         .flex_shrink_0()
@@ -814,78 +1190,25 @@ fn render_batch_convert_body(
         .pt(px(6.0))
         .flex_wrap()
         .child(
-            secondary_action_btn("batch-toggle-run", toggle_label, Some(toggle_icon), design)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let m = tr(cx);
-                    let is_complete = this.batch_convert_state.is_complete();
-                    if this.batch_convert_state.run_status == BatchConvertRunStatus::Running
-                        && !is_complete
-                    {
-                        this.batch_convert_state.run_status = BatchConvertRunStatus::Paused;
-                        this.set_status(
-                            StatusLevel::Ready,
-                            m.tools.convert_status_paused.as_str(),
-                            cx,
-                        );
-                    } else {
-                        this.batch_convert_state.advance_step();
-                        let done_now = this.batch_convert_state.converted_count;
-                        let total_now = this.batch_convert_state.total_count();
-                        if done_now >= total_now {
-                            let total_str = total_now.to_string();
-                            this.set_status(
-                                StatusLevel::Ready,
-                                fmt(&m.tools.convert_status_complete_fmt, &[("total", &total_str)]),
-                                cx,
-                            );
-                        } else {
-                            let done_str = done_now.to_string();
-                            let total_str = total_now.to_string();
-                            this.set_status(
-                                StatusLevel::Ready,
-                                fmt(
-                                    &m.tools.convert_status_progress_fmt,
-                                    &[("done", &done_str), ("total", &total_str)],
-                                ),
-                                cx,
-                            );
-                        }
-                    }
-                })),
-        )
-        .child(
             primary_action_btn(
-                "batch-view-in-word",
-                fmt(&m.tools.convert_btn_view_fmt, &[("host", host)]),
-                None,
+                "batch-convert-omml",
+                m.tools.convert_btn_convert_omml.as_str(),
+                Some(IconName::Play),
                 design,
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let m = tr(cx);
-                let host = target_label(this.office_target);
-                this.refresh_office_status(cx);
-                this.set_status(
-                    StatusLevel::Ready,
-                    fmt(&m.tools.convert_status_viewing_fmt, &[("host", host)]),
-                    cx,
-                );
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.run_batch_convert_docx(cx);
             })),
         )
         .child(
             subtle_icon_btn(
-                "batch-rescan-empty",
+                "batch-rescan-doc",
                 IconName::RefreshCw,
                 m.tools.convert_rescan_tip.as_str(),
                 design,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                let m = tr(cx);
-                this.batch_convert_state.clear_to_empty();
-                this.set_status(
-                    StatusLevel::Ready,
-                    m.tools.convert_status_rescan_empty.as_str(),
-                    cx,
-                );
+                this.scan_batch_docx_from_input(cx);
             })),
         );
 
@@ -900,12 +1223,14 @@ fn render_batch_convert_body(
         .child(checkboxes)
         .child(progress_section)
         .child(items_list)
+        .when_some(output_banner, |col, banner| col.child(banner))
         .child(action_row)
         .into_any_element()
 }
 
-/// Artboard 31 State F: Batch convert empty state.
+/// Batch convert empty / no-file state.
 fn render_batch_convert_empty_state(
+    has_source: bool,
     design: Design,
     cx: &mut Context<EquationWorkspace>,
 ) -> AnyElement {
@@ -926,9 +1251,21 @@ fn render_batch_convert_empty_state(
                 .text_color(design.text2),
         );
 
+    let (title, desc) = if has_source {
+        (
+            m.tools.convert_empty_title.as_str(),
+            m.tools.convert_empty_desc.as_str(),
+        )
+    } else {
+        (
+            m.tools.convert_empty_no_file_title.as_str(),
+            m.tools.convert_empty_no_file_desc.as_str(),
+        )
+    };
+
     v_flex()
         .flex_1()
-        .min_h(px(220.0))
+        .min_h(px(200.0))
         .w_full()
         .items_center()
         .justify_center()
@@ -942,7 +1279,7 @@ fn render_batch_convert_empty_state(
                 .line_height(px(20.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(design.text)
-                .child(m.tools.convert_empty_title.as_str()),
+                .child(title),
         )
         .child(
             div()
@@ -951,27 +1288,36 @@ fn render_batch_convert_empty_state(
                 .text_size(px(13.0))
                 .line_height(px(20.0))
                 .text_color(design.text2)
-                .child(m.tools.convert_empty_desc.as_str()),
+                .child(desc),
         )
         .child(
-            div().mt(px(10.0)).child(
-                secondary_action_btn(
-                    "batch-rescan-btn",
-                    m.tools.convert_btn_rescan.as_str(),
-                    Some(IconName::RefreshCw),
-                    design,
+            h_flex()
+                .mt(px(10.0))
+                .gap(px(8.0))
+                .child(
+                    secondary_action_btn(
+                        "batch-empty-choose-file",
+                        m.tools.convert_btn_choose_file.as_str(),
+                        Some(IconName::FileInput),
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.pick_batch_docx(window, cx);
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let m = tr(cx);
-                    this.batch_convert_state.rescan_sample_document();
-                    let total = this.batch_convert_state.total_count().to_string();
-                    this.set_status(
-                        StatusLevel::Ready,
-                        fmt(&m.tools.convert_status_rescan_found_fmt, &[("total", &total)]),
-                        cx,
-                    );
-                })),
-            ),
+                .when(has_source, |row| {
+                    row.child(
+                        secondary_action_btn(
+                            "batch-rescan-btn",
+                            m.tools.convert_btn_rescan.as_str(),
+                            Some(IconName::RefreshCw),
+                            design,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.scan_batch_docx_from_input(cx);
+                        })),
+                    )
+                }),
         )
         .into_any_element()
 }
@@ -2978,5 +3324,21 @@ mod tests {
             math_to_speech("", A11yLanguage::English),
             "No equation to read."
         );
+    }
+
+    #[test]
+    fn batch_output_docx_path_appends_omml_suffix_next_to_source() {
+        use std::path::Path;
+
+        assert_eq!(
+            super::output_docx_path(Path::new("/tmp/docs/de_thi.docx")),
+            std::path::PathBuf::from("/tmp/docs/de_thi_omml.docx")
+        );
+        assert_eq!(
+            super::output_docx_path(Path::new("sample.docx")),
+            std::path::PathBuf::from("sample_omml.docx")
+        );
+        assert!(super::is_docx_path(Path::new("Test.DOCX")));
+        assert!(!super::is_docx_path(Path::new("Test.pdf")));
     }
 }
