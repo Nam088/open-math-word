@@ -140,6 +140,7 @@ impl BatchConvertItem {
             LegacyEquationKind::MathType => m.tools.convert_kind_mathtype.as_str(),
             LegacyEquationKind::Equation3 => m.tools.convert_kind_eq3.as_str(),
             LegacyEquationKind::FormulaImage => m.tools.convert_kind_image.as_str(),
+            LegacyEquationKind::DollarLatex => m.tools.convert_kind_latex.as_str(),
         }
     }
 
@@ -166,6 +167,7 @@ pub(crate) enum BatchConvertRunStatus {
 
 /// Shared state for the Batch Convert right pane.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct BatchConvertState {
     pub(crate) source_path: Option<PathBuf>,
     pub(crate) output_path: Option<PathBuf>,
@@ -173,10 +175,14 @@ pub(crate) struct BatchConvertState {
     pub(crate) mathtype_count: usize,
     pub(crate) equation3_count: usize,
     pub(crate) image_count: usize,
+    pub(crate) dollar_latex_count: usize,
+    pub(crate) omml_count: usize,
     pub(crate) converted_count: usize,
     pub(crate) review_count: usize,
     pub(crate) vni_to_unicode: bool,
     pub(crate) keep_originals: bool,
+    pub(crate) convert_dollar_latex: bool,
+    pub(crate) reverse_omml_to_latex: bool,
     pub(crate) run_status: BatchConvertRunStatus,
     pub(crate) error_message: Option<String>,
     pub(crate) items: Vec<BatchConvertItem>,
@@ -184,11 +190,41 @@ pub(crate) struct BatchConvertState {
 
 impl BatchConvertState {
     pub(crate) const fn total_count(&self) -> usize {
-        self.mathtype_count + self.equation3_count + self.image_count
+        self.mathtype_count
+            + self.equation3_count
+            + self.image_count
+            + self.dollar_latex_count
+            + self.omml_count
+    }
+
+    pub(crate) const fn eligible_count(&self) -> usize {
+        self.mathtype_count
+            + self.equation3_count
+            + self.image_count
+            + if self.convert_dollar_latex {
+                self.dollar_latex_count
+            } else {
+                0
+            }
+            + if self.reverse_omml_to_latex {
+                self.omml_count
+            } else {
+                0
+            }
+    }
+
+    pub(crate) fn can_convert(&self) -> bool {
+        !self.is_busy() && self.eligible_count() > 0
+    }
+
+    const fn has_forward_items(&self) -> bool {
+        self.mathtype_count > 0
+            || self.equation3_count > 0
+            || (self.convert_dollar_latex && self.dollar_latex_count > 0)
     }
 
     fn is_empty_state(&self) -> bool {
-        self.items.is_empty() || self.run_status == BatchConvertRunStatus::Empty
+        self.total_count() == 0 || self.run_status == BatchConvertRunStatus::Empty
     }
 
     fn is_complete(&self) -> bool {
@@ -212,10 +248,14 @@ impl Default for BatchConvertState {
             mathtype_count: 0,
             equation3_count: 0,
             image_count: 0,
+            dollar_latex_count: 0,
+            omml_count: 0,
             converted_count: 0,
             review_count: 0,
             vni_to_unicode: true,
             keep_originals: false,
+            convert_dollar_latex: true,
+            reverse_omml_to_latex: false,
             run_status: BatchConvertRunStatus::Idle,
             error_message: None,
             items: Vec::new(),
@@ -223,17 +263,23 @@ impl Default for BatchConvertState {
     }
 }
 
-pub(crate) fn output_docx_path(input: &Path) -> PathBuf {
+pub(crate) fn output_docx_path_for(input: &Path, reverse_omml_to_latex: bool) -> PathBuf {
     let stem = input
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("converted");
-    let file_name = format!("{stem}_omml.docx");
+    let suffix = if reverse_omml_to_latex { "latex" } else { "omml" };
+    let file_name = format!("{stem}_{suffix}.docx");
     match input.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
         _ => PathBuf::from(file_name),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn output_docx_path(input: &Path) -> PathBuf {
+    output_docx_path_for(input, false)
 }
 
 fn is_docx_path(path: &Path) -> bool {
@@ -337,6 +383,8 @@ impl EquationWorkspace {
                         view.batch_convert_state.mathtype_count = report.mathtype_count;
                         view.batch_convert_state.equation3_count = report.equation3_count;
                         view.batch_convert_state.image_count = report.image_count;
+                        view.batch_convert_state.dollar_latex_count = report.dollar_latex_count;
+                        view.batch_convert_state.omml_count = report.omml_count;
                         view.batch_convert_state.converted_count = 0;
                         view.batch_convert_state.review_count = 0;
                         view.batch_convert_state.error_message = None;
@@ -414,15 +462,36 @@ impl EquationWorkspace {
             return;
         }
 
-        let out_path = output_docx_path(&input_path);
+        if self.batch_convert_state.source_path.as_ref() == Some(&input_path)
+            && !self.batch_convert_state.can_convert()
+        {
+            let msg = m.tools.convert_err_nothing_eligible.clone();
+            self.batch_convert_state.error_message = Some(msg.clone());
+            self.set_status(StatusLevel::Error, msg, cx);
+            return;
+        }
+
+        let out_path = output_docx_path_for(
+            &input_path,
+            self.batch_convert_state.reverse_omml_to_latex,
+        );
         let options = DocxConvertOptions {
             convert_vni: self.batch_convert_state.vni_to_unicode,
             keep_originals: self.batch_convert_state.keep_originals,
+            convert_dollar_latex: self.batch_convert_state.convert_dollar_latex,
+            reverse_omml_to_latex: self.batch_convert_state.reverse_omml_to_latex,
+        };
+        let busy_msg = if options.reverse_omml_to_latex
+            && !self.batch_convert_state.has_forward_items()
+        {
+            m.tools.convert_converting_latex.as_str()
+        } else {
+            m.tools.convert_converting.as_str()
         };
 
         self.batch_convert_state.error_message = None;
         self.batch_convert_state.run_status = BatchConvertRunStatus::Converting;
-        self.set_status(StatusLevel::Busy, m.tools.convert_converting.as_str(), cx);
+        self.set_status(StatusLevel::Busy, busy_msg, cx);
 
         cx.spawn(async move |this, cx| {
             let outcome = cx
@@ -457,7 +526,9 @@ impl EquationWorkspace {
                             })
                             .collect();
                         view.batch_convert_state.run_status =
-                            if view.batch_convert_state.items.is_empty() {
+                            if view.batch_convert_state.items.is_empty()
+                                && view.batch_convert_state.total_count() == 0
+                            {
                                 BatchConvertRunStatus::Empty
                             } else {
                                 BatchConvertRunStatus::Done
@@ -856,7 +927,7 @@ fn render_batch_convert_body(
             )
         });
 
-    if !has_source && state.items.is_empty() {
+    if !has_source && state.items.is_empty() && state.total_count() == 0 {
         return v_flex()
             .flex_shrink_0()
             .min_h_full()
@@ -868,29 +939,57 @@ fn render_batch_convert_body(
             .into_any_element();
     }
 
-    let stat_cards = h_flex()
+    let stat_cards = v_flex()
         .flex_shrink_0()
         .w_full()
         .min_w_0()
         .gap(px(8.0))
-        .child(stat_card(
-            m.tools.convert_stat_mathtype.as_str(),
-            state.mathtype_count,
-            design.text,
-            design,
-        ))
-        .child(stat_card(
-            m.tools.convert_stat_eq3.as_str(),
-            state.equation3_count,
-            design.text,
-            design,
-        ))
-        .child(stat_card(
-            m.tools.convert_stat_images.as_str(),
-            state.image_count,
-            design.warn,
-            design,
-        ));
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(8.0))
+                .child(stat_card(
+                    m.tools.convert_stat_mathtype.as_str(),
+                    state.mathtype_count,
+                    design.text,
+                    design,
+                ))
+                .child(stat_card(
+                    m.tools.convert_stat_eq3.as_str(),
+                    state.equation3_count,
+                    design.text,
+                    design,
+                ))
+                .child(stat_card(
+                    m.tools.convert_stat_images.as_str(),
+                    state.image_count,
+                    if state.image_count > 0 {
+                        design.warn
+                    } else {
+                        design.text
+                    },
+                    design,
+                )),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(8.0))
+                .child(stat_card(
+                    m.tools.convert_stat_latex.as_str(),
+                    state.dollar_latex_count,
+                    design.text,
+                    design,
+                ))
+                .child(stat_card(
+                    m.tools.convert_stat_omml.as_str(),
+                    state.omml_count,
+                    design.text,
+                    design,
+                )),
+        );
 
     if state.is_empty_state() {
         return v_flex()
@@ -905,7 +1004,12 @@ fn render_batch_convert_body(
             .into_any_element();
     }
 
-    let total = state.total_count();
+    let eligible = state.eligible_count();
+    let total = if state.is_complete() {
+        (state.converted_count + state.review_count).max(eligible)
+    } else {
+        eligible
+    };
     let done = (state.converted_count + state.review_count).min(total);
     let complete = state.is_complete();
     #[allow(clippy::cast_precision_loss)]
@@ -918,7 +1022,13 @@ fn render_batch_convert_body(
     };
     let progress_label = match state.run_status {
         BatchConvertRunStatus::Scanning => m.tools.convert_scanning.clone(),
-        BatchConvertRunStatus::Converting => m.tools.convert_converting.clone(),
+        BatchConvertRunStatus::Converting => {
+            if state.reverse_omml_to_latex && !state.has_forward_items() {
+                m.tools.convert_converting_latex.clone()
+            } else {
+                m.tools.convert_converting.clone()
+            }
+        }
         BatchConvertRunStatus::Done => {
             let conv_str = state.converted_count.to_string();
             let rev_str = state.review_count.to_string();
@@ -936,6 +1046,34 @@ fn render_batch_convert_body(
         .w_full()
         .min_w_0()
         .gap(px(4.0))
+        .child(
+            fluent_checkbox(
+                "batch-opt-dollar-latex",
+                m.tools.convert_chk_dollar_latex.as_str(),
+                state.convert_dollar_latex,
+                design,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.batch_convert_state.convert_dollar_latex =
+                    !this.batch_convert_state.convert_dollar_latex;
+                this.batch_convert_state.error_message = None;
+                cx.notify();
+            })),
+        )
+        .child(
+            fluent_checkbox(
+                "batch-opt-reverse-omml",
+                m.tools.convert_chk_reverse_omml.as_str(),
+                state.reverse_omml_to_latex,
+                design,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.batch_convert_state.reverse_omml_to_latex =
+                    !this.batch_convert_state.reverse_omml_to_latex;
+                this.batch_convert_state.error_message = None;
+                cx.notify();
+            })),
+        )
         .child(
             fluent_checkbox(
                 "batch-opt-vni",
@@ -1123,10 +1261,15 @@ fn render_batch_convert_body(
         }));
 
     let output_banner = state.output_path.as_ref().map(|out_path| {
+        let fallback_name = if state.reverse_omml_to_latex {
+            "output_latex.docx"
+        } else {
+            "output_omml.docx"
+        };
         let file_label = out_path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("output_omml.docx")
+            .unwrap_or(fallback_name)
             .to_owned();
         let open_path = out_path.clone();
         let reveal_path = out_path.clone();
@@ -1193,6 +1336,12 @@ fn render_batch_convert_body(
             )
     });
 
+    let can_convert = state.can_convert();
+    let convert_label = if state.reverse_omml_to_latex && !state.has_forward_items() {
+        m.tools.convert_btn_convert_latex.as_str()
+    } else {
+        m.tools.convert_btn_convert_omml.as_str()
+    };
     let action_row = h_flex()
         .flex_shrink_0()
         .w_full()
@@ -1205,10 +1354,11 @@ fn render_batch_convert_body(
         .child(
             primary_action_btn(
                 "batch-convert-omml",
-                m.tools.convert_btn_convert_omml.as_str(),
+                convert_label,
                 Some(IconName::Play),
                 design,
             )
+            .when(!can_convert, |btn| btn.opacity(0.55))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.run_batch_convert_docx(cx);
             })),
@@ -3388,5 +3538,73 @@ mod tests {
         );
         assert!(super::is_docx_path(Path::new("Test.DOCX")));
         assert!(!super::is_docx_path(Path::new("Test.pdf")));
+    }
+
+    #[test]
+    fn batch_output_docx_path_supports_reverse_latex_suffix() {
+        use std::path::Path;
+
+        assert_eq!(
+            super::output_docx_path_for(Path::new("/tmp/docs/de_thi.docx"), false),
+            std::path::PathBuf::from("/tmp/docs/de_thi_omml.docx")
+        );
+        assert_eq!(
+            super::output_docx_path_for(Path::new("/tmp/docs/de_thi.docx"), true),
+            std::path::PathBuf::from("/tmp/docs/de_thi_latex.docx")
+        );
+        assert_eq!(
+            super::output_docx_path_for(Path::new("sample.docx"), true),
+            std::path::PathBuf::from("sample_latex.docx")
+        );
+    }
+
+    #[test]
+    fn batch_convert_state_tracks_dollar_latex_and_reverse_omml_eligibility() {
+        let mut state = super::BatchConvertState::default();
+        assert!(state.convert_dollar_latex);
+        assert!(!state.reverse_omml_to_latex);
+        assert_eq!(state.total_count(), 0);
+        assert!(!state.can_convert());
+
+        // Document with only $...$ LaTeX equations.
+        state.dollar_latex_count = 3;
+        assert_eq!(state.total_count(), 3);
+        assert_eq!(state.eligible_count(), 3);
+        assert!(state.can_convert());
+        assert!(!state.is_empty_state());
+
+        state.convert_dollar_latex = false;
+        assert_eq!(state.eligible_count(), 0);
+        assert!(!state.can_convert());
+
+        // Document with only native Word OMML equations.
+        state.dollar_latex_count = 0;
+        state.omml_count = 4;
+        assert_eq!(state.total_count(), 4);
+        assert!(!state.is_empty_state());
+        assert_eq!(state.eligible_count(), 0);
+        assert!(!state.can_convert());
+
+        state.reverse_omml_to_latex = true;
+        assert_eq!(state.eligible_count(), 4);
+        assert!(state.can_convert());
+        assert!(!state.has_forward_items());
+    }
+
+    #[test]
+    fn batch_convert_item_formats_dollar_latex_kind_in_both_locales() {
+        use openmath_adapter_omml::docx_converter::LegacyEquationKind;
+
+        let item = super::BatchConvertItem {
+            index: 0,
+            location_hint: "P2".to_owned(),
+            kind: LegacyEquationKind::DollarLatex,
+            status: super::BatchItemStatus::Pending,
+        };
+        let en = crate::i18n::tr_for(crate::i18n::Locale::En);
+        let vi = crate::i18n::tr_for(crate::i18n::Locale::Vi);
+        assert_eq!(item.kind_label(en), "LaTeX");
+        assert_eq!(item.kind_label(vi), "LaTeX");
+        assert_eq!(item.format_location(en), "P2 (LaTeX)");
     }
 }
