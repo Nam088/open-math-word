@@ -4920,7 +4920,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-adapter-clipboard"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "openmath-app",
@@ -4929,7 +4929,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-adapter-office-mac"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openmath-app",
  "openmath-domain",
@@ -4937,7 +4937,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-adapter-office-win"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openmath-app",
  "openmath-domain",
@@ -4946,7 +4946,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-adapter-omml"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cfb",
  "openmath-app",
@@ -4959,7 +4959,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-adapter-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openmath-app",
  "openmath-domain",
@@ -4969,7 +4969,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openmath-domain",
  "serde_json",
@@ -4978,7 +4978,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "openmath-adapter-clipboard",
  "openmath-adapter-office-mac",
@@ -4993,7 +4993,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -5001,7 +5001,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-i18n"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "openmath-ui-gpui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gpui-kit",
  "openmath-adapter-omml",
