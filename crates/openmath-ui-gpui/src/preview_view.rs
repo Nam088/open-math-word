@@ -11,8 +11,8 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, FontWeight, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels, Point, Render, Role,
-    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px, rgb,
+    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 use openmath_app::all_symbols;
 use openmath_domain::{CopyFormat, InsertMode, MathFontChoice, MathNode, MatrixKind, OfficeTarget};
@@ -826,29 +826,30 @@ fn render_editor_format_strip<T: Render>(
         ),
     ];
 
-    let align_group = design
-        .segmented()
-        .id("editor-align-group")
-        .role(Role::Group)
-        .aria_label(m.preview.align_group_aria.as_str())
-        .flex_shrink_0()
-        .children(align_options.into_iter().enumerate().map(
-            |(idx, (align, icon_name, tip))| {
-                let selected = data.editor_align == align;
-                design
-                    .segment(("editor-align-btn", idx), selected)
-                    .w(px(28.0))
-                    .h(px(24.0))
-                    .px(px(0.0))
-                    .selected(selected)
-                    .accessibility_label(tip)
-                    .tooltip(tip)
-                    .child(render_align_segment_content(icon_name, selected, design))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        on_align(this, align, window, cx);
-                    }))
-            },
-        ));
+    let align_group =
+        design
+            .segmented()
+            .id("editor-align-group")
+            .role(Role::Group)
+            .aria_label(m.preview.align_group_aria.as_str())
+            .flex_shrink_0()
+            .children(align_options.into_iter().enumerate().map(
+                |(idx, (align, icon_name, tip))| {
+                    let selected = data.editor_align == align;
+                    design
+                        .segment(("editor-align-btn", idx), selected)
+                        .w(px(28.0))
+                        .h(px(24.0))
+                        .px(px(0.0))
+                        .selected(selected)
+                        .accessibility_label(tip)
+                        .tooltip(tip)
+                        .child(render_align_segment_content(icon_name, selected, design))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_align(this, align, window, cx);
+                        }))
+                },
+            ));
 
     let valign_options = [
         (
@@ -868,29 +869,30 @@ fn render_editor_format_strip<T: Render>(
         ),
     ];
 
-    let valign_group = design
-        .segmented()
-        .id("editor-valign-group")
-        .role(Role::Group)
-        .aria_label(m.preview.valign_group_aria.as_str())
-        .flex_shrink_0()
-        .children(valign_options.into_iter().enumerate().map(
-            |(idx, (valign, icon_name, tip))| {
-                let selected = data.editor_valign == valign;
-                design
-                    .segment(("editor-valign-btn", idx), selected)
-                    .w(px(28.0))
-                    .h(px(24.0))
-                    .px(px(0.0))
-                    .selected(selected)
-                    .accessibility_label(tip)
-                    .tooltip(tip)
-                    .child(render_align_segment_content(icon_name, selected, design))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        on_valign(this, valign, window, cx);
-                    }))
-            },
-        ));
+    let valign_group =
+        design
+            .segmented()
+            .id("editor-valign-group")
+            .role(Role::Group)
+            .aria_label(m.preview.valign_group_aria.as_str())
+            .flex_shrink_0()
+            .children(valign_options.into_iter().enumerate().map(
+                |(idx, (valign, icon_name, tip))| {
+                    let selected = data.editor_valign == valign;
+                    design
+                        .segment(("editor-valign-btn", idx), selected)
+                        .w(px(28.0))
+                        .h(px(24.0))
+                        .px(px(0.0))
+                        .selected(selected)
+                        .accessibility_label(tip)
+                        .tooltip(tip)
+                        .child(render_align_segment_content(icon_name, selected, design))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_valign(this, valign, window, cx);
+                        }))
+                },
+            ));
 
     let style_buttons = h_flex()
         .flex_shrink_0()
@@ -999,7 +1001,11 @@ fn render_editor_format_strip<T: Render>(
                 .text_color(design.text)
                 .accessibility_label(m.preview.new_line_tip.as_str())
                 .tooltip(m.preview.new_line_tip.as_str())
-                .child(Icon::new(IconName::CornerDownLeft).with_size(px(14.0)).text_color(design.text2))
+                .child(
+                    Icon::new(IconName::CornerDownLeft)
+                        .with_size(px(14.0))
+                        .text_color(design.text2),
+                )
                 .child(m.preview.new_line_btn.as_str())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     on_new_line(this, window, cx);

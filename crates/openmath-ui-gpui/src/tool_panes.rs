@@ -17,9 +17,9 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, AppContext as _, ClipboardItem, Context, ElementId, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, div, px, relative,
-    rgba, transparent_black,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, div, px,
+    relative, rgba, transparent_black,
 };
 use openmath_adapter_omml::docx_converter::{
     ConvertedItemStatus, DocxConvertOptions, LegacyEquationKind, convert_docx, scan_docx,
@@ -119,8 +119,12 @@ impl RightPaneMode {
 /// Per-item conversion outcome in the Batch Convert pane.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum BatchItemStatus {
-    Converted { latex: String },
-    NeedsReview { reason: String },
+    Converted {
+        latex: String,
+    },
+    NeedsReview {
+        reason: String,
+    },
     #[default]
     Pending,
 }
@@ -269,7 +273,11 @@ pub(crate) fn output_docx_path_for(input: &Path, reverse_omml_to_latex: bool) ->
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("converted");
-    let suffix = if reverse_omml_to_latex { "latex" } else { "omml" };
+    let suffix = if reverse_omml_to_latex {
+        "latex"
+    } else {
+        "omml"
+    };
     let file_name = format!("{stem}_{suffix}.docx");
     match input.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
@@ -471,23 +479,20 @@ impl EquationWorkspace {
             return;
         }
 
-        let out_path = output_docx_path_for(
-            &input_path,
-            self.batch_convert_state.reverse_omml_to_latex,
-        );
+        let out_path =
+            output_docx_path_for(&input_path, self.batch_convert_state.reverse_omml_to_latex);
         let options = DocxConvertOptions {
             convert_vni: self.batch_convert_state.vni_to_unicode,
             keep_originals: self.batch_convert_state.keep_originals,
             convert_dollar_latex: self.batch_convert_state.convert_dollar_latex,
             reverse_omml_to_latex: self.batch_convert_state.reverse_omml_to_latex,
         };
-        let busy_msg = if options.reverse_omml_to_latex
-            && !self.batch_convert_state.has_forward_items()
-        {
-            m.tools.convert_converting_latex.as_str()
-        } else {
-            m.tools.convert_converting.as_str()
-        };
+        let busy_msg =
+            if options.reverse_omml_to_latex && !self.batch_convert_state.has_forward_items() {
+                m.tools.convert_converting_latex.as_str()
+            } else {
+                m.tools.convert_converting.as_str()
+            };
 
         self.batch_convert_state.error_message = None;
         self.batch_convert_state.run_status = BatchConvertRunStatus::Converting;
@@ -657,8 +662,9 @@ impl Default for NumberingState {
                 DocumentEquationEntry {
                     number: "(1)".to_owned(),
                     preview: "M = ∫ ⋯ dx · [⋯]".to_owned(),
-                    latex: r"\mathbf{M} = \int_{0}^{\infty} \frac{\sqrt{x^{2}+\lambda}}{e^{x}+1}\,dx"
-                        .to_owned(),
+                    latex:
+                        r"\mathbf{M} = \int_{0}^{\infty} \frac{\sqrt{x^{2}+\lambda}}{e^{x}+1}\,dx"
+                            .to_owned(),
                     page: None,
                 },
                 DocumentEquationEntry {
@@ -1130,7 +1136,11 @@ fn render_batch_convert_body(
                     div()
                         .h(px(4.0))
                         .rounded(px(2.0))
-                        .bg(if complete { design.success } else { design.accent })
+                        .bg(if complete {
+                            design.success
+                        } else {
+                            design.accent
+                        })
                         .w(relative(progress_ratio)),
                 ),
         );
@@ -1551,19 +1561,26 @@ fn render_numbering_body(
         })
         .role(Role::Group)
         .aria_label(m.tools.numbers_format_label.as_str())
-        .children(NumberingFormat::ALL.into_iter().enumerate().map(|(idx, opt)| {
-            let selected = opt == format;
-            segmented_pill(("num-fmt", idx), opt.label(), selected, 28.0, 13.0, design)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.numbering_state.format = opt;
-                    match opt {
-                        NumberingFormat::Paren => this.numbering_state.by_chapter = false,
-                        NumberingFormat::ChapterParen => this.numbering_state.by_chapter = true,
-                        NumberingFormat::Bracket => {}
-                    }
-                    cx.notify();
-                }))
-        }));
+        .children(
+            NumberingFormat::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(idx, opt)| {
+                    let selected = opt == format;
+                    segmented_pill(("num-fmt", idx), opt.label(), selected, 28.0, 13.0, design)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.numbering_state.format = opt;
+                            match opt {
+                                NumberingFormat::Paren => this.numbering_state.by_chapter = false,
+                                NumberingFormat::ChapterParen => {
+                                    this.numbering_state.by_chapter = true
+                                }
+                                NumberingFormat::Bracket => {}
+                            }
+                            cx.notify();
+                        }))
+                }),
+        );
 
     let toggles = v_flex()
         .flex_shrink_0()
@@ -1812,7 +1829,9 @@ fn render_numbering_body(
                 .border_1()
                 .border_color(menu_design.stroke)
                 .bg(menu_design.surface)
-                .when(!menu_design.is_dark, |menu| menu.shadow(menu_design.shadow8()))
+                .when(!menu_design.is_dark, |menu| {
+                    menu.shadow(menu_design.shadow8())
+                })
                 .role(Role::Menu)
                 .aria_label(menu_m.tools.numbers_ref_list_aria.as_str())
                 .child(
@@ -2215,28 +2234,33 @@ fn render_a11y_body(
             })
             .role(Role::Group)
             .aria_label(m.tools.a11y_lang_aria.as_str())
-            .children(A11yLanguage::ALL.into_iter().enumerate().map(|(idx, choice)| {
-                let selected = choice == lang;
-                segmented_pill(
-                    ("a11y-lang", idx),
-                    choice.label(m),
-                    selected,
-                    28.0,
-                    13.0,
-                    design,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.a11y_state.language != choice {
-                        this.a11y_state.language = choice;
-                        this.a11y_state.playing = false;
-                        this.a11y_state.highlight_word_idx = 0;
-                        this.a11y_state.progress = 0.0;
-                        SPEECH_GENERATION.fetch_add(1, Ordering::SeqCst);
-                        stop_system_speech();
-                        cx.notify();
-                    }
-                }))
-            })),
+            .children(
+                A11yLanguage::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, choice)| {
+                        let selected = choice == lang;
+                        segmented_pill(
+                            ("a11y-lang", idx),
+                            choice.label(m),
+                            selected,
+                            28.0,
+                            13.0,
+                            design,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.a11y_state.language != choice {
+                                this.a11y_state.language = choice;
+                                this.a11y_state.playing = false;
+                                this.a11y_state.highlight_word_idx = 0;
+                                this.a11y_state.progress = 0.0;
+                                SPEECH_GENERATION.fetch_add(1, Ordering::SeqCst);
+                                stop_system_speech();
+                                cx.notify();
+                            }
+                        }))
+                    }),
+            ),
     );
 
     let transcript_box = h_flex()

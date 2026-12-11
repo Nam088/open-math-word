@@ -516,7 +516,12 @@ impl EquationWorkspace {
         cx.notify();
     }
 
-    pub(crate) fn copy_visual_selection(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn copy_visual_selection(
+        &mut self,
+        cut: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_edit_visual(cx) || self.editor.read(cx).value().trim().is_empty() {
             return;
         }
@@ -1016,7 +1021,10 @@ impl EquationWorkspace {
                         self.commit_inline_command(idx, window, cx);
                         return true;
                     }
-                    if text.chars().all(|ch| ch.is_ascii_alphabetic() || matches!(ch, '{' | '}' | '_')) {
+                    if text
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphabetic() || matches!(ch, '{' | '}' | '_'))
+                    {
                         if let Some(cmd) = &mut self.inline_command {
                             cmd.query.push_str(text);
                             cmd.selected_idx = 0;
@@ -1176,11 +1184,7 @@ impl EquationWorkspace {
         cx.notify();
     }
 
-    pub(crate) fn insert_new_equation_line(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn insert_new_equation_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_edit_visual(cx) {
             return;
         }
@@ -1271,7 +1275,9 @@ impl EquationWorkspace {
             .preview_ast
             .as_ref()
             .and_then(|ast| node_at_path(ast, &chem_path))
-            .is_some_and(|node| matches!(node, MathNode::Chemistry(expr) if expr.trim().is_empty()));
+            .is_some_and(
+                |node| matches!(node, MathNode::Chemistry(expr) if expr.trim().is_empty()),
+            );
         if is_empty_chem {
             self.edit_chemistry(chem_path, window, cx);
         } else {

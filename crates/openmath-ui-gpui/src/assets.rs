@@ -5,7 +5,8 @@ use gpui_kit::{App, AssetSource, Result, SharedString};
 const EQUATION_MARK: &str = "openmath/equation-mark.svg";
 
 const JETBRAINS_MONO_REGULAR: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
-pub(crate) const STIX_TWO_MATH_REGULAR: &[u8] = include_bytes!("../assets/fonts/STIXTwoMath-Regular.otf");
+pub(crate) const STIX_TWO_MATH_REGULAR: &[u8] =
+    include_bytes!("../assets/fonts/STIXTwoMath-Regular.otf");
 const STIX_TWO_TEXT_REGULAR: &[u8] = include_bytes!("../assets/fonts/STIXTwoText-Regular.otf");
 const STIX_TWO_TEXT_ITALIC: &[u8] = include_bytes!("../assets/fonts/STIXTwoText-Italic.otf");
 const STIX_TWO_TEXT_BOLD: &[u8] = include_bytes!("../assets/fonts/STIXTwoText-Bold.otf");

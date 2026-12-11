@@ -1773,8 +1773,7 @@ impl EquationWorkspace {
                     );
                     cx.write_to_clipboard(ClipboardItem::new_string(svg));
                     self.status_level = StatusLevel::Ready;
-                    self.status_message =
-                        tr_fmt(&m.status.copied_fmt, &[("format", "SVG")]).into();
+                    self.status_message = tr_fmt(&m.status.copied_fmt, &[("format", "SVG")]).into();
                     cx.notify();
                     return;
                 }
@@ -2209,62 +2208,72 @@ impl EquationWorkspace {
                                     .into_any_element(),
                             )
                         }))
-                        .child(resizable_panel().child(div().id("editor-context-area").size_full().child(render_preview_panel(
-                            &preview_data,
-                            &PreviewHandlers {
-                                select_tab: Self::select_preview_tab,
-                                select_font: |this: &mut Self, font, _, cx| {
-                                    this.set_math_font(font, cx);
-                                },
-                                zoom_delta: Self::adjust_zoom,
-                                zoom_reset: Self::reset_zoom,
-                                toggle_vertical_rail: |this: &mut Self, _, cx| {
-                                    this.toggle_vertical_rail(cx);
-                                },
-                                set_editor_align: |this: &mut Self, align, _, cx| {
-                                    this.set_editor_align(align, cx);
-                                },
-                                set_editor_valign: |this: &mut Self, valign, _, cx| {
-                                    this.set_editor_valign(valign, cx);
-                                },
-                                apply_text_style: Self::apply_visual_text_style,
-                                apply_color: Self::apply_visual_color,
-                                insert_new_line: Self::insert_new_equation_line,
-                                toggle_eq_number: |this: &mut Self, _, cx| {
-                                    this.toggle_eq_number(cx);
-                                },
-                                insert_quick_template: Self::insert_symbol_template,
-                                copy_format: |this: &mut Self, fmt, _, cx| {
-                                    this.trigger_copy(fmt, cx);
-                                },
-                                select_slot: Self::handle_visual_slot_select,
-                                double_click: Self::handle_visual_double_click,
-                                triple_click: Self::handle_visual_triple_click,
-                                jump_to_breadcrumb: Self::jump_to_breadcrumb,
-                                commit_inline_command: Self::commit_inline_command,
-                                cancel_inline_command: Self::cancel_inline_command,
-                                begin_drag: Self::begin_visual_drag,
-                                extend_drag: Self::extend_visual_drag,
-                                finish_drag: Self::finish_visual_drag,
-                                visual_key_down: Self::handle_visual_key_down,
-                                visual_stage_click: Self::handle_visual_stage_click,
-                                matrix_op: Self::handle_matrix_edit_op,
-                                edit_chemistry: Self::edit_chemistry,
-                                save_chemistry: Self::save_chemistry,
-                                cancel_chemistry: Self::cancel_chemistry,
-                                repair: |this, latex, window, cx| {
-                                    if this.preview_repair_latex.as_deref() == Some(latex) {
-                                        this.load_latex(latex, window, cx);
-                                    }
-                                },
-                                dismiss_error: |this, _, cx| {
-                                    this.preview_error_dismissed = true;
-                                    cx.notify();
-                                },
-                            },
-                            custom_preview_body,
-                            cx,
-                        )).context_menu(editor_menu)))
+                        .child(
+                            resizable_panel().child(
+                                div()
+                                    .id("editor-context-area")
+                                    .size_full()
+                                    .child(render_preview_panel(
+                                        &preview_data,
+                                        &PreviewHandlers {
+                                            select_tab: Self::select_preview_tab,
+                                            select_font: |this: &mut Self, font, _, cx| {
+                                                this.set_math_font(font, cx);
+                                            },
+                                            zoom_delta: Self::adjust_zoom,
+                                            zoom_reset: Self::reset_zoom,
+                                            toggle_vertical_rail: |this: &mut Self, _, cx| {
+                                                this.toggle_vertical_rail(cx);
+                                            },
+                                            set_editor_align: |this: &mut Self, align, _, cx| {
+                                                this.set_editor_align(align, cx);
+                                            },
+                                            set_editor_valign: |this: &mut Self, valign, _, cx| {
+                                                this.set_editor_valign(valign, cx);
+                                            },
+                                            apply_text_style: Self::apply_visual_text_style,
+                                            apply_color: Self::apply_visual_color,
+                                            insert_new_line: Self::insert_new_equation_line,
+                                            toggle_eq_number: |this: &mut Self, _, cx| {
+                                                this.toggle_eq_number(cx);
+                                            },
+                                            insert_quick_template: Self::insert_symbol_template,
+                                            copy_format: |this: &mut Self, fmt, _, cx| {
+                                                this.trigger_copy(fmt, cx);
+                                            },
+                                            select_slot: Self::handle_visual_slot_select,
+                                            double_click: Self::handle_visual_double_click,
+                                            triple_click: Self::handle_visual_triple_click,
+                                            jump_to_breadcrumb: Self::jump_to_breadcrumb,
+                                            commit_inline_command: Self::commit_inline_command,
+                                            cancel_inline_command: Self::cancel_inline_command,
+                                            begin_drag: Self::begin_visual_drag,
+                                            extend_drag: Self::extend_visual_drag,
+                                            finish_drag: Self::finish_visual_drag,
+                                            visual_key_down: Self::handle_visual_key_down,
+                                            visual_stage_click: Self::handle_visual_stage_click,
+                                            matrix_op: Self::handle_matrix_edit_op,
+                                            edit_chemistry: Self::edit_chemistry,
+                                            save_chemistry: Self::save_chemistry,
+                                            cancel_chemistry: Self::cancel_chemistry,
+                                            repair: |this, latex, window, cx| {
+                                                if this.preview_repair_latex.as_deref()
+                                                    == Some(latex)
+                                                {
+                                                    this.load_latex(latex, window, cx);
+                                                }
+                                            },
+                                            dismiss_error: |this, _, cx| {
+                                                this.preview_error_dismissed = true;
+                                                cx.notify();
+                                            },
+                                        },
+                                        custom_preview_body,
+                                        cx,
+                                    ))
+                                    .context_menu(editor_menu),
+                            ),
+                        )
                         .child(
                             resizable_panel()
                                 .size(px(latex_pane_px))

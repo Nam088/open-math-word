@@ -359,10 +359,16 @@ fn render_compact_header(
                 .items_center()
                 .gap(px(4.0))
                 .child(
-                    compact_icon_button("narrow-theme-cycle", theme_icon, theme_label, 28.0, design)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.cycle_theme(window, cx);
-                        })),
+                    compact_icon_button(
+                        "narrow-theme-cycle",
+                        theme_icon,
+                        theme_label,
+                        28.0,
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.cycle_theme(window, cx);
+                    })),
                 )
                 .child(lang_btn)
                 .child(

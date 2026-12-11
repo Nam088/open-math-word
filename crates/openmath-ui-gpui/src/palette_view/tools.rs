@@ -187,13 +187,7 @@ fn tools_group(design: Design, caption: &'static str, content: impl IntoElement)
         .gap(px(4.0))
         .px(px(8.0))
         .py(px(4.0))
-        .child(
-            h_flex()
-                .flex_1()
-                .items_center()
-                .gap(px(4.0))
-                .child(content),
-        )
+        .child(h_flex().flex_1().items_center().gap(px(4.0)).child(content))
         .child(
             div()
                 .text_size(px(12.0))

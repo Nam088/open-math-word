@@ -254,7 +254,11 @@ impl CircuitDoc {
                     Item::Wire { .. } => 0.35,
                     Item::Dot { .. } => 0.4,
                 };
-                let bias = if matches!(item, Item::Wire { .. }) { 0.2 } else { 0.0 };
+                let bias = if matches!(item, Item::Wire { .. }) {
+                    0.2
+                } else {
+                    0.0
+                };
                 (idx, item.distance(p), reach, bias)
             })
             .filter(|(_, dist, reach, _)| dist <= reach)
@@ -414,11 +418,18 @@ impl Builder {
     /// `label_side` is +1 or -1: which side of the wire the label goes on.
     fn part(&mut self, part: Part, a: [f32; 2], b: [f32; 2], label: &str, label_side: f32) {
         let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt().max(1e-3);
+        let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2))
+            .sqrt()
+            .max(1e-3);
         let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
         // Perpendicular pointing "up" for horizontal wires and "left" for vertical ones.
         let perp = [dir[1], -dir[0]];
-        let at = |t: f32, n: f32| [mid[0] + dir[0] * t + perp[0] * n, mid[1] + dir[1] * t + perp[1] * n];
+        let at = |t: f32, n: f32| {
+            [
+                mid[0] + dir[0] * t + perp[0] * n,
+                mid[1] + dir[1] * t + perp[1] * n,
+            ]
+        };
 
         let half = match part {
             Part::Resistor | Part::Rheostat => 0.9,
@@ -481,8 +492,18 @@ impl Builder {
                 // Long thin plate is the positive pole, short one the negative.
                 self.wire(at(-0.13, -0.5), at(-0.13, 0.5));
                 self.wire(at(0.13, -0.28), at(0.13, 0.28));
-                self.prims.push(Prim::Text { at: at(-0.42, 0.42), text: "+".to_owned(), size: 0.5, italic: false });
-                self.prims.push(Prim::Text { at: at(0.42, 0.42), text: "−".to_owned(), size: 0.5, italic: false });
+                self.prims.push(Prim::Text {
+                    at: at(-0.42, 0.42),
+                    text: "+".to_owned(),
+                    size: 0.5,
+                    italic: false,
+                });
+                self.prims.push(Prim::Text {
+                    at: at(0.42, 0.42),
+                    text: "−".to_owned(),
+                    size: 0.5,
+                    italic: false,
+                });
                 label_n = 0.85;
             }
             Part::Capacitor => {
@@ -521,7 +542,9 @@ impl Builder {
     }
 
     fn arrow_head(&mut self, tail: [f32; 2], tip: [f32; 2]) {
-        let len = ((tip[0] - tail[0]).powi(2) + (tip[1] - tail[1]).powi(2)).sqrt().max(1e-3);
+        let len = ((tip[0] - tail[0]).powi(2) + (tip[1] - tail[1]).powi(2))
+            .sqrt()
+            .max(1e-3);
         let d = [(tip[0] - tail[0]) / len, (tip[1] - tail[1]) / len];
         let p = [-d[1], d[0]];
         let back = [tip[0] - d[0] * 0.25, tip[1] - d[1] * 0.25];
@@ -531,7 +554,6 @@ impl Builder {
             [back[0] - p[0] * 0.12, back[1] - p[1] * 0.12],
         ]));
     }
-
 }
 
 /// Built-in template identifiers, in gallery order.
@@ -719,9 +741,18 @@ impl Circuit {
                         r * unit_px
                     ));
                 }
-                Prim::Text { at, text, size, italic } => {
+                Prim::Text {
+                    at,
+                    text,
+                    size,
+                    italic,
+                } => {
                     let (x, y) = map(*at);
-                    let style = if *italic { " font-style=\"italic\"" } else { "" };
+                    let style = if *italic {
+                        " font-style=\"italic\""
+                    } else {
+                        ""
+                    };
                     texts.push_str(&format!(
                         "<text x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"STIX Two Text, Times New Roman, serif\" \
                          font-size=\"{:.1}\"{style} text-anchor=\"middle\" dominant-baseline=\"central\">{}</text>",
@@ -740,9 +771,14 @@ impl Circuit {
 
 /// Escapes text for SVG and turns the `R_b` shorthand into a real subscript.
 fn svg_text(text: &str) -> String {
-    let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let escaped = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
     match escaped.split_once('_') {
-        Some((base, sub)) => format!("{base}<tspan baseline-shift=\"sub\" font-size=\"70%\">{sub}</tspan>"),
+        Some((base, sub)) => {
+            format!("{base}<tspan baseline-shift=\"sub\" font-size=\"70%\">{sub}</tspan>")
+        }
         None => escaped,
     }
 }
@@ -773,7 +809,15 @@ fn paint_circuit(
     let unit = (bw / (hi[0] - lo[0])).min(bh / (hi[1] - lo[1]));
     let off_x = f32::from(bounds.origin.x) + (bw - (hi[0] - lo[0]) * unit) * 0.5;
     let off_y = f32::from(bounds.origin.y) + (bh - (hi[1] - lo[1]) * unit) * 0.5;
-    paint_prims(&circuit.prims, point(px(off_x), px(off_y)), lo, unit, ink, window, cx);
+    paint_prims(
+        &circuit.prims,
+        point(px(off_x), px(off_y)),
+        lo,
+        unit,
+        ink,
+        window,
+        cx,
+    );
 }
 
 /// Paints primitives at a fixed scale: grid point `lo` lands on `origin`, `unit` px per unit.
@@ -788,7 +832,10 @@ pub(crate) fn paint_prims(
 ) {
     let (off_x, off_y) = (f32::from(origin.x), f32::from(origin.y));
     let map = |p: [f32; 2]| -> Point<Pixels> {
-        point(px(off_x + (p[0] - lo[0]) * unit), px(off_y + (p[1] - lo[1]) * unit))
+        point(
+            px(off_x + (p[0] - lo[0]) * unit),
+            px(off_y + (p[1] - lo[1]) * unit),
+        )
     };
     let stroke = (STROKE_UNITS * unit).max(1.0);
 
@@ -808,7 +855,11 @@ pub(crate) fn paint_prims(
         }
     };
     let circle = |c: Point<Pixels>, r: f32, fill: bool, window: &mut Window| {
-        let mut b = if fill { PathBuilder::fill() } else { PathBuilder::stroke(px(stroke)) };
+        let mut b = if fill {
+            PathBuilder::fill()
+        } else {
+            PathBuilder::stroke(px(stroke))
+        };
         let left = point(c.x - px(r), c.y);
         let right = point(c.x + px(r), c.y);
         b.move_to(left);
@@ -833,7 +884,12 @@ pub(crate) fn paint_prims(
             }
             Prim::Circle(c, r) => circle(map(*c), r * unit, false, window),
             Prim::Dot(c, r) => circle(map(*c), (r * unit).max(1.5), true, window),
-            Prim::Text { at, text, size, italic } => {
+            Prim::Text {
+                at,
+                text,
+                size,
+                italic,
+            } => {
                 paint_label(text, map(*at), size * unit, *italic, ink, window, cx);
             }
         }
@@ -849,7 +905,9 @@ fn paint_label(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (base, sub) = text.split_once('_').map_or((text, None), |(b, s)| (b, Some(s)));
+    let (base, sub) = text
+        .split_once('_')
+        .map_or((text, None), |(b, s)| (b, Some(s)));
     let mut font = window.text_style().font();
     font.family = MATH_FONT.into();
     if italic {
@@ -865,7 +923,9 @@ fn paint_label(
             underline: None,
             strikethrough: None,
         };
-        window.text_system().shape_line(label, px(size), &[run], None)
+        window
+            .text_system()
+            .shape_line(label, px(size), &[run], None)
     };
     let main = shape(base, font_px, window);
     let sub_line = sub.map(|s| shape(s, font_px * 0.7, window));
@@ -874,7 +934,14 @@ fn paint_label(
     let total = main_w + sub_w;
     let x0 = f32::from(centre.x) - total * 0.5;
     let y0 = f32::from(centre.y) - font_px * 0.62;
-    let _ = main.paint(point(px(x0), px(y0)), px(font_px * 1.25), TextAlign::Left, None, window, cx);
+    let _ = main.paint(
+        point(px(x0), px(y0)),
+        px(font_px * 1.25),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
     if let Some(line) = sub_line {
         let _ = line.paint(
             point(px(x0 + main_w), px(y0 + font_px * 0.45)),

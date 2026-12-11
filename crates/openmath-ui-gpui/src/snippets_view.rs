@@ -560,9 +560,7 @@ fn render_library_menu<T: Render>(
                                 .w_full()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(
-                                    library_icon(IconName::Trash).text_color(design.destructive),
-                                )
+                                .child(library_icon(IconName::Trash).text_color(design.destructive))
                                 .child(
                                     div()
                                         .flex_1()
@@ -581,7 +579,8 @@ fn render_library_menu<T: Render>(
                                     {
                                         ws.recent_history.clear();
                                         ws.status_level = StatusLevel::Ready;
-                                        ws.status_message = tr(cx).status.cleared_history.as_str().into();
+                                        ws.status_message =
+                                            tr(cx).status.cleared_history.as_str().into();
                                         cx.notify();
                                     }
                                 });
@@ -606,24 +605,20 @@ fn search_input(
     label: &'static str,
     design: Design,
 ) -> impl IntoElement {
-    div()
-        .relative()
-        .h(px(32.0))
-        .flex_shrink_0()
-        .child(
-            Input::new(state)
-                .aria_label(label)
-                .small()
-                .size_full()
-                .px(px(8.0))
-                .py_0()
-                .rounded(px(8.0))
-                .border_color(design.stroke2)
-                .bg(design.surface)
-                .text_size(px(13.0))
-                .prefix(library_icon(IconName::Search).text_color(design.text2))
-                .cleanable(true),
-        )
+    div().relative().h(px(32.0)).flex_shrink_0().child(
+        Input::new(state)
+            .aria_label(label)
+            .small()
+            .size_full()
+            .px(px(8.0))
+            .py_0()
+            .rounded(px(8.0))
+            .border_color(design.stroke2)
+            .bg(design.surface)
+            .text_size(px(13.0))
+            .prefix(library_icon(IconName::Search).text_color(design.text2))
+            .cleanable(true),
+    )
 }
 
 fn render_save_control<T: Render>(
@@ -888,7 +883,9 @@ fn render_empty_snippets_state<T: Render>(
                                 .child(
                                     h_flex()
                                         .gap(px(8.0))
-                                        .child(library_icon(IconName::Upload).text_color(design.text))
+                                        .child(
+                                            library_icon(IconName::Upload).text_color(design.text),
+                                        )
                                         .child(m.snippets.btn_import_file.as_str()),
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -916,9 +913,7 @@ fn render_library_skeleton(design: Design) -> AnyElement {
                         .flex_shrink_0()
                         .rounded(px(6.0))
                         .bg(design.seg)
-                        .when(design.is_hc, |sq| {
-                            sq.border_1().border_color(design.stroke)
-                        }),
+                        .when(design.is_hc, |sq| sq.border_1().border_color(design.stroke)),
                 )
                 .child(
                     v_flex()

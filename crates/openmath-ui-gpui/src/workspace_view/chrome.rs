@@ -252,7 +252,9 @@ impl EquationWorkspace {
             // inset for them. Windows and Linux draw our controls on the right.
             .when(!cfg!(target_os = "macos"), |bar| bar.pl(px(12.)))
             .when(!style.is_hc, |bar| bar.border_b_0())
-            .when(style.is_hc, |bar| bar.border_b_1().border_color(style.stroke))
+            .when(style.is_hc, |bar| {
+                bar.border_b_1().border_color(style.stroke)
+            })
             .bg(style.bg)
             .child(
                 h_flex()

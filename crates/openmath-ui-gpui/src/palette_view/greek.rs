@@ -12,53 +12,217 @@ struct GreekSymbol {
 }
 
 const LOWERCASE: [GreekSymbol; 24] = [
-    GreekSymbol { glyph: "α", template: r"\alpha", tooltip: "alpha" },
-    GreekSymbol { glyph: "β", template: r"\beta", tooltip: "beta" },
-    GreekSymbol { glyph: "γ", template: r"\gamma", tooltip: "gamma" },
-    GreekSymbol { glyph: "δ", template: r"\delta", tooltip: "delta" },
-    GreekSymbol { glyph: "ε", template: r"\epsilon", tooltip: "epsilon" },
-    GreekSymbol { glyph: "ζ", template: r"\zeta", tooltip: "zeta" },
-    GreekSymbol { glyph: "η", template: r"\eta", tooltip: "eta" },
-    GreekSymbol { glyph: "θ", template: r"\theta", tooltip: "theta" },
-    GreekSymbol { glyph: "ι", template: r"\iota", tooltip: "iota" },
-    GreekSymbol { glyph: "κ", template: r"\kappa", tooltip: "kappa" },
-    GreekSymbol { glyph: "λ", template: r"\lambda", tooltip: "lambda" },
-    GreekSymbol { glyph: "μ", template: r"\mu", tooltip: "mu" },
-    GreekSymbol { glyph: "ν", template: r"\nu", tooltip: "nu" },
-    GreekSymbol { glyph: "ξ", template: r"\xi", tooltip: "xi" },
-    GreekSymbol { glyph: "ο", template: "o", tooltip: "omicron" },
-    GreekSymbol { glyph: "π", template: r"\pi", tooltip: "pi" },
-    GreekSymbol { glyph: "ρ", template: r"\rho", tooltip: "rho" },
-    GreekSymbol { glyph: "σ", template: r"\sigma", tooltip: "sigma" },
-    GreekSymbol { glyph: "τ", template: r"\tau", tooltip: "tau" },
-    GreekSymbol { glyph: "υ", template: r"\upsilon", tooltip: "upsilon" },
-    GreekSymbol { glyph: "φ", template: r"\phi", tooltip: "phi" },
-    GreekSymbol { glyph: "χ", template: r"\chi", tooltip: "chi" },
-    GreekSymbol { glyph: "ψ", template: r"\psi", tooltip: "psi" },
-    GreekSymbol { glyph: "ω", template: r"\omega", tooltip: "omega" },
+    GreekSymbol {
+        glyph: "α",
+        template: r"\alpha",
+        tooltip: "alpha",
+    },
+    GreekSymbol {
+        glyph: "β",
+        template: r"\beta",
+        tooltip: "beta",
+    },
+    GreekSymbol {
+        glyph: "γ",
+        template: r"\gamma",
+        tooltip: "gamma",
+    },
+    GreekSymbol {
+        glyph: "δ",
+        template: r"\delta",
+        tooltip: "delta",
+    },
+    GreekSymbol {
+        glyph: "ε",
+        template: r"\epsilon",
+        tooltip: "epsilon",
+    },
+    GreekSymbol {
+        glyph: "ζ",
+        template: r"\zeta",
+        tooltip: "zeta",
+    },
+    GreekSymbol {
+        glyph: "η",
+        template: r"\eta",
+        tooltip: "eta",
+    },
+    GreekSymbol {
+        glyph: "θ",
+        template: r"\theta",
+        tooltip: "theta",
+    },
+    GreekSymbol {
+        glyph: "ι",
+        template: r"\iota",
+        tooltip: "iota",
+    },
+    GreekSymbol {
+        glyph: "κ",
+        template: r"\kappa",
+        tooltip: "kappa",
+    },
+    GreekSymbol {
+        glyph: "λ",
+        template: r"\lambda",
+        tooltip: "lambda",
+    },
+    GreekSymbol {
+        glyph: "μ",
+        template: r"\mu",
+        tooltip: "mu",
+    },
+    GreekSymbol {
+        glyph: "ν",
+        template: r"\nu",
+        tooltip: "nu",
+    },
+    GreekSymbol {
+        glyph: "ξ",
+        template: r"\xi",
+        tooltip: "xi",
+    },
+    GreekSymbol {
+        glyph: "ο",
+        template: "o",
+        tooltip: "omicron",
+    },
+    GreekSymbol {
+        glyph: "π",
+        template: r"\pi",
+        tooltip: "pi",
+    },
+    GreekSymbol {
+        glyph: "ρ",
+        template: r"\rho",
+        tooltip: "rho",
+    },
+    GreekSymbol {
+        glyph: "σ",
+        template: r"\sigma",
+        tooltip: "sigma",
+    },
+    GreekSymbol {
+        glyph: "τ",
+        template: r"\tau",
+        tooltip: "tau",
+    },
+    GreekSymbol {
+        glyph: "υ",
+        template: r"\upsilon",
+        tooltip: "upsilon",
+    },
+    GreekSymbol {
+        glyph: "φ",
+        template: r"\phi",
+        tooltip: "phi",
+    },
+    GreekSymbol {
+        glyph: "χ",
+        template: r"\chi",
+        tooltip: "chi",
+    },
+    GreekSymbol {
+        glyph: "ψ",
+        template: r"\psi",
+        tooltip: "psi",
+    },
+    GreekSymbol {
+        glyph: "ω",
+        template: r"\omega",
+        tooltip: "omega",
+    },
 ];
 
 const UPPERCASE: [GreekSymbol; 11] = [
-    GreekSymbol { glyph: "Γ", template: r"\Gamma", tooltip: "Gamma" },
-    GreekSymbol { glyph: "Δ", template: r"\Delta", tooltip: "Delta" },
-    GreekSymbol { glyph: "Θ", template: r"\Theta", tooltip: "Theta" },
-    GreekSymbol { glyph: "Λ", template: r"\Lambda", tooltip: "Lambda" },
-    GreekSymbol { glyph: "Ξ", template: r"\Xi", tooltip: "Xi" },
-    GreekSymbol { glyph: "Π", template: r"\Pi", tooltip: "Pi" },
-    GreekSymbol { glyph: "Σ", template: r"\Sigma", tooltip: "Sigma" },
-    GreekSymbol { glyph: "Υ", template: r"\Upsilon", tooltip: "Upsilon" },
-    GreekSymbol { glyph: "Φ", template: r"\Phi", tooltip: "Phi" },
-    GreekSymbol { glyph: "Ψ", template: r"\Psi", tooltip: "Psi" },
-    GreekSymbol { glyph: "Ω", template: r"\Omega", tooltip: "Omega" },
+    GreekSymbol {
+        glyph: "Γ",
+        template: r"\Gamma",
+        tooltip: "Gamma",
+    },
+    GreekSymbol {
+        glyph: "Δ",
+        template: r"\Delta",
+        tooltip: "Delta",
+    },
+    GreekSymbol {
+        glyph: "Θ",
+        template: r"\Theta",
+        tooltip: "Theta",
+    },
+    GreekSymbol {
+        glyph: "Λ",
+        template: r"\Lambda",
+        tooltip: "Lambda",
+    },
+    GreekSymbol {
+        glyph: "Ξ",
+        template: r"\Xi",
+        tooltip: "Xi",
+    },
+    GreekSymbol {
+        glyph: "Π",
+        template: r"\Pi",
+        tooltip: "Pi",
+    },
+    GreekSymbol {
+        glyph: "Σ",
+        template: r"\Sigma",
+        tooltip: "Sigma",
+    },
+    GreekSymbol {
+        glyph: "Υ",
+        template: r"\Upsilon",
+        tooltip: "Upsilon",
+    },
+    GreekSymbol {
+        glyph: "Φ",
+        template: r"\Phi",
+        tooltip: "Phi",
+    },
+    GreekSymbol {
+        glyph: "Ψ",
+        template: r"\Psi",
+        tooltip: "Psi",
+    },
+    GreekSymbol {
+        glyph: "Ω",
+        template: r"\Omega",
+        tooltip: "Omega",
+    },
 ];
 
 const VARIANTS: [GreekSymbol; 6] = [
-    GreekSymbol { glyph: "ϵ", template: r"\varepsilon", tooltip: "varepsilon" },
-    GreekSymbol { glyph: "ϑ", template: r"\vartheta", tooltip: "vartheta" },
-    GreekSymbol { glyph: "ϰ", template: r"\varkappa", tooltip: "varkappa" },
-    GreekSymbol { glyph: "ϖ", template: r"\varpi", tooltip: "varpi" },
-    GreekSymbol { glyph: "ϱ", template: r"\varrho", tooltip: "varrho" },
-    GreekSymbol { glyph: "ϕ", template: r"\varphi", tooltip: "varphi" },
+    GreekSymbol {
+        glyph: "ϵ",
+        template: r"\varepsilon",
+        tooltip: "varepsilon",
+    },
+    GreekSymbol {
+        glyph: "ϑ",
+        template: r"\vartheta",
+        tooltip: "vartheta",
+    },
+    GreekSymbol {
+        glyph: "ϰ",
+        template: r"\varkappa",
+        tooltip: "varkappa",
+    },
+    GreekSymbol {
+        glyph: "ϖ",
+        template: r"\varpi",
+        tooltip: "varpi",
+    },
+    GreekSymbol {
+        glyph: "ϱ",
+        template: r"\varrho",
+        tooltip: "varrho",
+    },
+    GreekSymbol {
+        glyph: "ϕ",
+        template: r"\varphi",
+        tooltip: "varphi",
+    },
 ];
 
 struct LetterlikeSymbol {
@@ -68,10 +232,26 @@ struct LetterlikeSymbol {
 }
 
 const LETTERLIKE: [LetterlikeSymbol; 6] = [
-    LetterlikeSymbol { glyph: "ℵ", template: r"\aleph", tooltip: |_| "aleph" },
-    LetterlikeSymbol { glyph: "ℏ", template: r"\hbar", tooltip: |_| "hbar" },
-    LetterlikeSymbol { glyph: "ℓ", template: r"\ell", tooltip: |_| "ell" },
-    LetterlikeSymbol { glyph: "℘", template: r"\wp", tooltip: |_| "wp" },
+    LetterlikeSymbol {
+        glyph: "ℵ",
+        template: r"\aleph",
+        tooltip: |_| "aleph",
+    },
+    LetterlikeSymbol {
+        glyph: "ℏ",
+        template: r"\hbar",
+        tooltip: |_| "hbar",
+    },
+    LetterlikeSymbol {
+        glyph: "ℓ",
+        template: r"\ell",
+        tooltip: |_| "ell",
+    },
+    LetterlikeSymbol {
+        glyph: "℘",
+        template: r"\wp",
+        tooltip: |_| "wp",
+    },
     LetterlikeSymbol {
         glyph: "ℜ",
         template: r"\Re",

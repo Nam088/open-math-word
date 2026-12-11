@@ -568,11 +568,16 @@ pub(super) fn render_graph_group(
 
     let button = styled
         .child(
-            div().h(px(32.0)).flex().items_center().justify_center().child(
-                Icon::new(IconName::ChartSpline)
-                    .with_size(px(20.0))
-                    .text_color(icon_color),
-            ),
+            div()
+                .h(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(IconName::ChartSpline)
+                        .with_size(px(20.0))
+                        .text_color(icon_color),
+                ),
         )
         .child(
             div()

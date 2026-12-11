@@ -6,23 +6,22 @@
 //! action keeps working on "the current equation" unchanged.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
-    Window, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use openmath_domain::CopyFormat;
 
+use super::EditorVAlign;
 use super::EquationWorkspace;
 use crate::design::Design;
 use crate::i18n::{fmt as tr_fmt, tr};
-use crate::tool_dialogs::ActiveDialog;
 use crate::preview_view::PreviewTab;
-use super::EditorVAlign;
+use crate::tool_dialogs::ActiveDialog;
 use crate::visual_editor::{EditorAlign, VisualHistory};
 use openmath_domain::MathFontChoice;
 
@@ -157,7 +156,10 @@ impl EquationWorkspace {
         let latex = if idx == self.active_doc {
             self.current_latex(cx)
         } else {
-            self.doc_tabs.get(idx).map(|t| t.latex.clone()).unwrap_or_default()
+            self.doc_tabs
+                .get(idx)
+                .map(|t| t.latex.clone())
+                .unwrap_or_default()
         };
         self.new_doc(latex, window, cx);
     }
@@ -259,7 +261,11 @@ impl EquationWorkspace {
             item = if selected {
                 let item = item
                     .bg(design.surface)
-                    .text_color(if design.is_hc { design.accent_text } else { design.text })
+                    .text_color(if design.is_hc {
+                        design.accent_text
+                    } else {
+                        design.text
+                    })
                     .font_weight(FontWeight::MEDIUM);
                 if design.is_hc {
                     item.border_1().border_color(design.accent_line)
@@ -274,9 +280,14 @@ impl EquationWorkspace {
 
             let ws = ws.clone();
             strip = strip.child(item.context_menu(move |menu, _, _| {
-                menu.item(ws_item(&ws, m.editor.tab_new.as_str(), Some(IconName::Plus), |t, w, cx| {
-                    t.new_doc(String::new(), w, cx);
-                }))
+                menu.item(ws_item(
+                    &ws,
+                    m.editor.tab_new.as_str(),
+                    Some(IconName::Plus),
+                    |t, w, cx| {
+                        t.new_doc(String::new(), w, cx);
+                    },
+                ))
                 .item(ws_item(
                     &ws,
                     m.editor.tab_duplicate.as_str(),
@@ -306,7 +317,12 @@ impl EquationWorkspace {
         }
 
         let add = design
-            .icon_button("doc-tab-new", IconName::Plus, m.editor.tab_new.as_str(), 28.)
+            .icon_button(
+                "doc-tab-new",
+                IconName::Plus,
+                m.editor.tab_new.as_str(),
+                28.,
+            )
             .on_click(cx.listener(|this, _, window, cx| this.new_doc(String::new(), window, cx)));
 
         h_flex()
@@ -344,8 +360,10 @@ impl EquationWorkspace {
                 let ws = ws.clone();
                 move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                     let pick = |label: &'static str, value: EditorAlign| {
-                        ws_item(&ws, label, None, move |t, _, cx| t.set_editor_align(value, cx))
-                            .checked(align == value)
+                        ws_item(&ws, label, None, move |t, _, cx| {
+                            t.set_editor_align(value, cx)
+                        })
+                        .checked(align == value)
                     };
                     menu.item(pick(e.ctx_align_left.as_str(), EditorAlign::Left))
                         .item(pick(e.ctx_align_center.as_str(), EditorAlign::Center))
@@ -353,20 +371,32 @@ impl EquationWorkspace {
                 }
             };
             let actions: [(&'static str, Option<IconName>, WsAction); 6] = [
-                (e.ctx_undo.as_str(), Some(IconName::Undo2), |t, w, cx| t.undo_visual(w, cx)),
-                (e.ctx_redo.as_str(), Some(IconName::Redo2), |t, w, cx| t.redo_visual(w, cx)),
+                (e.ctx_undo.as_str(), Some(IconName::Undo2), |t, w, cx| {
+                    t.undo_visual(w, cx)
+                }),
+                (e.ctx_redo.as_str(), Some(IconName::Redo2), |t, w, cx| {
+                    t.redo_visual(w, cx)
+                }),
                 (e.ctx_cut.as_str(), Some(IconName::Scissors), |t, w, cx| {
                     t.copy_visual_selection(true, w, cx);
                 }),
                 (e.ctx_copy.as_str(), Some(IconName::Copy), |t, w, cx| {
                     t.copy_visual_selection(false, w, cx);
                 }),
-                (e.ctx_paste.as_str(), Some(IconName::ClipboardPaste), |t, w, cx| {
-                    t.paste_in_visual_editor(w, cx);
-                }),
-                (e.ctx_select_all.as_str(), Some(IconName::SquareDashedMousePointer), |t, _, cx| {
-                    t.select_all_visual(cx);
-                }),
+                (
+                    e.ctx_paste.as_str(),
+                    Some(IconName::ClipboardPaste),
+                    |t, w, cx| {
+                        t.paste_in_visual_editor(w, cx);
+                    },
+                ),
+                (
+                    e.ctx_select_all.as_str(),
+                    Some(IconName::SquareDashedMousePointer),
+                    |t, _, cx| {
+                        t.select_all_visual(cx);
+                    },
+                ),
             ];
             let mut menu = menu;
             for (idx, (label, icon, action)) in actions.into_iter().enumerate() {
@@ -377,47 +407,97 @@ impl EquationWorkspace {
             }
             menu.separator()
                 .submenu(e.ctx_copy_as.as_str(), window, cx, copy_as)
-                .item(ws_item(&ws, e.ctx_insert_word.as_str(), Some(IconName::FileInput), |t, _, cx| {
-                    t.trigger_primary_insert(cx);
-                }))
-                .item(ws_item(&ws, e.ctx_update_word.as_str(), Some(IconName::RefreshCw), |t, _, cx| {
-                    t.trigger_office_update(cx);
-                }))
-                .item(ws_item(&ws, e.ctx_read_word.as_str(), Some(IconName::FileOutput), |t, w, cx| {
-                    t.read_from_office(w, cx);
-                }))
-                .item(ws_item(&ws, e.ctx_paste_clipboard.as_str(), Some(IconName::Clipboard), |t, w, cx| {
-                    t.read_from_clipboard(w, cx);
-                }))
+                .item(ws_item(
+                    &ws,
+                    e.ctx_insert_word.as_str(),
+                    Some(IconName::FileInput),
+                    |t, _, cx| {
+                        t.trigger_primary_insert(cx);
+                    },
+                ))
+                .item(ws_item(
+                    &ws,
+                    e.ctx_update_word.as_str(),
+                    Some(IconName::RefreshCw),
+                    |t, _, cx| {
+                        t.trigger_office_update(cx);
+                    },
+                ))
+                .item(ws_item(
+                    &ws,
+                    e.ctx_read_word.as_str(),
+                    Some(IconName::FileOutput),
+                    |t, w, cx| {
+                        t.read_from_office(w, cx);
+                    },
+                ))
+                .item(ws_item(
+                    &ws,
+                    e.ctx_paste_clipboard.as_str(),
+                    Some(IconName::Clipboard),
+                    |t, w, cx| {
+                        t.read_from_clipboard(w, cx);
+                    },
+                ))
                 .separator()
                 .item(ws_item(&ws, e.ctx_new_line.as_str(), None, |t, w, cx| {
                     t.insert_new_equation_line(w, cx);
                 }))
                 .item(
-                    ws_item(&ws, e.ctx_eq_number.as_str(), Some(IconName::Hash), |t, _, cx| {
-                        t.toggle_eq_number(cx);
-                    })
+                    ws_item(
+                        &ws,
+                        e.ctx_eq_number.as_str(),
+                        Some(IconName::Hash),
+                        |t, _, cx| {
+                            t.toggle_eq_number(cx);
+                        },
+                    )
                     .checked(numbered),
                 )
                 .submenu(e.ctx_align.as_str(), window, cx, align_menu)
                 .separator()
-                .item(ws_item(&ws, e.ctx_save_snippet.as_str(), Some(IconName::Bookmark), |t, w, cx| {
-                    t.open_dialog(ActiveDialog::SaveTemplate, w, cx);
-                }))
-                .item(ws_item(&ws, e.ctx_graph.as_str(), Some(IconName::ChartSpline), |t, w, cx| {
-                    t.toggle_graph_view(w, cx);
-                }))
-                .item(ws_item(&ws, e.ctx_circuit.as_str(), Some(IconName::CircuitBoard), |t, w, cx| {
-                    t.open_dialog(ActiveDialog::Circuit, w, cx);
-                }))
-                .item(ws_item(&ws, e.tab_new.as_str(), Some(IconName::Plus), |t, w, cx| {
-                    t.new_doc(String::new(), w, cx);
-                }))
+                .item(ws_item(
+                    &ws,
+                    e.ctx_save_snippet.as_str(),
+                    Some(IconName::Bookmark),
+                    |t, w, cx| {
+                        t.open_dialog(ActiveDialog::SaveTemplate, w, cx);
+                    },
+                ))
+                .item(ws_item(
+                    &ws,
+                    e.ctx_graph.as_str(),
+                    Some(IconName::ChartSpline),
+                    |t, w, cx| {
+                        t.toggle_graph_view(w, cx);
+                    },
+                ))
+                .item(ws_item(
+                    &ws,
+                    e.ctx_circuit.as_str(),
+                    Some(IconName::CircuitBoard),
+                    |t, w, cx| {
+                        t.open_dialog(ActiveDialog::Circuit, w, cx);
+                    },
+                ))
+                .item(ws_item(
+                    &ws,
+                    e.tab_new.as_str(),
+                    Some(IconName::Plus),
+                    |t, w, cx| {
+                        t.new_doc(String::new(), w, cx);
+                    },
+                ))
                 .separator()
                 .item(
-                    ws_item(&ws, e.ctx_clear.as_str(), Some(IconName::Eraser), |t, w, cx| {
-                        t.load_latex("", w, cx);
-                    })
+                    ws_item(
+                        &ws,
+                        e.ctx_clear.as_str(),
+                        Some(IconName::Eraser),
+                        |t, w, cx| {
+                            t.load_latex("", w, cx);
+                        },
+                    )
                     .danger(),
                 )
         }

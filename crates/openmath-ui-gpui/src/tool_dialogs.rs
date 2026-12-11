@@ -79,7 +79,10 @@ impl Default for OcrState {
             recognized_latex: "y = x^{2} + 2x + 1".to_owned(),
             confidence_high: true,
             alternatives: vec![
-                ("y = x² + 2x + l".to_owned(), "y = x^{2} + 2x + l".to_owned()),
+                (
+                    "y = x² + 2x + l".to_owned(),
+                    "y = x^{2} + 2x + l".to_owned(),
+                ),
                 ("y = x² + 2x+1".to_owned(), "y = x^{2} + 2x+1".to_owned()),
             ],
         }
@@ -327,11 +330,15 @@ fn fold_vietnamese(input: &str) -> String {
         .map(|ch| match ch {
             'à' | 'á' | 'ạ' | 'ả' | 'ã' | 'â' | 'ầ' | 'ấ' | 'ậ' | 'ẩ' | 'ẫ' | 'ă' | 'ằ' | 'ắ'
             | 'ặ' | 'ẳ' | 'ẵ' => 'a',
-            'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => 'e',
+            'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => {
+                'e'
+            }
             'ì' | 'í' | 'ị' | 'ỉ' | 'ĩ' => 'i',
             'ò' | 'ó' | 'ọ' | 'ỏ' | 'õ' | 'ô' | 'ồ' | 'ố' | 'ộ' | 'ổ' | 'ỗ' | 'ơ' | 'ờ' | 'ớ'
             | 'ợ' | 'ở' | 'ỡ' => 'o',
-            'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => 'u',
+            'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => {
+                'u'
+            }
             'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
             'đ' => 'd',
             other => other,
@@ -497,60 +504,62 @@ fn render_save_template_body(
     let include_latex = workspace.save_dialog_state.include_latex;
     let pin_to_ribbon = workspace.save_dialog_state.pin_to_ribbon;
 
-    let category_pills = h_flex().flex_wrap().gap(px(4.0)).children(
-        categories.into_iter().enumerate().map(|(idx, cat)| {
-            let active = idx == active_cat_idx;
-            div()
-                .id(("save-cat-chip", idx))
-                .role(Role::Button)
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.0))
-                .line_height(px(16.0))
-                .when(active, |chip| chip.font_weight(FontWeight::MEDIUM))
-                .cursor_pointer()
-                .border_1()
-                .border_color(if active {
-                    if design.is_hc {
-                        design.accent_line
+    let category_pills =
+        h_flex()
+            .flex_wrap()
+            .gap(px(4.0))
+            .children(categories.into_iter().enumerate().map(|(idx, cat)| {
+                let active = idx == active_cat_idx;
+                div()
+                    .id(("save-cat-chip", idx))
+                    .role(Role::Button)
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .when(active, |chip| chip.font_weight(FontWeight::MEDIUM))
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(if active {
+                        if design.is_hc {
+                            design.accent_line
+                        } else {
+                            design.stroke2
+                        }
                     } else {
-                        design.stroke2
-                    }
-                } else {
-                    design.stroke
-                })
-                .bg(if active && !design.is_hc {
-                    design.subtle
-                } else {
-                    design.surface
-                })
-                .text_color(if active {
-                    if design.is_hc {
-                        design.accent_text
+                        design.stroke
+                    })
+                    .bg(if active && !design.is_hc {
+                        design.subtle
                     } else {
-                        design.text
-                    }
-                } else {
-                    design.text2
-                })
-                .hover(move |s| {
-                    if active {
-                        s.border_color(hover_border)
+                        design.surface
+                    })
+                    .text_color(if active {
+                        if design.is_hc {
+                            design.accent_text
+                        } else {
+                            design.text
+                        }
                     } else {
-                        s.bg(hover).border_color(hover_border)
-                    }
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.save_dialog_state.category_idx = idx;
-                    cx.notify();
-                }))
-                .child(cat.to_owned())
-        }),
-    );
+                        design.text2
+                    })
+                    .hover(move |s| {
+                        if active {
+                            s.border_color(hover_border)
+                        } else {
+                            s.bg(hover).border_color(hover_border)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.save_dialog_state.category_idx = idx;
+                        cx.notify();
+                    }))
+                    .child(cat.to_owned())
+            }));
 
     v_flex()
         .flex_shrink_0()
@@ -991,7 +1000,10 @@ fn render_ocr_body(
                 ),
         )
         .child(confidence_row)
-        .child(field_label(m.dialogs.ocr_alternatives_label.as_str(), design))
+        .child(field_label(
+            m.dialogs.ocr_alternatives_label.as_str(),
+            design,
+        ))
         .child(alt_chips);
 
     let footer = h_flex()
@@ -1272,10 +1284,7 @@ fn paint_ink_stroke(
 }
 
 /// Idle `Ảnh` drop/paste area inside the OCR modal (`200px`).
-fn render_ocr_image_dropzone(
-    design: &Design,
-    cx: &mut Context<EquationWorkspace>,
-) -> AnyElement {
+fn render_ocr_image_dropzone(design: &Design, cx: &mut Context<EquationWorkspace>) -> AnyElement {
     let m = tr(cx);
     v_flex()
         .w_full()
@@ -1509,18 +1518,14 @@ fn render_ocr_scanning_state(
                 .text_color(design.text2)
                 .child(m.dialogs.ocr_scanning_hint.as_str()),
         )
-        .child(
-            h_flex()
-                .w_full()
-                .justify_end()
-                .child(
-                    secondary_button("ocr-scan-cancel", m.common.cancel.as_str(), None, design)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.ocr_state.recognizing = false;
-                            cx.notify();
-                        })),
-                ),
-        )
+        .child(h_flex().w_full().justify_end().child(
+            secondary_button("ocr-scan-cancel", m.common.cancel.as_str(), None, design).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.ocr_state.recognizing = false;
+                    cx.notify();
+                }),
+            ),
+        ))
         .into_any_element()
 }
 
@@ -1576,11 +1581,7 @@ fn render_welcome_body(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            Icon::new(icon)
-                                .with_size(px(16.0))
-                                .text_color(design.text2),
-                        ),
+                        .child(Icon::new(icon).with_size(px(16.0)).text_color(design.text2)),
                 )
                 .child(
                     div()
@@ -1654,18 +1655,25 @@ fn render_welcome_body(
                 .child(
                     design
                         .segmented()
-                        .children(TextInputMode::ALL.into_iter().enumerate().map(|(idx, mode)| {
-                            modal_segment(
-                                ("welcome-input-mode", idx),
-                                mode.label(),
-                                active_input_mode == mode,
-                                design,
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.welcome_prefs.text_input_mode = mode;
-                                cx.notify();
-                            }))
-                        })),
+                        .children(
+                            TextInputMode::ALL
+                                .into_iter()
+                                .enumerate()
+                                .map(|(idx, mode)| {
+                                    modal_segment(
+                                        ("welcome-input-mode", idx),
+                                        mode.label(),
+                                        active_input_mode == mode,
+                                        design,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.welcome_prefs.text_input_mode = mode;
+                                            cx.notify();
+                                        },
+                                    ))
+                                }),
+                        ),
                 ),
         )
         .child(
@@ -1682,12 +1690,14 @@ fn render_welcome_body(
                                 active_locale == loc,
                                 design,
                             )
-                            .on_click(cx.listener(move |_this, _, _, cx| {
-                                if current_locale(cx) != loc {
-                                    set_locale(loc, cx);
-                                    cx.notify();
-                                }
-                            }))
+                            .on_click(cx.listener(
+                                move |_this, _, _, cx| {
+                                    if current_locale(cx) != loc {
+                                        set_locale(loc, cx);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
                         })),
                 ),
         );
@@ -1710,11 +1720,14 @@ fn render_welcome_body(
             })),
         )
         .child(
-            primary_button("welcome-start", m.dialogs.welcome_btn_start.as_str(), design).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.close_dialog(cx);
-                }),
-            ),
+            primary_button(
+                "welcome-start",
+                m.dialogs.welcome_btn_start.as_str(),
+                design,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_dialog(cx);
+            })),
         );
 
     v_flex()
@@ -1775,77 +1788,78 @@ fn render_shortcuts_body(
             ),
         );
 
-    let grid = if total_matches == 0 {
-        v_flex()
-            .w_full()
-            .py(px(28.0))
-            .items_center()
-            .justify_center()
-            .gap(px(4.0))
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(design.text)
-                    .child(m.dialogs.shortcuts_empty_title.as_str()),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .text_color(design.text2)
-                    .child(fmt(
-                        &m.dialogs.shortcuts_empty_desc_fmt,
-                        &[("query", query.trim())],
-                    )),
-            )
-            .into_any_element()
-    } else {
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .items_start()
-            .gap(px(24.0))
-            .children(groups.into_iter().filter(|(_, items)| !items.is_empty()).map(
-                |(group_title, items)| {
-                    v_flex()
-                        .flex_1()
-                        .min_w(px(200.0))
-                        .child(
-                            div()
-                                .mb(px(8.0))
-                                .text_size(px(12.0))
-                                .line_height(px(16.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(design.text2)
-                                .child(group_title),
-                        )
-                        .children(items.into_iter().map(|entry| {
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .min_h(px(32.0))
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .text_size(px(13.0))
+    let grid =
+        if total_matches == 0 {
+            v_flex()
+                .w_full()
+                .py(px(28.0))
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(design.text)
+                        .child(m.dialogs.shortcuts_empty_title.as_str()),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .text_color(design.text2)
+                        .child(fmt(
+                            &m.dialogs.shortcuts_empty_desc_fmt,
+                            &[("query", query.trim())],
+                        )),
+                )
+                .into_any_element()
+        } else {
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_start()
+                .gap(px(24.0))
+                .children(
+                    groups
+                        .into_iter()
+                        .filter(|(_, items)| !items.is_empty())
+                        .map(|(group_title, items)| {
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(200.0))
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_color(design.text)
-                                        .child(entry.label),
+                                        .mb(px(8.0))
+                                        .text_size(px(12.0))
+                                        .line_height(px(16.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(design.text2)
+                                        .child(group_title),
                                 )
-                                .child(
+                                .children(items.into_iter().map(|entry| {
                                     h_flex()
-                                        .flex_shrink_0()
-                                        .gap(px(4.0))
-                                        .children(entry.keys.iter().map(|&key| design.keycap(key))),
-                                )
-                        }))
-                },
-            ))
-            .into_any_element()
-    };
+                                        .w_full()
+                                        .min_w_0()
+                                        .min_h(px(32.0))
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(12.0))
+                                        .text_size(px(13.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_color(design.text)
+                                                .child(entry.label),
+                                        )
+                                        .child(h_flex().flex_shrink_0().gap(px(4.0)).children(
+                                            entry.keys.iter().map(|&key| design.keycap(key)),
+                                        ))
+                                }))
+                        }),
+                )
+                .into_any_element()
+        };
 
     v_flex()
         .flex_shrink_0()
@@ -1854,19 +1868,13 @@ fn render_shortcuts_body(
         .gap(px(16.0))
         .child(search_bar)
         .child(grid)
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .w_full()
-                .justify_end()
-                .child(
-                    primary_button("shortcuts-close", m.common.close.as_str(), design).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.close_dialog(cx);
-                        }),
-                    ),
-                ),
-        )
+        .child(h_flex().flex_shrink_0().w_full().justify_end().child(
+            primary_button("shortcuts-close", m.common.close.as_str(), design).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.close_dialog(cx);
+                }),
+            ),
+        ))
         .into_any_element()
 }
 
@@ -2034,12 +2042,15 @@ fn modal_segment(
                 } else {
                     design.text
                 })
-                .when(design.is_hc, |s| s.border_1().border_color(design.accent_line))
-                .when(!design.is_dark, |s| s.shadow(vec![design.drop_shadow(1.0, 2.0)]))
+                .when(design.is_hc, |s| {
+                    s.border_1().border_color(design.accent_line)
+                })
+                .when(!design.is_dark, |s| {
+                    s.shadow(vec![design.drop_shadow(1.0, 2.0)])
+                })
         })
         .when(!selected, |seg| {
-            seg.text_color(design.text2)
-                .hover(move |s| s.bg(hover))
+            seg.text_color(design.text2).hover(move |s| s.bg(hover))
         })
         .child(label)
 }
@@ -2130,15 +2141,13 @@ fn dialog_checkbox(
                         } else {
                             design.text
                         })
-                        .child(
-                            Icon::new(IconName::Check)
-                                .with_size(px(12.0))
-                                .text_color(if design.is_hc {
-                                    design.on_accent
-                                } else {
-                                    design.surface
-                                }),
-                        )
+                        .child(Icon::new(IconName::Check).with_size(px(12.0)).text_color(
+                            if design.is_hc {
+                                design.on_accent
+                            } else {
+                                design.surface
+                            },
+                        ))
                 })
                 .when(!checked, |box_el| {
                     box_el.border_1().border_color(design.text3)

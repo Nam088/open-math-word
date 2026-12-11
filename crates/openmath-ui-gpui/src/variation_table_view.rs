@@ -200,18 +200,18 @@ impl BoundaryCol {
 
     const fn outgoing_pos(&self) -> VerticalPos {
         match self {
-            Self::LeftEnd { pos, .. }
-            | Self::RightEnd { pos, .. }
-            | Self::Critical { pos, .. } => *pos,
+            Self::LeftEnd { pos, .. } | Self::RightEnd { pos, .. } | Self::Critical { pos, .. } => {
+                *pos
+            }
             Self::Pole { right_pos, .. } => *right_pos,
         }
     }
 
     const fn incoming_pos(&self) -> VerticalPos {
         match self {
-            Self::LeftEnd { pos, .. }
-            | Self::RightEnd { pos, .. }
-            | Self::Critical { pos, .. } => *pos,
+            Self::LeftEnd { pos, .. } | Self::RightEnd { pos, .. } | Self::Critical { pos, .. } => {
+                *pos
+            }
             Self::Pole { left_pos, .. } => *left_pos,
         }
     }
@@ -242,7 +242,12 @@ struct VariationAnalysis {
 }
 
 impl VariationAnalysis {
-    fn caption(&self, mode: VariationTableMode, show_extrema: bool, m: &'static Messages) -> String {
+    fn caption(
+        &self,
+        mode: VariationTableMode,
+        show_extrema: bool,
+        m: &'static Messages,
+    ) -> String {
         let conj = m.table.conjunction_and.as_str();
         let mut inc_intervals = Vec::new();
         let mut dec_intervals = Vec::new();
@@ -276,7 +281,10 @@ impl VariationAnalysis {
             (false, false) => {
                 let inc = join_list(&inc_intervals, conj);
                 let dec = join_list(&dec_intervals, conj);
-                fmt(&m.table.caption_inc_dec_fmt, &[("inc", &inc), ("dec", &dec)])
+                fmt(
+                    &m.table.caption_inc_dec_fmt,
+                    &[("inc", &inc), ("dec", &dec)],
+                )
             }
             (false, true) => {
                 let list = join_list(&inc_intervals, conj);
@@ -1002,7 +1010,10 @@ fn tokenize(input: &str, m: &'static Messages) -> Result<Vec<Token>, String> {
             let num: f64 = input[start..i].parse().map_err(|_| {
                 fmt(
                     &m.graph.err_invalid_number_fmt,
-                    &[("token", &input[start..i]), ("pos", &(start + 1).to_string())],
+                    &[
+                        ("token", &input[start..i]),
+                        ("pos", &(start + 1).to_string()),
+                    ],
                 )
             })?;
             tokens.push(Token::Number(num));
@@ -1424,9 +1435,7 @@ fn analyze_rational(func: &RationalFunc, m: &'static Messages) -> VariationAnaly
     // f'(x) = (P'Q - PQ') / Q^2
     let p_prime = func.num.derivative();
     let q_prime = func.den.derivative();
-    let deriv_num = p_prime
-        .mul(&func.den)
-        .sub(&func.num.mul(&q_prime));
+    let deriv_num = p_prime.mul(&func.den).sub(&func.num.mul(&q_prime));
 
     let derivative_display = format_derivative_display(&deriv_num, &func.den);
 
@@ -1971,10 +1980,8 @@ pub(crate) fn export_variation_table_svg_with_options_for(
                     let y_pos = svg_vertical_pos_y(*pos, y_row2) + 5.5;
                     if state.show_extrema {
                         let txt = escape_svg_xml(y_display);
-                        let _ = writeln!(
-                            svg,
-                            r#"    <text x="{bx:.1}" y="{y_pos:.1}">{txt}</text>"#
-                        );
+                        let _ =
+                            writeln!(svg, r#"    <text x="{bx:.1}" y="{y_pos:.1}">{txt}</text>"#);
                     } else {
                         let _ = writeln!(
                             svg,
@@ -2147,7 +2154,8 @@ pub(crate) fn render_variation_table_view(
         None
     };
 
-    let left_panel = render_config_panel(workspace, &state, analysis_result.as_ref(), m, &design, cx);
+    let left_panel =
+        render_config_panel(workspace, &state, analysis_result.as_ref(), m, &design, cx);
     let right_panel = render_preview_panel(&state, analysis_result.as_ref(), m, &design);
 
     h_flex()
@@ -2837,10 +2845,7 @@ fn render_variation_table_graphic(
     let row_x = render_row_x(analysis, design);
     let row_deriv = render_row_derivative(analysis, design);
 
-    let mut rows = v_flex()
-        .size_full()
-        .child(row_x)
-        .child(row_deriv);
+    let mut rows = v_flex().size_full().child(row_x).child(row_deriv);
 
     if mode == VariationTableMode::Variation {
         rows = rows.child(render_row_function(analysis, show_extrema, design));
@@ -3116,8 +3121,18 @@ fn render_row_function(
                 .flex_1()
                 .h_full()
                 .gap(px(8.0))
-                .child(positioned_side_limit(&left_val.display, *left_pos, true, design))
-                .child(positioned_side_limit(&right_val.display, *right_pos, false, design))
+                .child(positioned_side_limit(
+                    &left_val.display,
+                    *left_pos,
+                    true,
+                    design,
+                ))
+                .child(positioned_side_limit(
+                    &right_val.display,
+                    *right_pos,
+                    false,
+                    design,
+                ))
                 .into_any_element(),
         };
         cols = cols.child(cell);
@@ -3379,7 +3394,10 @@ mod tests {
             Err(err) => panic!("expected valid rational analysis, got error: {err}"),
         };
 
-        assert_eq!(analysis.derivative_display, "f′(x) = (x² − 2x − 3) / (x − 1)²");
+        assert_eq!(
+            analysis.derivative_display,
+            "f′(x) = (x² − 2x − 3) / (x − 1)²"
+        );
         assert_eq!(analysis.roots_display, "Nghiệm: x = −1, x = 3");
         assert_eq!(analysis.domain_display, "Tập xác định: ℝ \\ {1}");
 

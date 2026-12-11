@@ -43,22 +43,22 @@ impl EquationWorkspace {
                             .mt(px(4.))
                             .px(px(6.))
                             .child(
-                            Editor::new(&self.editor)
-                                .h(relative(1.))
-                                .appearance(false)
-                                .bordered(false)
-                                .font_family(MONO_FONT)
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .px_0()
-                                .gutter_style(
-                                    GutterStyle::default()
-                                        .with_gap(px(6.))
-                                        .with_line_number_font_size(px(12.))
-                                        .with_line_number_color(style.text3.into())
-                                        .with_active_line_number_color(style.text.into()),
-                                ),
-                        ),
+                                Editor::new(&self.editor)
+                                    .h(relative(1.))
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .font_family(MONO_FONT)
+                                    .text_size(px(13.))
+                                    .line_height(px(20.))
+                                    .px_0()
+                                    .gutter_style(
+                                        GutterStyle::default()
+                                            .with_gap(px(6.))
+                                            .with_line_number_font_size(px(12.))
+                                            .with_line_number_color(style.text3.into())
+                                            .with_active_line_number_color(style.text.into()),
+                                    ),
+                            ),
                     )
                     .when(
                         self.preview_tab == PreviewTab::Visual && !self.suggestions.is_empty(),
@@ -174,12 +174,7 @@ impl EquationWorkspace {
                                     })
                                     .text_size(px(12.))
                                     .text_color(style.text2)
-                                    .child(
-                                        div()
-                                            .size(px(6.))
-                                            .rounded(px(3.))
-                                            .bg(style.accent_text),
-                                    )
+                                    .child(div().size(px(6.)).rounded(px(3.)).bg(style.accent_text))
                                     .child(m.editor.sync_2d_active.as_str()),
                             )
                         } else if !is_empty || !self.last_edit_was_visual {
@@ -195,12 +190,7 @@ impl EquationWorkspace {
                                     })
                                     .text_size(px(12.))
                                     .text_color(style.text2)
-                                    .child(
-                                        div()
-                                            .size(px(6.))
-                                            .rounded(px(3.))
-                                            .bg(style.success),
-                                    )
+                                    .child(div().size(px(6.)).rounded(px(3.)).bg(style.success))
                                     .child(m.editor.sync_latex_active.as_str()),
                             )
                         } else {
@@ -255,12 +245,7 @@ impl EquationWorkspace {
                             wrap_rb_button(id, style, cx)
                                 .accessibility_label(label)
                                 .tooltip(label)
-                                .child(
-                                    div()
-                                        .font_family(MONO_FONT)
-                                        .text_size(px(13.))
-                                        .child(glyph),
-                                )
+                                .child(div().font_family(MONO_FONT).text_size(px(13.)).child(glyph))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.wrap_editor_selection(left, right, window, cx);
                                 }))

@@ -1143,7 +1143,20 @@ fn render_operator_spaced(op: &str, style: MathRenderStyle, spaced: bool) -> Any
         // (5/18 em) around relations and arrows.
         let is_binary = matches!(
             op,
-            "+" | "-" | "×" | "·" | "÷" | "±" | "∓" | "∗" | "⊕" | "⊗" | "∪" | "∩" | "∖" | "∧" | "∨"
+            "+" | "-"
+                | "×"
+                | "·"
+                | "÷"
+                | "±"
+                | "∓"
+                | "∗"
+                | "⊕"
+                | "⊗"
+                | "∪"
+                | "∩"
+                | "∖"
+                | "∧"
+                | "∨"
         );
         let spacing = match (style.tight_ops, is_binary) {
             // A hair of space: a fully set-solid `n+1` touched in the UI font.
@@ -1287,18 +1300,23 @@ fn render_radical(
     let stroke_w = rule_px(style);
     let ink = style.ink;
 
-    let mut row = div().flex().flex_row().items_end().mx(px(2.0));
+    // Stretch so the index column is exactly as tall as the drawn sign.
+    let mut row = div().flex().flex_row().items_stretch().mx(px(2.0));
 
     if let Some(deg) = index {
         let deg_path = child_path(path, PathStep::RadIndex);
+        // The tick peaks 51% down the sign, whatever the radicand holds (nested roots,
+        // scripts, stacked fractions). Seat the index on a spacer that is a share of the
+        // real sign height, with a floor for short radicands, so it always clears the tick.
+        let floor = style.base_px * 0.5;
         row = row.child(
             div()
-                // Sit above the radical's short left tick instead of on top of it. The tick
-                // peaks halfway up the sign, so a tall radicand (`\sqrt[n]{\frac{a}{b}}`)
-                // needs the index raised with it or it lands on the stroke.
-                .mb(px(style.base_px * (0.62 + 0.53 * fraction_levels(radicand))))
+                .flex()
+                .flex_col()
+                .justify_end()
                 .mr(px(-hook_w * 0.22))
-                .child(render_node(deg, idx_style, &deg_path, ctx)),
+                .child(render_node(deg, idx_style, &deg_path, ctx))
+                .child(div().flex_shrink_0().min_h(px(floor)).h(relative(0.53))),
         );
     }
 
@@ -1462,13 +1480,17 @@ fn render_script(
         // TeX's script space (0.05 em): a wider gap made `b^2 - 4ac` look loose.
         .mr(px(style.base_px * 0.06));
     if let Some(sup) = superscript {
-        let lift = if radical_base { -style.base_px * 0.22 } else { 0.0 };
-        scripts_col = scripts_col.child(div().mt(px(lift)).mb(px(style.base_px * sup_mb)).child(render_node(
-            sup,
-            script_style,
-            &sup_path,
-            ctx,
-        )));
+        let lift = if radical_base {
+            -style.base_px * 0.22
+        } else {
+            0.0
+        };
+        scripts_col = scripts_col.child(
+            div()
+                .mt(px(lift))
+                .mb(px(style.base_px * sup_mb))
+                .child(render_node(sup, script_style, &sup_path, ctx)),
+        );
     }
     if let Some(sub) = subscript {
         scripts_col = scripts_col.child(div().mt(px(style.base_px * sub_mt)).child(render_node(
@@ -1627,6 +1649,38 @@ fn starts_with_relation(cell: &MathNode) -> bool {
     ))
 }
 
+/// An empty alignment cell is drawn as plain space unless the caret is inside it.
+fn alignment_cell_is_quiet(cell: &MathNode, caret_inside: bool) -> bool {
+    !caret_inside && matches!(cell, MathNode::Row(items) if items.is_empty())
+}
+
+/// `aligned`/`align` parse to a plain matrix; when every column after the first starts
+/// with a relation (`x &= 2`), it is laid out like TeX alignment.
+fn is_alignment_layout(kind: MatrixKind, rows: &[Vec<MathNode>]) -> bool {
+    matches!(kind, MatrixKind::Plain)
+        && rows.iter().any(|r| r.len() > 1)
+        && rows
+            .iter()
+            .all(|r| r.iter().skip(1).step_by(2).all(starts_with_relation))
+}
+
+/// Renders an alignment cell. A deliberately empty column (the left side of `&= ...`)
+/// stays invisible until the caret enters it, instead of showing a dashed slot.
+fn render_alignment_cell(
+    cell: &MathNode,
+    style: MathRenderStyle,
+    path: &[PathStep],
+    ctx: &InteractiveCtx<'_>,
+) -> AnyElement {
+    if alignment_cell_is_quiet(cell, ctx.matches(path, 0)) {
+        return div()
+            .w(px((style.base_px * 0.25).max(4.0)))
+            .h(px((style.base_px * 0.82).max(22.0)))
+            .into_any_element();
+    }
+    render_node(cell, style, path, ctx)
+}
+
 fn render_aligned_grid(
     rows: &[Vec<MathNode>],
     alignments: &[ColumnAlign],
@@ -1642,6 +1696,7 @@ fn render_aligned_grid(
         default_align,
         is_array,
         1.08,
+        false,
         style,
         path,
         ctx,
@@ -1655,6 +1710,7 @@ fn render_aligned_grid_gap(
     default_align: ColumnAlign,
     is_array: bool,
     col_gap_em: f32,
+    alignment: bool,
     style: MathRenderStyle,
     path: &[PathStep],
     ctx: &InteractiveCtx<'_>,
@@ -1672,6 +1728,12 @@ fn render_aligned_grid_gap(
         for (c_idx, cell) in row.iter().enumerate() {
             let align = alignments.get(c_idx).copied().unwrap_or(default_align);
             let cell_box = div().min_w(px(style.base_px * 0.9)).flex().items_center();
+            // Each `rl` pair is its own equation: TeX separates pairs by about 2em.
+            let cell_box = if alignment && c_idx > 0 && c_idx % 2 == 0 {
+                cell_box.ml(px(style.base_px * 1.6))
+            } else {
+                cell_box
+            };
             let cell_box = match align {
                 ColumnAlign::Left => cell_box.justify_start(),
                 ColumnAlign::Center => cell_box.justify_center(),
@@ -1703,8 +1765,13 @@ fn render_aligned_grid_gap(
                 MathNode::Row(items) => items.len(),
                 _ => 1,
             };
+            let cell_el = if alignment {
+                render_alignment_cell(cell, style, &c_path, ctx)
+            } else {
+                render_node(cell, style, &c_path, ctx)
+            };
             grid = grid.child(attach_slot_click(
-                cell_box.child(content.child(render_node(cell, style, &c_path, ctx))),
+                cell_box.child(content.child(cell_el)),
                 c_path,
                 CaretHit::Boundary(index),
                 style,
@@ -1732,11 +1799,7 @@ fn render_matrix(
     };
     // `aligned`/`align` parse to a plain matrix; when every column after the first starts
     // with a relation (`x &= 2`), lay it out like TeX: right/left pairs with no column gap.
-    let is_alignment = matches!(kind, MatrixKind::Plain)
-        && rows.iter().any(|r| r.len() > 1)
-        && rows
-            .iter()
-            .all(|r| r.iter().skip(1).step_by(2).all(starts_with_relation));
+    let is_alignment = is_alignment_layout(kind, rows);
     let grid = if is_alignment {
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
         let aligns: Vec<ColumnAlign> = (0..columns)
@@ -1748,7 +1811,17 @@ fn render_matrix(
                 }
             })
             .collect();
-        render_aligned_grid_gap(rows, &aligns, default_align, false, 0.12, style, path, ctx)
+        render_aligned_grid_gap(
+            rows,
+            &aligns,
+            default_align,
+            false,
+            0.12,
+            true,
+            style,
+            path,
+            ctx,
+        )
     } else {
         render_aligned_grid(rows, &[], default_align, false, style, path, ctx)
     };
@@ -1965,7 +2038,8 @@ fn render_aligned_array(
                     last_cell_path = c_path.clone();
                     last_end_idx = index;
                     cells_row = cells_row.child(attach_slot_click(
-                        cell_box.child(content.child(render_node(cell, style, &c_path, ctx))),
+                        cell_box
+                            .child(content.child(render_alignment_cell(cell, style, &c_path, ctx))),
                         c_path,
                         CaretHit::Boundary(index),
                         style,
@@ -2091,30 +2165,6 @@ fn render_delimited(
         row_scale,
         style,
     )
-}
-
-/// How many fraction bars are stacked inside `node` (0 for a flat row, 2 for a continued
-/// fraction `\frac{1}{1+\frac{1}{x}}`): a rough height in units of one fraction.
-fn fraction_levels(node: &MathNode) -> f32 {
-    match node {
-        MathNode::Fraction {
-            numerator,
-            denominator,
-            ..
-        }
-        | MathNode::BevelledFraction {
-            numerator,
-            denominator,
-        } => (1.0 + fraction_levels(numerator).max(fraction_levels(denominator))).min(4.0),
-        MathNode::Matrix { .. } | MathNode::AlignedArray { .. } | MathNode::Nary { .. } => 1.0,
-        MathNode::Row(items) => items.iter().map(fraction_levels).fold(0.0, f32::max),
-        MathNode::Delimiter { body, .. }
-        | MathNode::Radical { radicand: body, .. }
-        | MathNode::Enclosure { body, .. }
-        | MathNode::Stacked { base: body, .. }
-        | MathNode::Colored { body, .. } => fraction_levels(body),
-        _ => 0.0,
-    }
 }
 
 fn contains_tall_node(node: &MathNode) -> bool {
@@ -3357,9 +3407,32 @@ fn is_function_atom(node: &MathNode) -> bool {
             style: TextStyle::Normal,
         } => matches!(
             content.as_str(),
-            "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan"
-                | "sinh" | "cosh" | "tanh" | "ln" | "log" | "exp" | "lim" | "limsup" | "liminf"
-                | "max" | "min" | "sup" | "inf" | "det" | "gcd" | "argmax" | "argmin"
+            "sin"
+                | "cos"
+                | "tan"
+                | "cot"
+                | "sec"
+                | "csc"
+                | "arcsin"
+                | "arccos"
+                | "arctan"
+                | "sinh"
+                | "cosh"
+                | "tanh"
+                | "ln"
+                | "log"
+                | "exp"
+                | "lim"
+                | "limsup"
+                | "liminf"
+                | "max"
+                | "min"
+                | "sup"
+                | "inf"
+                | "det"
+                | "gcd"
+                | "argmax"
+                | "argmin"
         ),
         MathNode::Script { base, .. } => is_function_atom(base),
         _ => false,
@@ -3387,8 +3460,60 @@ mod math_alphanumeric_tests {
 mod tests {
     use gpui_kit::{Bounds, point, px, size};
 
-    use super::{CaretHit, MathHitArea, MathHitTargets, immediate_compound_scope};
+    use openmath_domain::{MathNode, MatrixKind};
+
+    use super::{
+        CaretHit, MathHitArea, MathHitTargets, alignment_cell_is_quiet, immediate_compound_scope,
+        is_alignment_layout,
+    };
     use crate::visual_editor::{PathStep, VisualCursor};
+
+    fn parse_matrix(src: &str) -> (MatrixKind, Vec<Vec<MathNode>>) {
+        match openmath_adapter_omml::parse_latex_ast(src) {
+            Ok(MathNode::Matrix { kind, rows }) => (kind, rows),
+            other => panic!("expected a matrix for {src}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn aligned_continuation_lines_hide_their_empty_left_cell() {
+        let (kind, rows) = parse_matrix(
+            "\\begin{aligned}x^{2}+x-16 &= 0 \\\\ \\Delta &= b^{2}-4ac \\\\ &= 1^{2}-4\\cdot1\\cdot(-16) \\\\ &= 65 \\\\ x_1 &= \\frac{-1+\\sqrt{65}}{2}\\end{aligned}",
+        );
+        assert!(is_alignment_layout(kind, &rows));
+        let continuation: Vec<_> = rows
+            .iter()
+            .filter(|r| matches!(r.first(), Some(MathNode::Row(items)) if items.is_empty()))
+            .collect();
+        assert_eq!(continuation.len(), 2);
+        for row in continuation {
+            assert!(alignment_cell_is_quiet(&row[0], false));
+            // The caret entering the cell shows the slot again so it stays editable.
+            assert!(!alignment_cell_is_quiet(&row[0], true));
+            assert!(!alignment_cell_is_quiet(&row[1], false));
+        }
+    }
+
+    #[test]
+    fn multi_pair_align_and_empty_right_side_are_alignment() {
+        let (kind, rows) =
+            parse_matrix("\\begin{aligned}a &= b & c &= d \\\\ &= e & &= f\\end{aligned}");
+        assert!(is_alignment_layout(kind, &rows));
+        assert!(
+            rows[1]
+                .iter()
+                .step_by(2)
+                .all(|c| alignment_cell_is_quiet(c, false))
+        );
+    }
+
+    #[test]
+    fn real_matrices_keep_their_empty_slots() {
+        let (kind, rows) = parse_matrix("\\begin{pmatrix} & 1 \\\\ 2 & \\end{pmatrix}");
+        assert!(!is_alignment_layout(kind, &rows));
+        let (kind, rows) = parse_matrix("\\begin{matrix} 1 & 2 \\\\ & 4 \\end{matrix}");
+        assert!(!is_alignment_layout(kind, &rows));
+    }
 
     #[test]
     fn immediate_compound_scope_targets_innermost_enclosing_structure() {

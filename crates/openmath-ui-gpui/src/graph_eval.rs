@@ -252,13 +252,11 @@ pub(crate) const GRAPH_EXAMPLES: [GraphExample; 11] = [
     GraphExample {
         id: GraphExampleId::Harmonic,
         mode: GraphMode::Function,
-        curves: &[
-            GraphExampleCurve {
-                label: "x(t)",
-                expr: "4cos(2t + pi/3)",
-                dashed: false,
-            },
-        ],
+        curves: &[GraphExampleCurve {
+            label: "x(t)",
+            expr: "4cos(2t + pi/3)",
+            dashed: false,
+        }],
         x_min: "0",
         x_max: "7",
         y_min: "-5",
@@ -291,13 +289,11 @@ pub(crate) const GRAPH_EXAMPLES: [GraphExample; 11] = [
     GraphExample {
         id: GraphExampleId::Velocity,
         mode: GraphMode::Function,
-        curves: &[
-            GraphExampleCurve {
-                label: "v(t)",
-                expr: "2 + 1,5t",
-                dashed: false,
-            },
-        ],
+        curves: &[GraphExampleCurve {
+            label: "v(t)",
+            expr: "2 + 1,5t",
+            dashed: false,
+        }],
         x_min: "0",
         x_max: "6",
         y_min: "0",
@@ -330,13 +326,11 @@ pub(crate) const GRAPH_EXAMPLES: [GraphExample; 11] = [
     GraphExample {
         id: GraphExampleId::Decay,
         mode: GraphMode::Function,
-        curves: &[
-            GraphExampleCurve {
-                label: "N(t)",
-                expr: "100e^(-0,35t)",
-                dashed: false,
-            },
-        ],
+        curves: &[GraphExampleCurve {
+            label: "N(t)",
+            expr: "100e^(-0,35t)",
+            dashed: false,
+        }],
         x_min: "0",
         x_max: "12",
         y_min: "0",
@@ -623,27 +617,15 @@ impl MathFn {
             Self::Tan => v.tan(),
             Self::Cot => {
                 let t = v.tan();
-                if t.abs() < 1e-12 {
-                    f64::NAN
-                } else {
-                    1.0 / t
-                }
+                if t.abs() < 1e-12 { f64::NAN } else { 1.0 / t }
             }
             Self::Sec => {
                 let c = v.cos();
-                if c.abs() < 1e-12 {
-                    f64::NAN
-                } else {
-                    1.0 / c
-                }
+                if c.abs() < 1e-12 { f64::NAN } else { 1.0 / c }
             }
             Self::Csc => {
                 let s = v.sin();
-                if s.abs() < 1e-12 {
-                    f64::NAN
-                } else {
-                    1.0 / s
-                }
+                if s.abs() < 1e-12 { f64::NAN } else { 1.0 / s }
             }
             Self::Asin => v.asin(),
             Self::Acos => v.acos(),
@@ -752,9 +734,7 @@ impl Expr {
             Self::Var(VarKind::Y) => y,
             Self::Var(VarKind::T) => t,
             Self::Var(VarKind::Theta) => theta,
-            Self::Param(name) => params
-                .and_then(|map| map.get(name).copied())
-                .unwrap_or(1.0),
+            Self::Param(name) => params.and_then(|map| map.get(name).copied()).unwrap_or(1.0),
             Self::Neg(inner) => -inner.eval_opt(x, y, t, theta, params),
             Self::Binary(op, lhs, rhs) => {
                 let a = lhs.eval_opt(x, y, t, theta, params);
@@ -821,12 +801,7 @@ impl Expr {
     }
 
     #[must_use]
-    pub(crate) fn eval_xy_with_params(
-        &self,
-        x: f64,
-        y: f64,
-        params: &HashMap<String, f64>,
-    ) -> f64 {
+    pub(crate) fn eval_xy_with_params(&self, x: f64, y: f64, params: &HashMap<String, f64>) -> f64 {
         self.eval_with_params(x, y, x, x, params)
     }
 
@@ -1310,7 +1285,8 @@ fn tokenize(input: &str, base_pos: usize, m: &'static Messages) -> Result<Vec<To
             continue;
         }
 
-        if ch.is_ascii_digit() || (ch == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit())
+        if ch.is_ascii_digit()
+            || (ch == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit())
         {
             let start = i;
             let mut has_dot = ch == '.';
@@ -1409,7 +1385,10 @@ fn is_param_letter(byte: u8) -> bool {
 
 fn is_single_known_ident(ident: &str) -> bool {
     MathFn::from_name(ident).is_some()
-        || matches!(ident, "x" | "y" | "t" | "theta" | "pi" | "e" | "tau" | "phi")
+        || matches!(
+            ident,
+            "x" | "y" | "t" | "theta" | "pi" | "e" | "tau" | "phi"
+        )
         || (ident.len() == 1 && is_param_letter(ident.as_bytes()[0]))
 }
 
@@ -1515,7 +1494,10 @@ impl Parser {
                 let p = self.peek().pos;
                 Err(ParseError {
                     position: p,
-                    message: fmt(&self.m.graph.err_extra_paren_fmt, &[("pos", &p.to_string())]),
+                    message: fmt(
+                        &self.m.graph.err_extra_paren_fmt,
+                        &[("pos", &p.to_string())],
+                    ),
                 })
             }
             _ => {
@@ -1635,7 +1617,10 @@ impl Parser {
                     let p = self.peek().pos;
                     return Err(ParseError {
                         position: p,
-                        message: fmt(&self.m.graph.err_empty_paren_fmt, &[("pos", &p.to_string())]),
+                        message: fmt(
+                            &self.m.graph.err_empty_paren_fmt,
+                            &[("pos", &p.to_string())],
+                        ),
                     });
                 }
                 let inner = self.parse_add_sub()?;
@@ -1663,7 +1648,10 @@ impl Parser {
                     let p = self.peek().pos;
                     Err(ParseError {
                         position: p,
-                        message: fmt(&self.m.graph.err_missing_abs_fmt, &[("pos", &p.to_string())]),
+                        message: fmt(
+                            &self.m.graph.err_missing_abs_fmt,
+                            &[("pos", &p.to_string())],
+                        ),
                     })
                 }
             }
@@ -1736,11 +1724,17 @@ impl Parser {
             }
             TokenKind::Eof => Err(ParseError {
                 position: tok.pos,
-                message: fmt(&self.m.graph.err_incomplete_fmt, &[("pos", &tok.pos.to_string())]),
+                message: fmt(
+                    &self.m.graph.err_incomplete_fmt,
+                    &[("pos", &tok.pos.to_string())],
+                ),
             }),
             _ => Err(ParseError {
                 position: tok.pos,
-                message: fmt(&self.m.graph.err_invalid_op_fmt, &[("pos", &tok.pos.to_string())]),
+                message: fmt(
+                    &self.m.graph.err_invalid_op_fmt,
+                    &[("pos", &tok.pos.to_string())],
+                ),
             }),
         }
     }
@@ -2127,9 +2121,9 @@ pub(crate) fn detect_curve_parameters(state: &GraphState, locale: Locale) -> Vec
         }
         if let Ok(parsed) = parse_curve_with(state.mode, &curve.expr, m) {
             match &parsed {
-                ParsedCurve::Explicit(e)
-                | ParsedCurve::Implicit(e)
-                | ParsedCurve::Polar(e) => e.collect_params(&mut names),
+                ParsedCurve::Explicit(e) | ParsedCurve::Implicit(e) | ParsedCurve::Polar(e) => {
+                    e.collect_params(&mut names)
+                }
                 ParsedCurve::Parametric(ex, ey) => {
                     ex.collect_params(&mut names);
                     ey.collect_params(&mut names);
@@ -2390,8 +2384,11 @@ fn sample_implicit_curve(
                     1
                 }
                 5 => {
-                    let vc =
-                        expr.eval_xy_with_params(f64::midpoint(x0, x1), f64::midpoint(y0, y1), params);
+                    let vc = expr.eval_xy_with_params(
+                        f64::midpoint(x0, x1),
+                        f64::midpoint(y0, y1),
+                        params,
+                    );
                     if !vc.is_finite() {
                         continue;
                     }
@@ -2421,8 +2418,11 @@ fn sample_implicit_curve(
                     1
                 }
                 10 => {
-                    let vc =
-                        expr.eval_xy_with_params(f64::midpoint(x0, x1), f64::midpoint(y0, y1), params);
+                    let vc = expr.eval_xy_with_params(
+                        f64::midpoint(x0, x1),
+                        f64::midpoint(y0, y1),
+                        params,
+                    );
                     if !vc.is_finite() {
                         continue;
                     }
@@ -2768,7 +2768,10 @@ fn deduplicate_sorted(mut values: Vec<f64>, min_gap: f64) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new();
     for v in values {
         let snapped = if v.abs() < 1e-3 { 0.0 } else { v };
-        if out.last().is_none_or(|&prev| (snapped - prev).abs() > min_gap) {
+        if out
+            .last()
+            .is_none_or(|&prev| (snapped - prev).abs() > min_gap)
+        {
             out.push(snapped);
         }
     }
@@ -2916,8 +2919,8 @@ fn find_intersections(
             let (idx_b, expr_b, asym_b) = visible_fns[b_i];
 
             let mut prev_x = bounds.x_min;
-            let mut prev_d =
-                expr_a.eval_x_with_params(prev_x, params) - expr_b.eval_x_with_params(prev_x, params);
+            let mut prev_d = expr_a.eval_x_with_params(prev_x, params)
+                - expr_b.eval_x_with_params(prev_x, params);
 
             for step in 1..=FUNCTION_SAMPLES {
                 #[allow(clippy::cast_precision_loss)]
@@ -2939,9 +2942,9 @@ fn find_intersections(
                         && ry >= bounds.y_min
                         && ry <= bounds.y_max
                     {
-                        let dup = found.iter().any(|p| {
-                            (p.x - rx).abs() < dedup_x && (p.y - ry).abs() < dedup_y
-                        });
+                        let dup = found
+                            .iter()
+                            .any(|p| (p.x - rx).abs() < dedup_x && (p.y - ry).abs() < dedup_y);
                         if !dup && found.len() < 12 {
                             found.push(GraphIntersection {
                                 x: rx,
@@ -2987,8 +2990,7 @@ fn refine_intersection(
 
     for _ in 0..BISECTION_ITERS {
         let mid = f64::midpoint(lo, hi);
-        let d_mid =
-            expr_a.eval_x_with_params(mid, params) - expr_b.eval_x_with_params(mid, params);
+        let d_mid = expr_a.eval_x_with_params(mid, params) - expr_b.eval_x_with_params(mid, params);
         if !d_mid.is_finite() {
             return None;
         }
@@ -3049,11 +3051,7 @@ fn detect_y_overflow(
         let Some(ParsedCurve::Explicit(expr)) = sampled.parsed.as_ref() else {
             continue;
         };
-        let curve_expr = state
-            .curves
-            .get(idx)
-            .map_or("", |c| c.expr.as_str())
-            .trim();
+        let curve_expr = state.curves.get(idx).map_or("", |c| c.expr.as_str()).trim();
 
         let mut max_y = f64::NEG_INFINITY;
         let mut min_y = f64::INFINITY;
@@ -3908,10 +3906,16 @@ mod tests {
         assert!(analysis.y_overflow.is_none());
         let sampled = &analysis.curves[0];
         assert!(sampled.error.is_none());
-        assert!(!sampled.segments.is_empty(), "expected non-empty heart contours");
+        assert!(
+            !sampled.segments.is_empty(),
+            "expected non-empty heart contours"
+        );
 
         let total_pts: usize = sampled.segments.iter().map(Vec::len).sum();
-        assert!(total_pts >= 40, "expected smooth heart contour, got {total_pts} pts");
+        assert!(
+            total_pts >= 40,
+            "expected smooth heart contour, got {total_pts} pts"
+        );
         for seg in &sampled.segments {
             for &(x, y) in seg {
                 assert!(
@@ -3954,11 +3958,18 @@ mod tests {
         let analysis = analyze_graph(&state);
         let sampled = &analysis.curves[0];
         assert!(matches!(sampled.parsed, Some(ParsedCurve::Implicit(_))));
-        assert_eq!(sampled.segments.len(), 1, "circle should chain into one closed polyline");
+        assert_eq!(
+            sampled.segments.len(),
+            1,
+            "circle should chain into one closed polyline"
+        );
         assert!(sampled.segments[0].len() >= 50);
         for &(x, y) in &sampled.segments[0] {
             let err = (x * x + y * y - 4.0).abs();
-            assert!(err < 0.05, "circle point ({x}, {y}) has |x^2+y^2-4| = {err}");
+            assert!(
+                err < 0.05,
+                "circle point ({x}, {y}) has |x^2+y^2-4| = {err}"
+            );
         }
     }
 
@@ -4185,7 +4196,10 @@ mod tests {
 /// `v(t) = …`, `("t", "y")` when it only uses `t`, otherwise `("x", "y")`.
 #[must_use]
 pub(crate) fn function_axis_names(curves: &[GraphCurve]) -> (String, String) {
-    let Some(curve) = curves.iter().find(|c| c.visible && !c.expr.trim().is_empty()) else {
+    let Some(curve) = curves
+        .iter()
+        .find(|c| c.visible && !c.expr.trim().is_empty())
+    else {
         return ("x".to_owned(), "y".to_owned());
     };
     let expr = curve.expr.trim();
@@ -4208,8 +4222,7 @@ pub(crate) fn function_axis_names(curves: &[GraphCurve]) -> (String, String) {
             return ("x".to_owned(), "y".to_owned());
         }
     }
-    let uses_t = expr.chars().any(|c| c == 't')
-        && !expr.chars().any(|c| c == 'x' || c == 'y');
+    let uses_t = expr.chars().any(|c| c == 't') && !expr.chars().any(|c| c == 'x' || c == 'y');
     if uses_t {
         ("t".to_owned(), "y".to_owned())
     } else {
@@ -4222,14 +4235,29 @@ mod physics_axis_tests {
     use super::{GraphCurve, function_axis_names};
 
     fn curve(expr: &str) -> GraphCurve {
-        GraphCurve { id: 0, label: String::new(), expr: expr.to_owned(), visible: true, dashed: false }
+        GraphCurve {
+            id: 0,
+            label: String::new(),
+            expr: expr.to_owned(),
+            visible: true,
+            dashed: false,
+        }
     }
 
     #[test]
     fn names_axes_after_physics_function_declarations() {
-        assert_eq!(function_axis_names(&[curve("v(t) = 2 + 1,5t")]), ("t".into(), "v".into()));
-        assert_eq!(function_axis_names(&[curve("sin(x)")]), ("x".into(), "y".into()));
-        assert_eq!(function_axis_names(&[curve("y = x^2")]), ("x".into(), "y".into()));
+        assert_eq!(
+            function_axis_names(&[curve("v(t) = 2 + 1,5t")]),
+            ("t".into(), "v".into())
+        );
+        assert_eq!(
+            function_axis_names(&[curve("sin(x)")]),
+            ("x".into(), "y".into())
+        );
+        assert_eq!(
+            function_axis_names(&[curve("y = x^2")]),
+            ("x".into(), "y".into())
+        );
         let mut labelled = curve("4cos(2t)");
         labelled.label = "x(t)".to_owned();
         assert_eq!(function_axis_names(&[labelled]), ("t".into(), "x".into()));

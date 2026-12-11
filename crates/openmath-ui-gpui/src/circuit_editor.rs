@@ -249,7 +249,12 @@ impl CircuitEditor {
         true
     }
 
-    fn on_canvas_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_canvas_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.focus(&self.focus, cx);
         let at = self.to_grid(event.position);
         match self.tool {
@@ -338,7 +343,13 @@ impl CircuitEditor {
                 self.undo.pop();
             }
             Some(Drag::Move { idx, .. }) => {
-                for t in self.doc.items.get(idx).map(Item::terminals).unwrap_or_default() {
+                for t in self
+                    .doc
+                    .items
+                    .get(idx)
+                    .map(Item::terminals)
+                    .unwrap_or_default()
+                {
                     self.doc.add_junction_dot(t);
                 }
             }
@@ -383,7 +394,12 @@ impl CircuitEditor {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.label_input.read(cx).focus_handle(cx).is_focused(window) {
+        if self
+            .label_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
             return;
         }
         let mods = event.keystroke.modifiers;
@@ -456,7 +472,9 @@ impl Render for CircuitEditor {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.on_pointer_move(e, cx)))
+            .on_mouse_move(
+                cx.listener(|this, e: &MouseMoveEvent, _, cx| this.on_pointer_move(e, cx)),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_gesture(cx)),
@@ -486,8 +504,13 @@ impl Render for CircuitEditor {
                             .child(m.dialogs.circuit_hint.as_str()),
                     )
                     .child(
-                        small_button("circuit-copy-svg", None, m.dialogs.circuit_copy_svg.as_str(), &design)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_svg(cx))),
+                        small_button(
+                            "circuit-copy-svg",
+                            None,
+                            m.dialogs.circuit_copy_svg.as_str(),
+                            &design,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_svg(cx))),
                     )
                     .child(
                         accent_button("circuit-copy", m.dialogs.circuit_copy.as_str(), &design)
@@ -513,10 +536,15 @@ impl CircuitEditor {
                     .child(m.dialogs.circuit_templates.as_str()),
             )
             .child(
-                small_button("circuit-blank", None, m.dialogs.circuit_new.as_str(), design)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.replace_doc(CircuitDoc::default(), window, cx);
-                    })),
+                small_button(
+                    "circuit-blank",
+                    None,
+                    m.dialogs.circuit_new.as_str(),
+                    design,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.replace_doc(CircuitDoc::default(), window, cx);
+                })),
             );
         for (idx, template) in CircuitTemplate::ALL.into_iter().enumerate() {
             row = row.child(
@@ -566,7 +594,10 @@ impl CircuitEditor {
         let chips: Vec<AnyElement> = Part::ALL
             .into_iter()
             .map(|part| (NewItem::Part(part), part.name(m)))
-            .chain(std::iter::once((NewItem::Dot, m.dialogs.circuit_dot.as_str())))
+            .chain(std::iter::once((
+                NewItem::Dot,
+                m.dialogs.circuit_dot.as_str(),
+            )))
             .enumerate()
             .map(|(idx, (kind, name))| {
                 let dragging = self.drag == Some(Drag::New(kind));
@@ -588,11 +619,15 @@ impl CircuitEditor {
             .gap(px(4.0))
             .child(section_title(m.dialogs.circuit_parts.as_str(), design))
             .child(
-                h_flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .child(tools)
-                    .child(div().flex_1().flex().flex_row().flex_wrap().gap(px(4.0)).children(chips)),
+                h_flex().items_start().gap(px(10.0)).child(tools).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(4.0))
+                        .children(chips),
+                ),
             )
             .into_any_element()
     }
@@ -630,7 +665,15 @@ impl CircuitEditor {
                 if let Some((a, b)) = wire {
                     let mut preview = CircuitDoc::default();
                     preview.connect(a, b);
-                    paint_prims(&preview.to_circuit().prims, o, [0.0, 0.0], UNIT, accent, window, cx);
+                    paint_prims(
+                        &preview.to_circuit().prims,
+                        o,
+                        [0.0, 0.0],
+                        UNIT,
+                        accent,
+                        window,
+                        cx,
+                    );
                 }
                 if show_terminals {
                     for t in doc.all_terminals() {
@@ -667,7 +710,9 @@ impl CircuitEditor {
             .when(self.tool == Tool::Select, |c| c.cursor_default())
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| this.on_canvas_down(e, window, cx)),
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.on_canvas_down(e, window, cx)
+                }),
             )
             .child(painter)
             .into_any_element()
@@ -678,7 +723,11 @@ impl CircuitEditor {
         let selected = self.selected.and_then(|i| self.doc.items.get(i));
         let is_part = matches!(selected, Some(Item::Part { .. }));
         let is_line = matches!(selected, Some(Item::Part { .. } | Item::Wire { .. }));
-        let mut bar = h_flex().w(px(CANVAS_W)).h(px(30.0)).gap(px(6.0)).items_center();
+        let mut bar = h_flex()
+            .w(px(CANVAS_W))
+            .h(px(30.0))
+            .gap(px(6.0))
+            .items_center();
         if selected.is_none() {
             bar = bar.child(
                 div()
@@ -696,61 +745,107 @@ impl CircuitEditor {
                         .text_color(design.text2)
                         .child(m.dialogs.circuit_label.as_str()),
                 )
-                .child(div().w(px(96.0)).child(Input::new(&self.label_input).small()));
+                .child(
+                    div()
+                        .w(px(96.0))
+                        .child(Input::new(&self.label_input).small()),
+                );
         }
         if is_line {
             bar = bar
                 .child(
-                    small_button("circuit-rotate", Some(IconName::RotateCw), m.dialogs.circuit_rotate.as_str(), design)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.edit_selected(window, cx, CircuitDoc::rotate);
-                        })),
+                    small_button(
+                        "circuit-rotate",
+                        Some(IconName::RotateCw),
+                        m.dialogs.circuit_rotate.as_str(),
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.edit_selected(window, cx, CircuitDoc::rotate);
+                    })),
                 )
                 .child(
-                    small_button("circuit-shorter", Some(IconName::Minus), m.dialogs.circuit_shorter.as_str(), design)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.edit_selected(window, cx, |doc, idx| doc.resize(idx, -0.5));
-                        })),
+                    small_button(
+                        "circuit-shorter",
+                        Some(IconName::Minus),
+                        m.dialogs.circuit_shorter.as_str(),
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.edit_selected(window, cx, |doc, idx| doc.resize(idx, -0.5));
+                    })),
                 )
                 .child(
-                    small_button("circuit-longer", Some(IconName::Plus), m.dialogs.circuit_longer.as_str(), design)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.edit_selected(window, cx, |doc, idx| doc.resize(idx, 0.5));
-                        })),
+                    small_button(
+                        "circuit-longer",
+                        Some(IconName::Plus),
+                        m.dialogs.circuit_longer.as_str(),
+                        design,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.edit_selected(window, cx, |doc, idx| doc.resize(idx, 0.5));
+                    })),
                 );
         }
         if is_part {
             bar = bar.child(
-                small_button("circuit-flip", Some(IconName::FlipVertical2), m.dialogs.circuit_flip.as_str(), design)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.edit_selected(window, cx, CircuitDoc::flip_label);
-                    })),
+                small_button(
+                    "circuit-flip",
+                    Some(IconName::FlipVertical2),
+                    m.dialogs.circuit_flip.as_str(),
+                    design,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.edit_selected(window, cx, CircuitDoc::flip_label);
+                })),
             );
         }
         if selected.is_some() {
             bar = bar.child(
-                small_button("circuit-delete", Some(IconName::Trash), m.dialogs.circuit_delete.as_str(), design)
-                    .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx))),
+                small_button(
+                    "circuit-delete",
+                    Some(IconName::Trash),
+                    m.dialogs.circuit_delete.as_str(),
+                    design,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx))),
             );
         }
         bar.child(div().flex_1())
             .child(
-                small_button("circuit-undo", Some(IconName::Undo2), m.dialogs.circuit_undo.as_str(), design)
-                    .when(self.undo.is_empty(), |b| b.opacity(0.45))
-                    .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
+                small_button(
+                    "circuit-undo",
+                    Some(IconName::Undo2),
+                    m.dialogs.circuit_undo.as_str(),
+                    design,
+                )
+                .when(self.undo.is_empty(), |b| b.opacity(0.45))
+                .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
             )
             .child(
-                small_button("circuit-clear", Some(IconName::Eraser), m.dialogs.circuit_clear.as_str(), design)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.replace_doc(CircuitDoc::default(), window, cx);
-                    })),
+                small_button(
+                    "circuit-clear",
+                    Some(IconName::Eraser),
+                    m.dialogs.circuit_clear.as_str(),
+                    design,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.replace_doc(CircuitDoc::default(), window, cx);
+                })),
             )
             .into_any_element()
     }
 }
 
 /// Circle marker at grid point `at`: a hollow ring or a filled dot, `r` in pixels.
-fn ring(window: &mut Window, origin: Point<Pixels>, at: [f32; 2], r: f32, color: Hsla, filled: bool) {
+fn ring(
+    window: &mut Window,
+    origin: Point<Pixels>,
+    at: [f32; 2],
+    r: f32,
+    color: Hsla,
+    filled: bool,
+) {
     let c = point(origin.x + px(at[0] * UNIT), origin.y + px(at[1] * UNIT));
     let mut b = if filled {
         PathBuilder::fill()
@@ -793,7 +888,11 @@ fn palette_chip(
         .rounded(px(5.0))
         .border_1()
         .border_color(if active { design.accent } else { design.stroke })
-        .bg(if active { design.accent_soft } else { design.surface })
+        .bg(if active {
+            design.accent_soft
+        } else {
+            design.surface
+        })
         .cursor_grab()
         .hover(move |s| s.bg(hover))
         .child(render_circuit(&thumb, ink, 46.0, 22.0))
@@ -838,9 +937,17 @@ fn mode_button(
         .rounded(px(5.0))
         .border_1()
         .border_color(if active { design.accent } else { design.stroke })
-        .bg(if active { design.accent_soft } else { design.surface })
+        .bg(if active {
+            design.accent_soft
+        } else {
+            design.surface
+        })
         .text_size(px(12.0))
-        .text_color(if active { design.accent_text } else { design.text })
+        .text_color(if active {
+            design.accent_text
+        } else {
+            design.text
+        })
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(Icon::new(icon).with_size(px(14.0)))
@@ -912,7 +1019,10 @@ mod tests {
     fn templates_open_inside_the_grid() {
         for idx in 0..CircuitTemplate::ALL.len() {
             let (lo, hi) = template_doc(idx).to_circuit().bounds();
-            assert!(lo[0] >= 0.0 && lo[1] >= 0.0, "template {idx} starts off grid");
+            assert!(
+                lo[0] >= 0.0 && lo[1] >= 0.0,
+                "template {idx} starts off grid"
+            );
             assert!(
                 hi[0] * UNIT <= CANVAS_W && hi[1] * UNIT <= CANVAS_H,
                 "template {idx} overflows the canvas"
@@ -944,9 +1054,16 @@ mod tests {
         let Item::Part { b, .. } = doc.items[r].clone() else {
             panic!("not a part");
         };
-        assert_eq!(doc.nearest_terminal([b[0] + 0.3, b[1] - 0.2], SNAP_REACH, None), Some(b));
+        assert_eq!(
+            doc.nearest_terminal([b[0] + 0.3, b[1] - 0.2], SNAP_REACH, None),
+            Some(b)
+        );
         doc.connect(b, [b[0] + 2.0, b[1] + 3.0]);
-        assert_eq!(doc.items.len(), 3, "an offset end becomes an L of two wires");
+        assert_eq!(
+            doc.items.len(),
+            3,
+            "an offset end becomes an L of two wires"
+        );
     }
 
     #[test]
@@ -955,6 +1072,10 @@ mod tests {
         doc.connect([0.0, 0.0], [4.0, 0.0]);
         doc.connect([4.0, 0.0], [8.0, 0.0]);
         doc.connect([4.0, 0.0], [4.0, 3.0]);
-        assert!(doc.items.iter().any(|i| matches!(i, Item::Dot { at } if *at == [4.0, 0.0])));
+        assert!(
+            doc.items
+                .iter()
+                .any(|i| matches!(i, Item::Dot { at } if *at == [4.0, 0.0]))
+        );
     }
 }

@@ -513,12 +513,7 @@ fn update_param_from_pointer(
     }
 }
 
-fn paint_parameter_track(
-    bounds: Bounds<Pixels>,
-    ratio: f32,
-    design: Design,
-    window: &mut Window,
-) {
+fn paint_parameter_track(bounds: Bounds<Pixels>, ratio: f32, design: Design, window: &mut Window) {
     let left: f32 = bounds.origin.x.into();
     let top: f32 = bounds.origin.y.into();
     let width: f32 = bounds.size.width.into();

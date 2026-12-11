@@ -149,7 +149,10 @@ impl VisualHistory {
     }
 
     /// Consumes the pending `AutoCorrect` revert if cursor has not moved away.
-    pub(crate) fn take_autocorrect_if_at(&mut self, cursor: &VisualCursor) -> Option<VisualSnapshot> {
+    pub(crate) fn take_autocorrect_if_at(
+        &mut self,
+        cursor: &VisualCursor,
+    ) -> Option<VisualSnapshot> {
         let matches = self
             .last_autocorrect
             .as_ref()
@@ -1028,11 +1031,9 @@ fn vertical_neighbor(parent: &MathNode, step: PathStep, down: bool) -> Option<Pa
         (MathNode::Fraction { .. }, PathStep::FracDen, false) => Some(PathStep::FracNum),
         (MathNode::BevelledFraction { .. }, PathStep::BevelNum, true) => Some(PathStep::BevelDen),
         (MathNode::BevelledFraction { .. }, PathStep::BevelDen, false) => Some(PathStep::BevelNum),
-        (
-            MathNode::LabeledArrow { below: Some(_), .. },
-            PathStep::ArrowAbove,
-            true,
-        ) => Some(PathStep::ArrowBelow),
+        (MathNode::LabeledArrow { below: Some(_), .. }, PathStep::ArrowAbove, true) => {
+            Some(PathStep::ArrowBelow)
+        }
         (MathNode::LabeledArrow { .. }, PathStep::ArrowBelow, false) => Some(PathStep::ArrowAbove),
 
         (MathNode::Script { .. }, PathStep::ScriptSup, true)
@@ -1055,29 +1056,17 @@ fn vertical_neighbor(parent: &MathNode, step: PathStep, down: bool) -> Option<Pa
 
         (MathNode::Nary { .. }, PathStep::NaryUpper, true)
         | (MathNode::Nary { .. }, PathStep::NaryLower, false) => Some(PathStep::NaryBody),
-        (
-            MathNode::Nary {
-                upper: Some(_), ..
-            },
-            PathStep::NaryBody,
-            false,
-        ) => Some(PathStep::NaryUpper),
-        (
-            MathNode::Nary {
-                lower: Some(_), ..
-            },
-            PathStep::NaryBody,
-            true,
-        ) => Some(PathStep::NaryLower),
+        (MathNode::Nary { upper: Some(_), .. }, PathStep::NaryBody, false) => {
+            Some(PathStep::NaryUpper)
+        }
+        (MathNode::Nary { lower: Some(_), .. }, PathStep::NaryBody, true) => {
+            Some(PathStep::NaryLower)
+        }
 
         (MathNode::Radical { .. }, PathStep::RadIndex, true) => Some(PathStep::RadBody),
-        (
-            MathNode::Radical {
-                index: Some(_), ..
-            },
-            PathStep::RadBody,
-            false,
-        ) => Some(PathStep::RadIndex),
+        (MathNode::Radical { index: Some(_), .. }, PathStep::RadBody, false) => {
+            Some(PathStep::RadIndex)
+        }
 
         (
             MathNode::Stacked {
@@ -1220,19 +1209,17 @@ pub(crate) fn smart_exit_slot(ast: &MathNode, cursor: &mut VisualCursor) -> bool
     };
 
     match (parent, last_step) {
-        (
-            MathNode::Fraction { denominator, .. },
-            PathStep::FracNum,
-        ) if is_empty_node(denominator) => {
+        (MathNode::Fraction { denominator, .. }, PathStep::FracNum)
+            if is_empty_node(denominator) =>
+        {
             cursor.row_path.pop();
             cursor.row_path.push(PathStep::FracDen);
             cursor.index = 0;
             true
         }
-        (
-            MathNode::BevelledFraction { denominator, .. },
-            PathStep::BevelNum,
-        ) if is_empty_node(denominator) => {
+        (MathNode::BevelledFraction { denominator, .. }, PathStep::BevelNum)
+            if is_empty_node(denominator) =>
+        {
             cursor.row_path.pop();
             cursor.row_path.push(PathStep::BevelDen);
             cursor.index = 0;
@@ -1249,10 +1236,7 @@ pub(crate) fn smart_exit_slot(ast: &MathNode, cursor: &mut VisualCursor) -> bool
             cursor.index = 0;
             true
         }
-        (
-            MathNode::Nary { upper, body, .. },
-            PathStep::NaryLower,
-        ) => {
+        (MathNode::Nary { upper, body, .. }, PathStep::NaryLower) => {
             if let Some(u) = upper
                 && is_empty_node(u)
             {
@@ -1707,10 +1691,18 @@ pub(crate) fn insert_char_live(
             return None;
         }
         '|' => {
-            if selection.is_none() && try_overtype_closing_delimiter(ast, cursor, DelimiterKind::Pipe) {
+            if selection.is_none()
+                && try_overtype_closing_delimiter(ast, cursor, DelimiterKind::Pipe)
+            {
                 return None;
             }
-            insert_delimiter(ast, cursor, DelimiterKind::Pipe, DelimiterKind::Pipe, selection);
+            insert_delimiter(
+                ast,
+                cursor,
+                DelimiterKind::Pipe,
+                DelimiterKind::Pipe,
+                selection,
+            );
             return None;
         }
         ')' => {
@@ -1810,7 +1802,10 @@ fn try_overtype_closing_delimiter(
     exit_enclosing_compound_after(cursor, &parent_path)
 }
 
-fn try_autocorrect_ligature(ast: &mut MathNode, cursor: &mut VisualCursor) -> Option<AutoCorrectUndo> {
+fn try_autocorrect_ligature(
+    ast: &mut MathNode,
+    cursor: &mut VisualCursor,
+) -> Option<AutoCorrectUndo> {
     let MathNode::Row(items_ref) = node_at_path(ast, &cursor.row_path)? else {
         return None;
     };
@@ -2172,7 +2167,11 @@ pub(crate) fn resolve_builtin_command(query: &str) -> Option<MathNode> {
 }
 
 /// Inserts a parsed template or symbol node at `cursor`, jumping into its first empty slot if any.
-pub(crate) fn insert_node_at_cursor(ast: &mut MathNode, cursor: &mut VisualCursor, mut node: MathNode) {
+pub(crate) fn insert_node_at_cursor(
+    ast: &mut MathNode,
+    cursor: &mut VisualCursor,
+    mut node: MathNode,
+) {
     normalize_ast_preserving_cursor(ast, cursor);
     // If cursor is currently inside a `TextContent` box, exit right after it before inserting a node.
     if cursor.row_path.last() == Some(&PathStep::TextContent) {
@@ -2546,7 +2545,10 @@ fn unwrap_at_slot_start(ast: &mut MathNode, cursor: &mut VisualCursor) -> Backsp
             return BackspaceOutcome::NoOp;
         };
         if c > 0 {
-            let prev_len = rows.get(r).and_then(|row| row.get(c - 1)).map_or(0, row_len);
+            let prev_len = rows
+                .get(r)
+                .and_then(|row| row.get(c - 1))
+                .map_or(0, row_len);
             cursor.row_path = parent_path;
             cursor.row_path.push(PathStep::ArrayCell(r, c - 1));
             cursor.index = prev_len;
@@ -2608,9 +2610,7 @@ fn unwrap_at_slot_start(ast: &mut MathNode, cursor: &mut VisualCursor) -> Backsp
                 return BackspaceOutcome::Mutated;
             }
 
-            let row_empty = rows
-                .get(r)
-                .is_some_and(|row| row.iter().all(is_empty_node));
+            let row_empty = rows.get(r).is_some_and(|row| row.iter().all(is_empty_node));
             if row_empty && rows.len() > 1 {
                 rows.remove(r);
             }
@@ -2643,16 +2643,17 @@ fn unwrap_at_slot_start(ast: &mut MathNode, cursor: &mut VisualCursor) -> Backsp
             return BackspaceOutcome::NoOp;
         };
         if c > 0 {
-            let prev_len = rows.get(r).and_then(|row| row.get(c - 1)).map_or(0, row_len);
+            let prev_len = rows
+                .get(r)
+                .and_then(|row| row.get(c - 1))
+                .map_or(0, row_len);
             cursor.row_path = parent_path;
             cursor.row_path.push(PathStep::MatrixCell(r, c - 1));
             cursor.index = prev_len;
             return BackspaceOutcome::Mutated;
         }
         if r > 0 {
-            let row_empty = rows
-                .get(r)
-                .is_some_and(|row| row.iter().all(is_empty_node));
+            let row_empty = rows.get(r).is_some_and(|row| row.iter().all(is_empty_node));
             if row_empty && rows.len() > 1 {
                 rows.remove(r);
                 let prev_col = rows[r - 1].len().saturating_sub(1);
@@ -2756,14 +2757,12 @@ fn unwrap_at_slot_start(ast: &mut MathNode, cursor: &mut VisualCursor) -> Backsp
             // `Nary` empty limit removal or stepping back from body into limits.
             (
                 MathNode::Nary {
-                    lower,
-                    upper,
-                    body,
-                    ..
+                    lower, upper, body, ..
                 },
                 PathStep::NaryLower,
             ) if lower.as_deref().is_some_and(is_empty_node)
-                && (upper.as_deref().is_some_and(|u| !is_empty_node(u)) || !is_empty_node(body)) =>
+                && (upper.as_deref().is_some_and(|u| !is_empty_node(u))
+                    || !is_empty_node(body)) =>
             {
                 *lower = None;
                 let target_step = if upper.is_some() {
@@ -2778,14 +2777,12 @@ fn unwrap_at_slot_start(ast: &mut MathNode, cursor: &mut VisualCursor) -> Backsp
             }
             (
                 MathNode::Nary {
-                    lower,
-                    upper,
-                    body,
-                    ..
+                    lower, upper, body, ..
                 },
                 PathStep::NaryUpper,
             ) if upper.as_deref().is_some_and(is_empty_node)
-                && (lower.as_deref().is_some_and(|l| !is_empty_node(l)) || !is_empty_node(body)) =>
+                && (lower.as_deref().is_some_and(|l| !is_empty_node(l))
+                    || !is_empty_node(body)) =>
             {
                 let lower_len = lower.as_deref().map(row_len);
                 *upper = None;
@@ -2799,14 +2796,9 @@ fn unwrap_at_slot_start(ast: &mut MathNode, cursor: &mut VisualCursor) -> Backsp
                 }
                 return BackspaceOutcome::Mutated;
             }
-            (
-                MathNode::Nary {
-                    lower,
-                    upper,
-                    ..
-                },
-                PathStep::NaryBody,
-            ) if upper.is_some() || lower.is_some() => {
+            (MathNode::Nary { lower, upper, .. }, PathStep::NaryBody)
+                if upper.is_some() || lower.is_some() =>
+            {
                 let (step, len) = if let Some(u) = upper.as_deref() {
                     (PathStep::NaryUpper, row_len(u))
                 } else if let Some(l) = lower.as_deref() {
@@ -3635,8 +3627,7 @@ pub(crate) fn select_slot_at_cursor(
 }
 
 fn is_number_part(node: &MathNode) -> bool {
-    matches!(node, MathNode::Number(_))
-        || matches!(node, MathNode::Identifier(text) if text == ".")
+    matches!(node, MathNode::Number(_)) || matches!(node, MathNode::Identifier(text) if text == ".")
 }
 
 fn is_ascii_letter_ident(node: &MathNode) -> bool {
@@ -4340,7 +4331,10 @@ mod tests {
             row_path: vec![PathStep::RowChild(0), PathStep::FracNum],
             index: 0,
         };
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(ast, MathNode::Row(vec![num("2")]));
         assert!(!has_nested_row(&ast));
 
@@ -4354,7 +4348,10 @@ mod tests {
             row_path: vec![PathStep::RowChild(0), PathStep::ScriptSup],
             index: 0,
         };
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(
             ast,
             MathNode::Row(vec![MathNode::Script {
@@ -4377,7 +4374,10 @@ mod tests {
             row_path: vec![PathStep::RowChild(0), PathStep::FracNum, PathStep::RadBody],
             index: 0,
         };
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(
             node_at_path(&ast, &[PathStep::RowChild(0), PathStep::FracNum]),
             Some(&MathNode::Row(vec![id("x")]))
@@ -4393,7 +4393,10 @@ mod tests {
             row_path: vec![PathStep::RowChild(0), PathStep::RadBody],
             index: 0,
         };
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(
             cursor,
             VisualCursor {
@@ -4402,8 +4405,14 @@ mod tests {
             }
         );
         // Deleting `3`, then pressing Backspace at empty RadIndex drops index cleanly keeping `x`.
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(
             ast,
             MathNode::Row(vec![MathNode::Radical {
@@ -4422,14 +4431,18 @@ mod tests {
             row_path: vec![PathStep::RowChild(0), PathStep::FracDen],
             index: 0,
         };
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(ast, MathNode::Row(vec![id("a"), op("+"), id("b")]));
         assert_eq!(cursor.index, 3);
         assert!(!has_nested_row(&ast));
     }
 
     #[test]
-    fn selection_wrapping_wraps_nodes_for_slash_script_and_delimiters() -> Result<(), &'static str> {
+    fn selection_wrapping_wraps_nodes_for_slash_script_and_delimiters() -> Result<(), &'static str>
+    {
         let mut ast = MathNode::Row(vec![id("x"), op("+"), num("1")]);
         let anchor = VisualCursor {
             row_path: vec![],
@@ -4859,7 +4872,13 @@ mod tests {
         let ast = MathNode::Row(vec![MathNode::AlignedArray {
             alignments: vec![ColumnAlign::Left],
             rows: vec![
-                vec![MathNode::Row(vec![id("a"), op("+"), id("b"), op("+"), id("c")])],
+                vec![MathNode::Row(vec![
+                    id("a"),
+                    op("+"),
+                    id("b"),
+                    op("+"),
+                    id("c"),
+                ])],
                 vec![MathNode::Row(vec![id("x")])],
                 vec![MathNode::Row(vec![id("y"), op("="), num("1")])],
             ],
@@ -4913,14 +4932,23 @@ mod tests {
                 base: Box::new(MathNode::Row(Vec::new())),
             },
         );
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::AccentBase]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::AccentBase]
+        );
         insert_char(&mut ast, &mut cur, 'v');
         assert_eq!(
             node_at_path(&ast, &[PathStep::RowChild(0), PathStep::AccentBase]),
             Some(&MathNode::Row(vec![id("v")]))
         );
         move_horizontal(&ast, &mut cur, 1);
-        assert_eq!(cur, VisualCursor { row_path: vec![], index: 1 });
+        assert_eq!(
+            cur,
+            VisualCursor {
+                row_path: vec![],
+                index: 1
+            }
+        );
 
         // 2. Enclosure (`\overbrace{}^{}`) -> auto-enter body, Tab/Up enters label, Down returns.
         let mut ast = MathNode::Row(Vec::new());
@@ -4934,13 +4962,22 @@ mod tests {
                 label: Some(Box::new(MathNode::Row(Vec::new()))),
             },
         );
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::EnclosureBody]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::EnclosureBody]
+        );
         insert_char(&mut ast, &mut cur, 'x');
         assert!(tab_step(&ast, &mut cur, true));
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::EnclosureLabel]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::EnclosureLabel]
+        );
         insert_char(&mut ast, &mut cur, 'n');
         move_vertical(&ast, &mut cur, 1);
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::EnclosureBody]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::EnclosureBody]
+        );
 
         // 3. Stacked (`\overset{}{}`) -> auto-enter base, Tab/Up enters annotation, Down returns.
         let mut ast = MathNode::Row(Vec::new());
@@ -4954,19 +4991,31 @@ mod tests {
                 position: StackPosition::Over,
             },
         );
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::StackedBase]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::StackedBase]
+        );
         insert_char(&mut ast, &mut cur, '=');
         move_vertical(&ast, &mut cur, -1);
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::StackedAnn]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::StackedAnn]
+        );
         insert_char(&mut ast, &mut cur, 'd');
         move_vertical(&ast, &mut cur, 1);
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::StackedBase]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::StackedBase]
+        );
 
         // 4. Text (`\text{}` & `\mathbf{}`) -> auto-enter TextContent, type with spaces, Backspace, exit.
         let mut ast = MathNode::Row(Vec::new());
         let mut cur = VisualCursor::default();
         apply_text_style(&mut ast, &mut cur, None, "\\text");
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::TextContent]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::TextContent]
+        );
         for ch in "với x".chars() {
             let _ = insert_char_live(&mut ast, &mut cur, ch, None);
         }
@@ -4977,7 +5026,10 @@ mod tests {
                 style: TextStyle::Normal,
             }])
         );
-        assert_eq!(safe_backspace(&mut ast, &mut cur, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cur, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(
             ast,
             MathNode::Row(vec![MathNode::Text {
@@ -4986,16 +5038,35 @@ mod tests {
             }])
         );
         move_horizontal(&ast, &mut cur, 1);
-        assert_eq!(cur, VisualCursor { row_path: vec![], index: 1 });
+        assert_eq!(
+            cur,
+            VisualCursor {
+                row_path: vec![],
+                index: 1
+            }
+        );
 
         // 4b. `\mathbb{}` placeholder -> auto-enter TextContent, type `r` -> `ℝ` and exit!
         let mut ast = MathNode::Row(Vec::new());
         let mut cur = VisualCursor::default();
-        insert_node_at_cursor(&mut ast, &mut cur, MathNode::Identifier("\\mathbb{}".into()));
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::TextContent]);
+        insert_node_at_cursor(
+            &mut ast,
+            &mut cur,
+            MathNode::Identifier("\\mathbb{}".into()),
+        );
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::TextContent]
+        );
         let _ = insert_char_live(&mut ast, &mut cur, 'r', None);
         assert_eq!(ast, MathNode::Row(vec![MathNode::Identifier("ℝ".into())]));
-        assert_eq!(cur, VisualCursor { row_path: vec![], index: 1 });
+        assert_eq!(
+            cur,
+            VisualCursor {
+                row_path: vec![],
+                index: 1
+            }
+        );
 
         // 5. Radical with index (`\sqrt[]{}`) -> auto-enter RadIndex, Tab -> RadBody, Up -> RadIndex.
         let mut ast = MathNode::Row(Vec::new());
@@ -5008,13 +5079,19 @@ mod tests {
                 radicand: Box::new(MathNode::Row(Vec::new())),
             },
         );
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::RadIndex]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::RadIndex]
+        );
         insert_char(&mut ast, &mut cur, '3');
         assert!(tab_step(&ast, &mut cur, true));
         assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::RadBody]);
         insert_char(&mut ast, &mut cur, 'x');
         move_vertical(&ast, &mut cur, -1);
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::RadIndex]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::RadIndex]
+        );
 
         // 6. Nary with trailing `dx` (`\int_{}^{} \, dx` multi-item insert) -> auto-enter NaryLower!
         let mut ast = MathNode::Row(Vec::new());
@@ -5033,13 +5110,22 @@ mod tests {
                 id("x"),
             ]),
         );
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::NaryLower]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::NaryLower]
+        );
         insert_char(&mut ast, &mut cur, '0');
         assert!(tab_step(&ast, &mut cur, true));
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::NaryUpper]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::NaryUpper]
+        );
         insert_char(&mut ast, &mut cur, '1');
         assert!(tab_step(&ast, &mut cur, true));
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::NaryBody]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::NaryBody]
+        );
 
         // 7. Delimiter (`\left( \right)`) -> auto-enter DelimBody, type `x`, Tab exits.
         let mut ast = MathNode::Row(Vec::new());
@@ -5053,10 +5139,19 @@ mod tests {
                 body: Box::new(MathNode::Row(Vec::new())),
             },
         );
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::DelimBody]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::DelimBody]
+        );
         insert_char(&mut ast, &mut cur, 'x');
         assert!(tab_step(&ast, &mut cur, true));
-        assert_eq!(cur, VisualCursor { row_path: vec![], index: 1 });
+        assert_eq!(
+            cur,
+            VisualCursor {
+                row_path: vec![],
+                index: 1
+            }
+        );
 
         // 8. Matrix -> auto-enter (0, 0), Tab -> (0, 1), is_inside_matrix_cell is true.
         let mut ast = MathNode::Row(Vec::new());
@@ -5072,11 +5167,17 @@ mod tests {
                 ],
             },
         );
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::MatrixCell(0, 0)]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::MatrixCell(0, 0)]
+        );
         assert!(is_inside_matrix_cell(&cur));
         insert_char(&mut ast, &mut cur, '1');
         assert!(tab_step(&ast, &mut cur, true));
-        assert_eq!(cur.row_path, vec![PathStep::RowChild(0), PathStep::MatrixCell(0, 1)]);
+        assert_eq!(
+            cur.row_path,
+            vec![PathStep::RowChild(0), PathStep::MatrixCell(0, 1)]
+        );
     }
 
     #[test]
@@ -5364,7 +5465,10 @@ mod tests {
                 r"\begin{cases}  \\  \end{cases}",
                 MathNode::Matrix {
                     kind: MatrixKind::Cases,
-                    rows: vec![vec![MathNode::Row(Vec::new())], vec![MathNode::Row(Vec::new())]],
+                    rows: vec![
+                        vec![MathNode::Row(Vec::new())],
+                        vec![MathNode::Row(Vec::new())],
+                    ],
                 },
                 vec![PathStep::RowChild(0), PathStep::MatrixCell(0, 0)],
                 'x',
@@ -5400,7 +5504,13 @@ mod tests {
             let _ = insert_char_live(&mut ast, &mut cursor, typed, None);
             if label == r"\mathbb{}" {
                 assert_eq!(ast, MathNode::Row(vec![id("ℝ")]));
-                assert_eq!(cursor, VisualCursor { row_path: vec![], index: 1 });
+                assert_eq!(
+                    cursor,
+                    VisualCursor {
+                        row_path: vec![],
+                        index: 1
+                    }
+                );
             } else {
                 assert_eq!(
                     cursor.index, 1,
@@ -5435,27 +5545,51 @@ mod tests {
                 },
             ]),
         );
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::ScriptSub]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::ScriptSub]
+        );
         insert_char(&mut ast, &mut cursor, '2');
         assert!(tab_step(&ast, &mut cursor, true));
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(1), PathStep::DelimBody]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(1), PathStep::DelimBody]
+        );
         insert_char(&mut ast, &mut cursor, 'x');
         assert!(tab_step(&ast, &mut cursor, true));
-        assert_eq!(cursor, VisualCursor { row_path: vec![], index: 2 });
+        assert_eq!(
+            cursor,
+            VisualCursor {
+                row_path: vec![],
+                index: 2
+            }
+        );
 
         // Verify `\ce{}` full editing lifecycle: insert -> type "H2O" -> backspace -> Tab exit.
         let mut ast = MathNode::Row(Vec::new());
         let mut cursor = VisualCursor::default();
         insert_node_at_cursor(&mut ast, &mut cursor, MathNode::Chemistry(String::new()));
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::TextContent]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::TextContent]
+        );
         for ch in "H2O".chars() {
             let _ = insert_char_live(&mut ast, &mut cursor, ch, None);
         }
         assert_eq!(ast, MathNode::Row(vec![MathNode::Chemistry("H2O".into())]));
-        assert_eq!(safe_backspace(&mut ast, &mut cursor, None), BackspaceOutcome::Mutated);
+        assert_eq!(
+            safe_backspace(&mut ast, &mut cursor, None),
+            BackspaceOutcome::Mutated
+        );
         assert_eq!(ast, MathNode::Row(vec![MathNode::Chemistry("H2".into())]));
         assert!(tab_step(&ast, &mut cursor, true));
-        assert_eq!(cursor, VisualCursor { row_path: vec![], index: 1 });
+        assert_eq!(
+            cursor,
+            VisualCursor {
+                row_path: vec![],
+                index: 1
+            }
+        );
 
         // Verify `\begin{aligned}  &=  \\  &=  \end{aligned}` enters (0,0), Tab lands after `=` in (0,1).
         let mut ast = MathNode::Row(Vec::new());
@@ -5471,7 +5605,10 @@ mod tests {
                 ],
             },
         );
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::MatrixCell(0, 0)]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::MatrixCell(0, 0)]
+        );
         insert_char(&mut ast, &mut cursor, 'x');
         assert!(tab_step(&ast, &mut cursor, true));
         assert_eq!(
@@ -5524,7 +5661,10 @@ mod tests {
         );
         insert_char(&mut ast, &mut cursor, 'x');
         assert!(tab_step(&ast, &mut cursor, true));
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(1), PathStep::DelimBody]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(1), PathStep::DelimBody]
+        );
         insert_char(&mut ast, &mut cursor, 'f');
 
         // Verify Bra-ket `\left\langle  \right|\left.  \right\rangle` enters bra slot, Tab -> ket slot.
@@ -5546,10 +5686,16 @@ mod tests {
                 },
             ]),
         );
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::DelimBody]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::DelimBody]
+        );
         insert_char(&mut ast, &mut cursor, 'a');
         assert!(tab_step(&ast, &mut cursor, true));
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(1), PathStep::DelimBody]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(1), PathStep::DelimBody]
+        );
         insert_char(&mut ast, &mut cursor, 'b');
     }
 
@@ -5577,7 +5723,10 @@ mod tests {
         let mut ast = MathNode::Row(Vec::new());
         let mut cursor = VisualCursor::default();
         apply_color(&mut ast, &mut cursor, None, "blue");
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::ColorBody]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::ColorBody]
+        );
         insert_char(&mut ast, &mut cursor, 'y');
         assert_eq!(
             node_at_path(&ast, &[PathStep::RowChild(0), PathStep::ColorBody]),
@@ -5589,10 +5738,16 @@ mod tests {
         let mut cursor = VisualCursor::default();
         let arrow = resolve_builtin_command("xrightarrow").ok_or("xrightarrow missing")?;
         insert_node_at_cursor(&mut ast, &mut cursor, arrow);
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::ArrowAbove]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::ArrowAbove]
+        );
         insert_char(&mut ast, &mut cursor, 't');
         assert!(tab_step(&ast, &mut cursor, true));
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::ArrowBelow]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::ArrowBelow]
+        );
         insert_char(&mut ast, &mut cursor, 'p');
         assert!(tab_step(&ast, &mut cursor, true));
         assert_eq!(cursor.row_path, Vec::<PathStep>::new());
@@ -5603,10 +5758,16 @@ mod tests {
         let mut cursor = VisualCursor::default();
         let sfrac = resolve_builtin_command("sfrac").ok_or("sfrac missing")?;
         insert_node_at_cursor(&mut ast, &mut cursor, sfrac);
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::BevelNum]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::BevelNum]
+        );
         insert_char(&mut ast, &mut cursor, '1');
         assert!(tab_step(&ast, &mut cursor, true));
-        assert_eq!(cursor.row_path, vec![PathStep::RowChild(0), PathStep::BevelDen]);
+        assert_eq!(
+            cursor.row_path,
+            vec![PathStep::RowChild(0), PathStep::BevelDen]
+        );
         insert_char(&mut ast, &mut cursor, '2');
 
         // 5. Binomial (\binom) enters DelimBody -> FracNum, Tab -> DelimBody -> FracDen
@@ -5616,13 +5777,21 @@ mod tests {
         insert_node_at_cursor(&mut ast, &mut cursor, binom);
         assert_eq!(
             cursor.row_path,
-            vec![PathStep::RowChild(0), PathStep::DelimBody, PathStep::FracNum]
+            vec![
+                PathStep::RowChild(0),
+                PathStep::DelimBody,
+                PathStep::FracNum
+            ]
         );
         insert_char(&mut ast, &mut cursor, 'n');
         assert!(tab_step(&ast, &mut cursor, true));
         assert_eq!(
             cursor.row_path,
-            vec![PathStep::RowChild(0), PathStep::DelimBody, PathStep::FracDen]
+            vec![
+                PathStep::RowChild(0),
+                PathStep::DelimBody,
+                PathStep::FracDen
+            ]
         );
         insert_char(&mut ast, &mut cursor, 'k');
         Ok(())

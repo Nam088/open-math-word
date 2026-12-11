@@ -356,17 +356,14 @@ fn render_gauss_preview(design: Design) -> AnyElement {
                 .child("²"),
         );
 
-    let sqrt_pi = h_flex()
-        .items_center()
-        .child("√")
-        .child(
-            div()
-                .border_t_1()
-                .border_color(design.text)
-                .px(px(1.0))
-                .italic()
-                .child("π"),
-        );
+    let sqrt_pi = h_flex().items_center().child("√").child(
+        div()
+            .border_t_1()
+            .border_color(design.text)
+            .px(px(1.0))
+            .italic()
+            .child("π"),
+    );
 
     h_flex()
         .items_center()
@@ -468,13 +465,7 @@ fn render_more_presets_popover(
                                         .child(preset.subject),
                                 ),
                         )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(preview_el),
-                        )
+                        .child(div().w_full().min_w_0().overflow_hidden().child(preview_el))
                         .on_click(cx.listener(move |state, _, window, cx| {
                             load(latex.to_owned(), window, cx);
                             state.dismiss(window, cx);
