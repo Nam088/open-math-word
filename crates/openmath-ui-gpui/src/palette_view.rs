@@ -15,7 +15,7 @@ use gpui_kit::{
 use openmath_app::{AppServices, all_symbols, search_symbols};
 use openmath_domain::{MathNode, SymbolCategory, SymbolItem};
 
-use crate::design::{Design, MATH_FONT, MONO_FONT};
+use crate::design::{Design, MATH_FONT};
 use crate::i18n::{Locale, Messages, fmt, tr, tr_for};
 use crate::latex_assist::{QUICK_PRESETS, QuickPreset};
 use crate::math_render::{MathRenderStyle, render_math_ast};
@@ -632,11 +632,13 @@ fn matching_presets(query: &str) -> Vec<&'static QuickPreset> {
         .collect()
 }
 
-/// The symbol name without its trailing `(\\command)` part, which the row already shows
-/// in the template column.
+/// The Vietnamese symbol name without its trailing LaTeX part such as `(\\frac{a}{b})` or
+/// `(x_{n})`: teachers search and read by name, the glyph already shows the symbol.
 fn short_name(tooltip: &str) -> &str {
     match tooltip.rfind(" (") {
-        Some(i) if tooltip.ends_with(')') && tooltip[i..].contains('\\') => &tooltip[..i],
+        Some(i) if tooltip.ends_with(')') && tooltip[i..].contains(['\\', '_', '^', '{']) => {
+            &tooltip[..i]
+        }
         _ => tooltip,
     }
 }
@@ -829,16 +831,6 @@ fn render_search_dropdown<T: Render>(
                                             .text_size(px(13.0))
                                             .text_color(design.text)
                                             .child(short_name(item.tooltip)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .max_w(px(96.0))
-                                            .font_family(MONO_FONT)
-                                            .text_size(px(11.5))
-                                            .text_color(design.text3)
-                                            .truncate()
-                                            .child(item.template.trim()),
                                     ),
                             )
                             .child(
@@ -962,4 +954,20 @@ fn render_search_dropdown<T: Render>(
     }
 
     panel.child(list).into_any_element()
+}
+
+#[cfg(test)]
+mod short_name_tests {
+    use super::short_name;
+
+    #[test]
+    fn drops_the_latex_part_of_a_symbol_name() {
+        assert_eq!(short_name("Phân số (\\frac{a}{b})"), "Phân số");
+        assert_eq!(short_name("Chỉ số dưới (x_{n})"), "Chỉ số dưới");
+        assert_eq!(
+            short_name("Hệ hai phương trình bậc nhất hai ẩn"),
+            "Hệ hai phương trình bậc nhất hai ẩn"
+        );
+        assert_eq!(short_name("Khoảng (a; b)"), "Khoảng (a; b)");
+    }
 }
