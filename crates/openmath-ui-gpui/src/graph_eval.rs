@@ -387,6 +387,8 @@ pub(crate) struct GraphState {
     pub(crate) show_grid: bool,
     pub(crate) equal_aspect: bool,
     pub(crate) show_intersections: bool,
+    /// Draw like a Vietnamese exam paper (`Oxy` arrows, exact key values, no grid, black ink).
+    pub(crate) exam_style: bool,
     pub(crate) hover_x: Option<f64>,
     pub(crate) hover_y: Option<f64>,
     pub(crate) error_banner_dismissed: bool,
@@ -408,6 +410,7 @@ impl Default for GraphState {
             show_grid: true,
             equal_aspect: false,
             show_intersections: true,
+            exam_style: true,
             hover_x: None,
             hover_y: None,
             error_banner_dismissed: false,
@@ -2724,8 +2727,60 @@ fn sample_function_curve(
         segments.push(current);
     }
 
+    // A value leaving the view is not a pole: `x^3` passes `y_limit` near the edges of a short
+    // `y` range. Keep only points where `|f|` really blows up.
+    let step = x_span / denom;
+    for x in &mut raw_asymptotes {
+        *x = exact_pole(expr, params, *x, step * 1.5);
+    }
+    raw_asymptotes.retain(|&x| is_vertical_asymptote(expr, params, x, step * 1.5));
     let asymptotes = deduplicate_sorted(raw_asymptotes, x_span * 0.015);
     (segments, asymptotes)
+}
+
+/// Whether `f` is unbounded near `x`: infinite inside `[x - reach, x + reach]`, or at least ten
+/// times larger there than at the finite ends of that window.
+fn is_vertical_asymptote(expr: &Expr, params: &HashMap<String, f64>, x: f64, reach: f64) -> bool {
+    const SUBDIV: usize = 400;
+    let edge = [x - reach, x + reach]
+        .iter()
+        .map(|&e| expr.eval_x_with_params(e, params).abs())
+        .filter(|v| v.is_finite())
+        .fold(0.0_f64, f64::max);
+    let mut peak = 0.0_f64;
+    for i in 0..=SUBDIV {
+        #[allow(clippy::cast_precision_loss)]
+        let t = x - reach + 2.0 * reach * (i as f64 / SUBDIV as f64);
+        let v = expr.eval_x_with_params(t, params);
+        if v.is_infinite() {
+            return true;
+        }
+        if v.is_finite() {
+            peak = peak.max(v.abs());
+        }
+    }
+    peak > 10.0 * edge.max(1.0)
+}
+
+/// The pole near sample position `x`: refined inside `[x - reach, x + reach]`, then moved onto
+/// a simple value (`2`, `−1/2`, `π/2`) when `f` is really undefined there, so the asymptote is
+/// drawn and labelled at `x = 2`, not at the sample `2,01`.
+fn exact_pole(expr: &Expr, params: &HashMap<String, f64>, x: f64, reach: f64) -> f64 {
+    let refined = refine_pole(expr, params, x - reach, x + reach);
+    let blows_up = |c: f64| {
+        let v = expr.eval_x_with_params(c, params);
+        !v.is_finite() || v.abs() > 1e8
+    };
+    for den in 1..=12_i32 {
+        let d = f64::from(den);
+        for unit in [1.0, std::f64::consts::PI] {
+            let c = (refined / unit * d).round() / d * unit;
+            if (c - refined).abs() <= reach && blows_up(c) {
+                return c;
+            }
+        }
+    }
+    refined
 }
 
 fn refine_pole(expr: &Expr, params: &HashMap<String, f64>, mut lo: f64, mut hi: f64) -> f64 {
@@ -3590,6 +3645,31 @@ mod tests {
             (actual - expected).abs() <= tol,
             "expected {expected} ± {tol}, got {actual}"
         );
+    }
+
+    #[test]
+    fn polynomial_leaving_the_view_has_no_vertical_asymptote() {
+        let mut state = GraphState::default();
+        state.curves = vec![GraphCurve {
+            id: 1,
+            label: "f(x)".to_owned(),
+            expr: "x^3-3x+1".to_owned(),
+            visible: true,
+            dashed: false,
+        }];
+        let a = analyze_graph(&state);
+        assert!(
+            a.curves[0].asymptotes.is_empty(),
+            "{:?}",
+            a.curves[0].asymptotes
+        );
+        state.curves[0].expr = "(2x+1)/(x-1)".to_owned();
+        let a = analyze_graph(&state);
+        assert_eq!(a.curves[0].asymptotes.len(), 1);
+        assert_close(a.curves[0].asymptotes[0], 1.0, 0.05);
+        state.curves[0].expr = "ln(x)".to_owned();
+        let a = analyze_graph(&state);
+        assert!(a.curves[0].asymptotes.len() <= 1);
     }
 
     #[test]

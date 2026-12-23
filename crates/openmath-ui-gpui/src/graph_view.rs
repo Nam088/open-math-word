@@ -23,6 +23,9 @@ use crate::graph_eval::{
     curve_color, export_graph_svg_for, format_curve_display, format_vi_compact, format_vi_fixed,
     is_implicit_curve_input, normalize_math_input, validate_domain_for,
 };
+use crate::graph_exam::{
+    Features, Label, curve_name_positions, exam_features, exam_plot_box, with_origin_in_view,
+};
 use crate::i18n::{Locale, Messages, current_locale, fmt, tr};
 use crate::workspace_view::{EquationWorkspace, StatusLevel};
 
@@ -85,7 +88,12 @@ pub(crate) fn render_graph_view(
 
     let locale = current_locale(cx);
     workspace.graph_state.sync_parameters(locale);
-    let analysis = Rc::new(analyze_graph_for(&workspace.graph_state, locale));
+    // Exam style always shows `O`, so it samples the domain widened to contain it.
+    let analysis = Rc::new(if workspace.graph_state.exam_style {
+        analyze_graph_for(&with_origin_in_view(&workspace.graph_state), locale)
+    } else {
+        analyze_graph_for(&workspace.graph_state, locale)
+    });
     let left_panel = render_left_panel(workspace, &analysis, design, cx);
     let right_panel = render_right_panel(workspace, &analysis, design, cx);
 
@@ -1437,6 +1445,7 @@ fn render_right_panel(
     panel.into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn render_plot_toolbar(
     workspace: &EquationWorkspace,
     analysis: &GraphAnalysis,
@@ -1480,6 +1489,17 @@ fn render_plot_toolbar(
             h_flex()
                 .items_center()
                 .gap(px(4.0))
+                .child(render_toolbar_toggle(
+                    "graph-toggle-exam",
+                    IconName::FileText,
+                    m.graph.exam_style.as_str(),
+                    workspace.graph_state.exam_style,
+                    design,
+                    cx.listener(|this, _, _, cx| {
+                        this.graph_state.exam_style = !this.graph_state.exam_style;
+                        cx.notify();
+                    }),
+                ))
                 .child(render_toolbar_toggle(
                     "graph-toggle-grid",
                     IconName::Grid2x2,
@@ -1794,6 +1814,10 @@ struct PlotSnapshot {
     design: Design,
     /// Axis names (`t`/`v` for physics `v(t) = …` curves, otherwise `x`/`y`).
     axis_names: (String, String),
+    /// Exam style: the state widened to show `O` (what `analysis` was computed from).
+    exam: Option<Rc<GraphState>>,
+    /// Vietnamese decimal comma in exam labels.
+    comma: bool,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1807,6 +1831,7 @@ fn render_plot_canvas(
     let is_empty = workspace.graph_state.curves.is_empty();
     let equal_aspect = workspace.graph_state.equal_aspect;
     let base_bounds = analysis.domain.bounds;
+    let exam_on = workspace.graph_state.exam_style;
     let curves_meta: Vec<(String, bool, bool)> = workspace
         .graph_state
         .curves
@@ -1829,6 +1854,8 @@ fn render_plot_canvas(
         } else {
             ("x".to_owned(), "y".to_owned())
         },
+        exam: exam_on.then(|| Rc::new(with_origin_in_view(&workspace.graph_state))),
+        comma: current_locale(cx) == Locale::Vi,
     };
 
     let plot_rect_cell = Rc::new(Cell::new(None::<Bounds<Pixels>>));
@@ -1837,7 +1864,11 @@ fn render_plot_canvas(
 
     let plot_canvas = canvas(
         move |bounds, _, _| {
-            let inner = compute_plot_rect(bounds);
+            let inner = if exam_on {
+                exam_plot_rect(bounds, base_bounds, equal_aspect)
+            } else {
+                compute_plot_rect(bounds)
+            };
             prepaint_cell.set(Some(inner));
             inner
         },
@@ -1874,7 +1905,9 @@ fn render_plot_canvas(
             if w <= 2.0 || h <= 2.0 {
                 return;
             }
-            let eff = if equal_aspect {
+            let eff = if exam_on {
+                base_bounds
+            } else if equal_aspect {
                 base_bounds.with_equal_aspect(f64::from(w), f64::from(h))
             } else {
                 base_bounds
@@ -2030,6 +2063,24 @@ fn render_empty_canvas_overlay(design: Design, cx: &mut Context<EquationWorkspac
         .into_any_element()
 }
 
+/// The exam-style plot box inside the canvas: equal units, centred, room for arrows and labels.
+#[allow(clippy::cast_possible_truncation)]
+fn exam_plot_rect(
+    bounds: Bounds<Pixels>,
+    domain: crate::graph_eval::PlotBounds,
+    equal_aspect: bool,
+) -> Bounds<Pixels> {
+    let w: f32 = bounds.size.width.into();
+    let h: f32 = bounds.size.height.into();
+    let ox: f32 = bounds.origin.x.into();
+    let oy: f32 = bounds.origin.y.into();
+    let (x, y, bw, bh) = exam_plot_box(f64::from(w), f64::from(h), domain, equal_aspect);
+    Bounds {
+        origin: point(px(ox + x as f32), px(oy + y as f32)),
+        size: size(px(bw as f32), px(bh as f32)),
+    }
+}
+
 fn compute_plot_rect(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     let w: f32 = bounds.size.width.into();
     let h: f32 = bounds.size.height.into();
@@ -2059,7 +2110,9 @@ fn paint_graph_scene(
         return;
     }
 
-    let bounds = if snap.equal_aspect {
+    let bounds = if snap.exam.is_some() {
+        snap.analysis.domain.bounds
+    } else if snap.equal_aspect {
         snap.analysis
             .domain
             .bounds
@@ -2092,162 +2145,177 @@ fn paint_graph_scene(
 
     let design = snap.design;
 
+    if let Some(exam_state) = snap.exam.as_ref() {
+        let features = exam_features(
+            exam_state,
+            &snap.analysis,
+            f64::from(width) / bounds.x_span(),
+            f64::from(height) / bounds.y_span(),
+            snap.comma,
+        );
+        paint_exam_scene(snap, exam_state, &features, rect, bounds, window, cx);
+    }
+
     // 1. Clipped interior: grid, axes, asymptotes, curves, points.
     window.with_content_mask(Some(ContentMask { bounds: rect }), |window| {
-        if snap.show_grid {
-            let grid_hsla: Hsla = design.grid.into();
-            for &tx in &x_ticks {
-                let sx = map_x(tx);
+        if snap.exam.is_none() {
+            if snap.show_grid {
+                let grid_hsla: Hsla = design.grid.into();
+                for &tx in &x_ticks {
+                    let sx = map_x(tx);
+                    stroke_segment(
+                        point(px(sx), px(top)),
+                        point(px(sx), px(top + height)),
+                        1.0,
+                        None,
+                        grid_hsla,
+                        window,
+                    );
+                }
+                for &ty in &y_ticks {
+                    let sy = map_y(ty);
+                    stroke_segment(
+                        point(px(left), px(sy)),
+                        point(px(left + width), px(sy)),
+                        1.0,
+                        None,
+                        grid_hsla,
+                        window,
+                    );
+                }
+            }
+
+            // Coordinate axes.
+            let axis_hsla: Hsla = design.axis.into();
+            if bounds.y_min <= 0.0 && bounds.y_max >= 0.0 {
+                let ay = map_y(0.0);
                 stroke_segment(
-                    point(px(sx), px(top)),
-                    point(px(sx), px(top + height)),
-                    1.0,
+                    point(px(left), px(ay)),
+                    point(px(left + width), px(ay)),
+                    1.2,
                     None,
-                    grid_hsla,
+                    axis_hsla,
                     window,
                 );
             }
-            for &ty in &y_ticks {
-                let sy = map_y(ty);
+            if bounds.x_min <= 0.0 && bounds.x_max >= 0.0 {
+                let ax = map_x(0.0);
                 stroke_segment(
-                    point(px(left), px(sy)),
-                    point(px(left + width), px(sy)),
-                    1.0,
+                    point(px(ax), px(top)),
+                    point(px(ax), px(top + height)),
+                    1.2,
                     None,
-                    grid_hsla,
+                    axis_hsla,
                     window,
                 );
             }
-        }
 
-        // Coordinate axes.
-        let axis_hsla: Hsla = design.axis.into();
-        if bounds.y_min <= 0.0 && bounds.y_max >= 0.0 {
-            let ay = map_y(0.0);
-            stroke_segment(
-                point(px(left), px(ay)),
-                point(px(left + width), px(ay)),
-                1.2,
-                None,
-                axis_hsla,
-                window,
-            );
-        }
-        if bounds.x_min <= 0.0 && bounds.x_max >= 0.0 {
-            let ax = map_x(0.0);
-            stroke_segment(
-                point(px(ax), px(top)),
-                point(px(ax), px(top + height)),
-                1.2,
-                None,
-                axis_hsla,
-                window,
-            );
-        }
-
-        // Vertical asymptotes (dashed --warn).
-        let warn_hsla: Hsla = design.warn.into();
-        for sampled in &snap.analysis.curves {
-            for &ax in &sampled.asymptotes {
-                let sx = map_x(ax);
-                stroke_segment(
-                    point(px(sx), px(top)),
-                    point(px(sx), px(top + height)),
-                    1.5,
-                    Some(&[px(5.0), px(4.0)]),
-                    warn_hsla,
-                    window,
-                );
+            // Vertical asymptotes (dashed --warn).
+            let warn_hsla: Hsla = design.warn.into();
+            for sampled in &snap.analysis.curves {
+                for &ax in &sampled.asymptotes {
+                    let sx = map_x(ax);
+                    stroke_segment(
+                        point(px(sx), px(top)),
+                        point(px(sx), px(top + height)),
+                        1.5,
+                        Some(&[px(5.0), px(4.0)]),
+                        warn_hsla,
+                        window,
+                    );
+                }
             }
-        }
 
-        // Curves & points.
-        for sampled in &snap.analysis.curves {
-            if sampled.color_slot.is_none() {
-                continue;
-            }
-            let color_rgba = curve_color(design, sampled.color_slot);
-            let color_hsla: Hsla = color_rgba.into();
-            let dashed = snap.curves_meta.get(sampled.curve_idx).is_some_and(|m| m.2);
-            let stroke_w = if sampled.curve_idx == snap.selected_idx {
-                3.0
-            } else {
-                2.2
-            };
-
-            for seg in &sampled.segments {
-                if seg.len() < 2 {
+            // Curves & points.
+            for sampled in &snap.analysis.curves {
+                if sampled.color_slot.is_none() {
                     continue;
                 }
-                let mut builder = PathBuilder::stroke(px(stroke_w));
-                if dashed {
-                    builder = builder.dash_array(&[px(6.0), px(4.0)]);
-                }
-                let mut started = false;
-                for &(x, y) in seg {
-                    let sx = map_x(x);
-                    let sy = map_y(y).clamp(top - 80.0, top + height + 80.0);
-                    let pt = point(px(sx), px(sy));
-                    if started {
-                        builder.line_to(pt);
-                    } else {
-                        builder.move_to(pt);
-                        started = true;
+                let color_rgba = curve_color(design, sampled.color_slot);
+                let color_hsla: Hsla = color_rgba.into();
+                let dashed = snap.curves_meta.get(sampled.curve_idx).is_some_and(|m| m.2);
+                let stroke_w = if sampled.curve_idx == snap.selected_idx {
+                    3.0
+                } else {
+                    2.2
+                };
+
+                for seg in &sampled.segments {
+                    if seg.len() < 2 {
+                        continue;
+                    }
+                    let mut builder = PathBuilder::stroke(px(stroke_w));
+                    if dashed {
+                        builder = builder.dash_array(&[px(6.0), px(4.0)]);
+                    }
+                    let mut started = false;
+                    for &(x, y) in seg {
+                        let sx = map_x(x);
+                        let sy = map_y(y).clamp(top - 80.0, top + height + 80.0);
+                        let pt = point(px(sx), px(sy));
+                        if started {
+                            builder.line_to(pt);
+                        } else {
+                            builder.move_to(pt);
+                            started = true;
+                        }
+                    }
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, color_hsla);
                     }
                 }
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, color_hsla);
+
+                // Discrete points (Points mode).
+                let paper_hsla: Hsla = design.paper.into();
+                for &(px_val, py_val) in &sampled.points {
+                    let sx = map_x(px_val);
+                    let sy = map_y(py_val);
+                    paint_circle(
+                        point(px(sx), px(sy)),
+                        4.5,
+                        color_hsla,
+                        1.5,
+                        paper_hsla,
+                        window,
+                    );
                 }
             }
 
-            // Discrete points (Points mode).
+            // Intersection markers.
             let paper_hsla: Hsla = design.paper.into();
-            for &(px_val, py_val) in &sampled.points {
-                let sx = map_x(px_val);
-                let sy = map_y(py_val);
+            let text2_hsla: Hsla = design.text2.into();
+            for pt in &snap.analysis.intersections {
+                let sx = map_x(pt.x);
+                let sy = map_y(pt.y);
                 paint_circle(
                     point(px(sx), px(sy)),
-                    4.5,
-                    color_hsla,
-                    1.5,
+                    4.0,
                     paper_hsla,
+                    1.5,
+                    text2_hsla,
                     window,
+                );
+                let label_x = if sx + 88.0 > left + width {
+                    sx - 82.0
+                } else {
+                    sx + 7.0
+                };
+                let label_y = (sy - 16.0).clamp(top + 2.0, top + height - 16.0);
+                paint_text(
+                    &pt.label,
+                    point(px(label_x), px(label_y)),
+                    11.0,
+                    text2_hsla,
+                    None,
+                    PlotFont::Mono,
+                    TextAlign::Left,
+                    window,
+                    cx,
                 );
             }
         }
 
-        // Intersection markers.
         let paper_hsla: Hsla = design.paper.into();
-        let text2_hsla: Hsla = design.text2.into();
-        for pt in &snap.analysis.intersections {
-            let sx = map_x(pt.x);
-            let sy = map_y(pt.y);
-            paint_circle(
-                point(px(sx), px(sy)),
-                4.0,
-                paper_hsla,
-                1.5,
-                text2_hsla,
-                window,
-            );
-            let label_x = if sx + 88.0 > left + width {
-                sx - 82.0
-            } else {
-                sx + 7.0
-            };
-            let label_y = (sy - 16.0).clamp(top + 2.0, top + height - 16.0);
-            paint_text(
-                &pt.label,
-                point(px(label_x), px(label_y)),
-                11.0,
-                text2_hsla,
-                None,
-                PlotFont::Mono,
-                TextAlign::Left,
-                window,
-                cx,
-            );
-        }
 
         // Hover trace line / crosshair, active point dot, and floating readout tooltip.
         if snap.mode == GraphMode::Function
@@ -2350,6 +2418,9 @@ fn paint_graph_scene(
     });
 
     // 2. Unclipped tick labels & axis names around the plot perimeter.
+    if snap.exam.is_some() {
+        return;
+    }
     let tick_color: Hsla = design.text3.into();
     let x_label_y = top + height + 5.0;
     for &tx in &x_ticks {
@@ -2430,6 +2501,388 @@ fn paint_graph_scene(
         window,
         cx,
     );
+}
+
+const EXAM_NUM_PX: f32 = 14.0;
+const EXAM_FRAC_PX: f32 = 12.0;
+const EXAM_NAME_PX: f32 = 16.0;
+const EXAM_ARROW_EXT: f32 = 16.0;
+
+/// Exam-style figure on the live canvas: the same marks as the Word picture
+/// ([`crate::graph_exam`]), in theme ink so it reads in light and dark mode.
+#[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
+fn paint_exam_scene(
+    snap: &PlotSnapshot,
+    state: &GraphState,
+    features: &Features,
+    rect: Bounds<Pixels>,
+    bounds: crate::graph_eval::PlotBounds,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let left: f32 = rect.origin.x.into();
+    let top: f32 = rect.origin.y.into();
+    let width: f32 = rect.size.width.into();
+    let height: f32 = rect.size.height.into();
+    let map_x = |x: f64| left + ((x - bounds.x_min) / bounds.x_span()) as f32 * width;
+    let map_y = |y: f64| top + ((bounds.y_max - y) / bounds.y_span()) as f32 * height;
+    let design = snap.design;
+    let ink: Hsla = design.text.into();
+    let paper: Hsla = design.paper.into();
+    let (ox, oy) = (map_x(0.0), map_y(0.0));
+    let dash_guide = [px(3.0), px(2.5)];
+
+    // Dashed projections from extrema and intersections to both axes.
+    for &(gx, gy) in &features.guides {
+        let (x, y) = (map_x(gx), map_y(gy));
+        if (y - oy).abs() > 0.5 {
+            stroke_segment(
+                point(px(x), px(y)),
+                point(px(x), px(oy)),
+                0.8,
+                Some(&dash_guide),
+                ink,
+                window,
+            );
+        }
+        if (x - ox).abs() > 0.5 {
+            stroke_segment(
+                point(px(x), px(y)),
+                point(px(ox), px(y)),
+                0.8,
+                Some(&dash_guide),
+                ink,
+                window,
+            );
+        }
+    }
+
+    // Axes with arrowheads on the positive ends.
+    let x_end = left + width + EXAM_ARROW_EXT;
+    let y_end = top - EXAM_ARROW_EXT;
+    stroke_segment(
+        point(px(left - 4.0), px(oy)),
+        point(px(x_end - 1.0), px(oy)),
+        1.0,
+        None,
+        ink,
+        window,
+    );
+    stroke_segment(
+        point(px(ox), px(top + height + 4.0)),
+        point(px(ox), px(y_end + 1.0)),
+        1.0,
+        None,
+        ink,
+        window,
+    );
+    for tri in [
+        [
+            (x_end, oy),
+            (x_end - 8.0, oy - 3.2),
+            (x_end - 8.0, oy + 3.2),
+        ],
+        [
+            (ox, y_end),
+            (ox - 3.2, y_end + 8.0),
+            (ox + 3.2, y_end + 8.0),
+        ],
+    ] {
+        let mut builder = PathBuilder::fill();
+        builder.move_to(point(px(tri[0].0), px(tri[0].1)));
+        builder.line_to(point(px(tri[1].0), px(tri[1].1)));
+        builder.line_to(point(px(tri[2].0), px(tri[2].1)));
+        builder.close();
+        if let Ok(path) = builder.build() {
+            window.paint_path(path, ink);
+        }
+    }
+
+    // Asymptotes and curves, clipped to the plot box.
+    window.with_content_mask(Some(ContentMask { bounds: rect }), |window| {
+        let dash_asym = [px(5.0), px(3.0)];
+        for &ax in &features.vertical_asymptotes {
+            let x = map_x(ax);
+            stroke_segment(
+                point(px(x), px(top)),
+                point(px(x), px(top + height)),
+                0.9,
+                Some(&dash_asym),
+                ink,
+                window,
+            );
+        }
+        for &(a, b) in &features.slant_asymptotes {
+            let (x1, x2) = (bounds.x_min, bounds.x_max);
+            stroke_segment(
+                point(px(map_x(x1)), px(map_y(a * x1 + b))),
+                point(px(map_x(x2)), px(map_y(a * x2 + b))),
+                0.9,
+                Some(&dash_asym),
+                ink,
+                window,
+            );
+        }
+        for sampled in &snap.analysis.curves {
+            if sampled.color_slot.is_none() {
+                continue;
+            }
+            let dashed = snap.curves_meta.get(sampled.curve_idx).is_some_and(|m| m.2);
+            let stroke_w = if sampled.curve_idx == snap.selected_idx {
+                2.0
+            } else {
+                1.6
+            };
+            for seg in &sampled.segments {
+                if seg.len() < 2 {
+                    continue;
+                }
+                let mut builder = PathBuilder::stroke(px(stroke_w));
+                if dashed {
+                    builder = builder.dash_array(&[px(6.0), px(3.5)]);
+                }
+                for (i, &(x, y)) in seg.iter().enumerate() {
+                    let pt = point(
+                        px(map_x(x)),
+                        px(map_y(y).clamp(top - 400.0, top + height + 400.0)),
+                    );
+                    if i == 0 {
+                        builder.move_to(pt);
+                    } else {
+                        builder.line_to(pt);
+                    }
+                }
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, ink);
+                }
+            }
+        }
+    });
+    for &(dx, dy) in &features.dots {
+        paint_circle(
+            point(px(map_x(dx)), px(map_y(dy))),
+            2.6,
+            ink,
+            0.0,
+            ink,
+            window,
+        );
+    }
+
+    // Values on the axes, each on a small paper patch so a curve never runs through it.
+    for mark in &features.x_marks {
+        let x = map_x(mark.value);
+        stroke_segment(
+            point(px(x), px(oy - 2.5)),
+            point(px(x), px(oy + 2.5)),
+            1.0,
+            None,
+            ink,
+            window,
+        );
+        let half = if mark.label.is_frac() { 17.0 } else { 12.0 };
+        let cy = if mark.flip { oy - half } else { oy + half };
+        paint_exam_label(
+            &mark.label,
+            x + mark.nudge as f32,
+            cy,
+            TextAlign::Center,
+            ink,
+            paper,
+            window,
+            cx,
+        );
+    }
+    for mark in &features.y_marks {
+        let y = map_y(mark.value);
+        stroke_segment(
+            point(px(ox - 2.5), px(y)),
+            point(px(ox + 2.5), px(y)),
+            1.0,
+            None,
+            ink,
+            window,
+        );
+        let cy = y + mark.nudge as f32;
+        if mark.flip {
+            paint_exam_label(
+                &mark.label,
+                ox + 6.0,
+                cy,
+                TextAlign::Left,
+                ink,
+                paper,
+                window,
+                cx,
+            );
+        } else {
+            paint_exam_label(
+                &mark.label,
+                ox - 6.0,
+                cy,
+                TextAlign::Right,
+                ink,
+                paper,
+                window,
+                cx,
+            );
+        }
+    }
+
+    // Axis names and the origin.
+    let line_h = EXAM_NAME_PX * 1.25;
+    paint_text(
+        &snap.axis_names.0,
+        point(px(x_end - 40.0), px(oy + 3.0)),
+        EXAM_NAME_PX,
+        ink,
+        Some(40.0),
+        PlotFont::MathItalic,
+        TextAlign::Right,
+        window,
+        cx,
+    );
+    paint_text(
+        &snap.axis_names.1,
+        point(px(ox - 47.0), px(y_end - line_h * 0.5 + 6.0)),
+        EXAM_NAME_PX,
+        ink,
+        Some(40.0),
+        PlotFont::MathItalic,
+        TextAlign::Right,
+        window,
+        cx,
+    );
+    paint_text(
+        "O",
+        point(px(ox - 44.0), px(oy + 1.0)),
+        EXAM_NAME_PX,
+        ink,
+        Some(40.0),
+        PlotFont::MathItalic,
+        TextAlign::Right,
+        window,
+        cx,
+    );
+
+    // Curve names when several curves share the frame.
+    let names = curve_name_positions(
+        state,
+        &snap.analysis.curves,
+        bounds,
+        &|x| f64::from(map_x(x)),
+        &|y| f64::from(map_y(y)),
+        f64::from(left),
+    );
+    for (name, nx, ny) in names {
+        let (nx, ny) = (nx as f32, ny as f32);
+        paint_text(
+            &name,
+            point(px(nx - 160.0), px(ny - EXAM_NUM_PX * 1.05)),
+            EXAM_NUM_PX,
+            ink,
+            Some(160.0),
+            PlotFont::MathItalic,
+            TextAlign::Right,
+            window,
+            cx,
+        );
+    }
+}
+
+/// Paints an axis value centred vertically on `cy`; `align` says which side of `x` it sits on.
+#[allow(clippy::too_many_arguments, clippy::cast_possible_truncation)]
+fn paint_exam_label(
+    label: &Label,
+    x: f32,
+    cy: f32,
+    align: TextAlign,
+    ink: Hsla,
+    paper: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let w = label.approx_width() as f32 + 2.0;
+    let left = match align {
+        TextAlign::Left => x,
+        TextAlign::Right => x - w,
+        TextAlign::Center => x - w * 0.5,
+    };
+    let half_h = if label.is_frac() { 14.0 } else { 8.0 };
+    window.paint_quad(quad(
+        Bounds {
+            origin: point(px(left - 2.0), px(cy - half_h)),
+            size: size(px(w + 4.0), px(half_h * 2.0)),
+        },
+        Corners::all(px(2.0)),
+        paper,
+        Edges::all(px(0.0)),
+        transparent_black(),
+        BorderStyle::Solid,
+    ));
+    match label {
+        Label::Text(text) => {
+            paint_text(
+                text,
+                point(px(left - 10.0), px(cy - EXAM_NUM_PX * 0.66)),
+                EXAM_NUM_PX,
+                ink,
+                Some(w + 20.0),
+                PlotFont::Math,
+                TextAlign::Center,
+                window,
+                cx,
+            );
+        }
+        Label::Frac { negative, num, den } => {
+            let sign_w = if *negative { EXAM_NUM_PX * 0.6 } else { 0.0 };
+            let bar_left = left + sign_w;
+            let bar_w = w - sign_w - 2.0;
+            if *negative {
+                paint_text(
+                    "−",
+                    point(px(left - 4.0), px(cy - EXAM_NUM_PX * 0.66)),
+                    EXAM_NUM_PX,
+                    ink,
+                    Some(sign_w + 8.0),
+                    PlotFont::Math,
+                    TextAlign::Center,
+                    window,
+                    cx,
+                );
+            }
+            paint_text(
+                num,
+                point(px(bar_left - 10.0), px(cy - EXAM_FRAC_PX * 1.25 - 1.0)),
+                EXAM_FRAC_PX,
+                ink,
+                Some(bar_w + 20.0),
+                PlotFont::Math,
+                TextAlign::Center,
+                window,
+                cx,
+            );
+            stroke_segment(
+                point(px(bar_left), px(cy)),
+                point(px(bar_left + bar_w), px(cy)),
+                0.8,
+                None,
+                ink,
+                window,
+            );
+            paint_text(
+                den,
+                point(px(bar_left - 10.0), px(cy + 1.0)),
+                EXAM_FRAC_PX,
+                ink,
+                Some(bar_w + 20.0),
+                PlotFont::Math,
+                TextAlign::Center,
+                window,
+                cx,
+            );
+        }
+    }
 }
 
 enum ActiveTrace<'a> {
@@ -2616,6 +3069,7 @@ fn paint_circle(
 #[derive(Clone, Copy)]
 enum PlotFont {
     Mono,
+    Math,
     MathItalic,
 }
 
@@ -2635,6 +3089,9 @@ fn paint_text(
     match plot_font {
         PlotFont::Mono => {
             font.family = MONO_FONT.into();
+        }
+        PlotFont::Math => {
+            font.family = MATH_FONT.into();
         }
         PlotFont::MathItalic => {
             font.family = MATH_FONT.into();
