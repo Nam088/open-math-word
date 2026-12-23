@@ -632,6 +632,34 @@ fn matching_presets(query: &str) -> Vec<&'static QuickPreset> {
         .collect()
 }
 
+/// Icon of a search result, drawn the way the ribbon draws it: structures with empty slots
+/// (fractions, roots, scripts, integrals) render as the real formula with placeholder boxes,
+/// plain symbols keep their glyph. Multi line environments keep the glyph so the row stays
+/// one line tall.
+fn search_icon(display: &'static str, template: &'static str, design: Design) -> AnyElement {
+    let template = match template.trim() {
+        // Scripts have no base in the catalog; the ribbon draws them on an x.
+        "^{}" => "x^{}",
+        "_{}" => "x_{}",
+        "_{}^{}" => "x_{}^{}",
+        other => other,
+    };
+    let has_slot = template.contains("{}") || template.contains("[]");
+    let multi_line = template.contains(r"\begin") || template.contains(r"\\");
+    // An empty text or bold box says nothing; their word labels read better.
+    let word_label = template.starts_with(r"\text") || template.starts_with(r"\mathbf");
+    if has_slot && !multi_line && !word_label {
+        let base = if template.contains(r"\frac") || template.contains(r"\binom") {
+            11.0
+        } else {
+            13.0
+        };
+        common::math_icon(template, design, base)
+    } else {
+        div().child(display).into_any_element()
+    }
+}
+
 /// The Vietnamese symbol name without its trailing LaTeX part such as `(\\frac{a}{b})` or
 /// `(x_{n})`: teachers search and read by name, the glyph already shows the symbol.
 fn short_name(tooltip: &str) -> &str {
@@ -815,7 +843,7 @@ fn render_search_dropdown<T: Render>(
                                         _ => 11.0,
                                     }))
                                     .text_color(design.text)
-                                    .child(item.display),
+                                    .child(search_icon(item.display, item.template, design)),
                             )
                             .child(
                                 h_flex()
