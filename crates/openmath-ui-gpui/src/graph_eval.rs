@@ -3649,14 +3649,16 @@ mod tests {
 
     #[test]
     fn polynomial_leaving_the_view_has_no_vertical_asymptote() {
-        let mut state = GraphState::default();
-        state.curves = vec![GraphCurve {
-            id: 1,
-            label: "f(x)".to_owned(),
-            expr: "x^3-3x+1".to_owned(),
-            visible: true,
-            dashed: false,
-        }];
+        let mut state = GraphState {
+            curves: vec![GraphCurve {
+                id: 1,
+                label: "f(x)".to_owned(),
+                expr: "x^3-3x+1".to_owned(),
+                visible: true,
+                dashed: false,
+            }],
+            ..GraphState::default()
+        };
         let a = analyze_graph(&state);
         assert!(
             a.curves[0].asymptotes.is_empty(),
