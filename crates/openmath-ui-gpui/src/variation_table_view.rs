@@ -1,8 +1,7 @@
-use std::f64::consts::PI;
 use std::fmt::Write as _;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
@@ -38,7 +37,11 @@ pub(crate) struct VariationTableState {
     pub(crate) mode: VariationTableMode,
     pub(crate) expr: String,
     pub(crate) auto_compute: bool,
+    /// The table typed by hand when `auto_compute` is off (see [`parse_manual_table`]).
+    pub(crate) manual_spec: String,
     pub(crate) show_extrema: bool,
+    /// In sign mode: tabulate the sign of f(x) itself (inequalities) rather than of f′(x).
+    pub(crate) sign_of_function: bool,
 }
 
 impl Default for VariationTableState {
@@ -48,9 +51,15 @@ impl Default for VariationTableState {
             expr: "x^3 + 3x^2".to_owned(),
             auto_compute: true,
             show_extrema: true,
+            manual_spec: DEFAULT_MANUAL_SPEC.to_owned(),
+            sign_of_function: true,
         }
     }
 }
+
+/// Starting point for a hand typed table.
+pub(crate) const DEFAULT_MANUAL_SPEC: &str =
+    "x: −∞; −1; 1; +∞\nf′: +; 0; −; 0; +\nf: −∞; 3; −1; +∞";
 
 const PRESETS: [(&str, &str); 4] = [
     ("x³+3x²", "x^3 + 3x^2"),
@@ -65,6 +74,8 @@ const HEADER_COL_W: f32 = 88.0;
 const ROW_X_H: f32 = 40.0;
 const ROW_DERIV_H: f32 = 40.0;
 const ROW_FUNC_H: f32 = 112.0;
+/// Gap between a pole's double bar centre and the one sided limits written beside it.
+const POLE_TEXT_GAP: f32 = 8.0;
 
 // ---------------------------------------------------------------------------
 // Symbolic & numerical variation analyzer
@@ -169,6 +180,13 @@ enum BoundaryCol {
         pos: VerticalPos,
         extremum: Option<ExtremumKind>,
     },
+    /// A mark inside the domain where the f′ row shows nothing (manual tables only).
+    Plain {
+        x_display: String,
+        x_latex: String,
+        val: FormattedVal,
+        pos: VerticalPos,
+    },
     Pole {
         x_display: String,
         x_latex: String,
@@ -185,6 +203,7 @@ impl BoundaryCol {
             Self::LeftEnd { x_display, .. }
             | Self::RightEnd { x_display, .. }
             | Self::Critical { x_display, .. }
+            | Self::Plain { x_display, .. }
             | Self::Pole { x_display, .. } => x_display,
         }
     }
@@ -194,24 +213,27 @@ impl BoundaryCol {
             Self::LeftEnd { x_latex, .. }
             | Self::RightEnd { x_latex, .. }
             | Self::Critical { x_latex, .. }
+            | Self::Plain { x_latex, .. }
             | Self::Pole { x_latex, .. } => x_latex,
         }
     }
 
     const fn outgoing_pos(&self) -> VerticalPos {
         match self {
-            Self::LeftEnd { pos, .. } | Self::RightEnd { pos, .. } | Self::Critical { pos, .. } => {
-                *pos
-            }
+            Self::LeftEnd { pos, .. }
+            | Self::RightEnd { pos, .. }
+            | Self::Critical { pos, .. }
+            | Self::Plain { pos, .. } => *pos,
             Self::Pole { right_pos, .. } => *right_pos,
         }
     }
 
     const fn incoming_pos(&self) -> VerticalPos {
         match self {
-            Self::LeftEnd { pos, .. } | Self::RightEnd { pos, .. } | Self::Critical { pos, .. } => {
-                *pos
-            }
+            Self::LeftEnd { pos, .. }
+            | Self::RightEnd { pos, .. }
+            | Self::Critical { pos, .. }
+            | Self::Plain { pos, .. } => *pos,
             Self::Pole { left_pos, .. } => *left_pos,
         }
     }
@@ -222,6 +244,31 @@ impl BoundaryCol {
 
     const fn is_critical(&self) -> bool {
         matches!(self, Self::Critical { .. })
+    }
+
+    /// Text written in the f(x) row where an arrow leaves this mark.
+    fn outgoing_text(&self, show_extrema: bool) -> &str {
+        match self {
+            Self::LeftEnd { val, .. } | Self::RightEnd { val, .. } | Self::Plain { val, .. } => {
+                &val.display
+            }
+            Self::Critical { y_display, .. } => {
+                if show_extrema {
+                    y_display
+                } else {
+                    "•"
+                }
+            }
+            Self::Pole { right_val, .. } => &right_val.display,
+        }
+    }
+
+    /// Text written in the f(x) row where an arrow arrives at this mark.
+    fn incoming_text(&self, show_extrema: bool) -> &str {
+        match self {
+            Self::Pole { left_val, .. } => &left_val.display,
+            _ => self.outgoing_text(show_extrema),
+        }
     }
 }
 
@@ -234,11 +281,47 @@ struct IntervalCol {
 
 #[derive(Debug, Clone)]
 struct VariationAnalysis {
+    labels: RowLabels,
     derivative_display: String,
     roots_display: String,
     domain_display: String,
     boundaries: Vec<BoundaryCol>,
     intervals: Vec<IntervalCol>,
+}
+
+/// Row headers: `f′(x)` / `f(x)` by default, `y′` / `y` or `g′(x)` / `g(x)` in manual tables.
+#[derive(Debug, Clone)]
+struct RowLabels {
+    deriv: String,
+    func: String,
+    deriv_latex: String,
+    func_latex: String,
+}
+
+impl Default for RowLabels {
+    fn default() -> Self {
+        Self::for_name('f')
+    }
+}
+
+impl RowLabels {
+    fn for_name(name: char) -> Self {
+        if name == 'y' {
+            Self {
+                deriv: "y′".to_owned(),
+                func: "y".to_owned(),
+                deriv_latex: "y'".to_owned(),
+                func_latex: "y".to_owned(),
+            }
+        } else {
+            Self {
+                deriv: format!("{name}′(x)"),
+                func: format!("{name}(x)"),
+                deriv_latex: format!("{name}'(x)"),
+                func_latex: format!("{name}(x)"),
+            }
+        }
+    }
 }
 
 impl VariationAnalysis {
@@ -251,9 +334,13 @@ impl VariationAnalysis {
         let conj = m.table.conjunction_and.as_str();
         let mut inc_intervals = Vec::new();
         let mut dec_intervals = Vec::new();
-        for interval in &self.intervals {
-            let label = format!("({}; {})", interval.left_display, interval.right_display);
-            match interval.sign {
+        for (left, right, sign) in self.monotone_runs(mode == VariationTableMode::Variation) {
+            let label = if left == "−∞" && right == "+∞" {
+                "ℝ".to_owned()
+            } else {
+                format!("({left}; {right})")
+            };
+            match sign {
                 Sign::Positive => inc_intervals.push(label),
                 Sign::Negative => dec_intervals.push(label),
                 Sign::Zero | Sign::Unknown => {}
@@ -264,14 +351,20 @@ impl VariationAnalysis {
             let mut parts = Vec::new();
             if !inc_intervals.is_empty() {
                 let list = join_list(&inc_intervals, conj);
-                parts.push(fmt(&m.table.caption_sign_pos_fmt, &[("intervals", &list)]));
+                parts.push(fmt(
+                    &m.table.caption_sign_pos_fmt,
+                    &[("intervals", &list), ("f", &self.labels.deriv)],
+                ));
             }
             if !dec_intervals.is_empty() {
                 let list = join_list(&dec_intervals, conj);
-                parts.push(fmt(&m.table.caption_sign_neg_fmt, &[("intervals", &list)]));
+                parts.push(fmt(
+                    &m.table.caption_sign_neg_fmt,
+                    &[("intervals", &list), ("f", &self.labels.deriv)],
+                ));
             }
             return if parts.is_empty() {
-                m.table.caption_sign_zero.clone()
+                fmt(&m.table.caption_sign_zero, &[("f", &self.labels.deriv)])
             } else {
                 format!("{}.", parts.join(", "))
             };
@@ -310,11 +403,19 @@ impl VariationAnalysis {
                     ExtremumKind::LocalMax => m.table.local_max.as_str(),
                     ExtremumKind::LocalMin => m.table.local_min.as_str(),
                 };
-                if show_extrema {
-                    extrema_clauses.push(fmt(
+                // "cực đại f(−1) = 3" reads right for a named function with a known value;
+                // for `y` or a blank value say "cực đại tại x = −1" instead.
+                let name = self.labels.func.chars().next().unwrap_or('f');
+                if show_extrema && name != 'y' && !y_display.trim().is_empty() {
+                    let clause = fmt(
                         &m.table.caption_extrema_fmt,
                         &[("kind", prefix), ("x", x_display), ("y", y_display)],
-                    ));
+                    );
+                    extrema_clauses.push(if name == 'f' {
+                        clause
+                    } else {
+                        clause.replacen("f(", &format!("{name}("), 1)
+                    });
                 } else {
                     extrema_clauses.push(fmt(
                         &m.table.caption_extrema_at_x_fmt,
@@ -333,6 +434,33 @@ impl VariationAnalysis {
         }
     }
 
+    /// Intervals of constant sign, merged across a zero of f′ where the sign does not change
+    /// (x³ is increasing on ℝ, not on (−∞; 0) and (0; +∞)). Poles always split.
+    fn monotone_runs(&self, merge: bool) -> Vec<(String, String, Sign)> {
+        let mut runs: Vec<(String, String, Sign)> = Vec::new();
+        for (idx, interval) in self.intervals.iter().enumerate() {
+            let joinable = merge
+                && matches!(
+                    self.boundaries.get(idx),
+                    Some(BoundaryCol::Critical { extremum: None, .. } | BoundaryCol::Plain { .. })
+                );
+            if let Some(last) = runs.last_mut()
+                && joinable
+                && last.2 == interval.sign
+                && matches!(interval.sign, Sign::Positive | Sign::Negative)
+            {
+                last.1.clone_from(&interval.right_display);
+                continue;
+            }
+            runs.push((
+                interval.left_display.clone(),
+                interval.right_display.clone(),
+                interval.sign,
+            ));
+        }
+        runs
+    }
+
     fn to_latex(
         &self,
         mode: VariationTableMode,
@@ -346,14 +474,16 @@ impl VariationAnalysis {
         let mut x_cells = Vec::with_capacity(total_cols + 1);
         x_cells.push("x".to_owned());
         let mut deriv_cells = Vec::with_capacity(total_cols + 1);
-        deriv_cells.push("f'(x)".to_owned());
+        deriv_cells.push(self.labels.deriv_latex.clone());
         let mut func_cells = Vec::with_capacity(total_cols + 1);
-        func_cells.push("f(x)".to_owned());
+        func_cells.push(self.labels.func_latex.clone());
 
         for (idx, boundary) in self.boundaries.iter().enumerate() {
             x_cells.push(boundary.x_latex().to_owned());
             match boundary {
-                BoundaryCol::LeftEnd { val, .. } | BoundaryCol::RightEnd { val, .. } => {
+                BoundaryCol::LeftEnd { val, .. }
+                | BoundaryCol::RightEnd { val, .. }
+                | BoundaryCol::Plain { val, .. } => {
                     deriv_cells.push(String::new());
                     func_cells.push(val.latex.clone());
                 }
@@ -389,19 +519,23 @@ impl VariationAnalysis {
         }
 
         let clean_expr = raw_expr.trim();
-        let comment = m.table.latex_comment.as_str();
+        let comment = if clean_expr.is_empty() {
+            m.table.latex_comment.clone()
+        } else {
+            format!("{}: f(x) = {clean_expr}", m.table.latex_comment)
+        };
         let row_x = x_cells.join(" & ");
         let row_d = deriv_cells.join(" & ");
         match mode {
             VariationTableMode::Variation => {
                 let row_f = func_cells.join(" & ");
                 format!(
-                    r"\begin{{array}}{{c|{col_spec}}} {row_x} \\ \hline {row_d} \\ \hline {row_f} \end{{array}} % {comment}: f(x) = {clean_expr}"
+                    r"\begin{{array}}{{c|{col_spec}}} {row_x} \\ \hline {row_d} \\ \hline {row_f} \end{{array}} % {comment}"
                 )
             }
             VariationTableMode::Sign => {
                 format!(
-                    r"\begin{{array}}{{c|{col_spec}}} {row_x} \\ \hline {row_d} \end{{array}} % {comment}: f(x) = {clean_expr}"
+                    r"\begin{{array}}{{c|{col_spec}}} {row_x} \\ \hline {row_d} \end{{array}} % {comment}"
                 )
             }
         }
@@ -674,7 +808,7 @@ impl Poly {
             }
             let show_coeff = deg == 0 || (abs_c - 1.0).abs() > 1e-6;
             if show_coeff {
-                out.push_str(&format_positive_num_display(abs_c));
+                out.push_str(&format_num_display(abs_c));
             }
             match deg {
                 0 => {}
@@ -1225,6 +1359,141 @@ fn analyze_expression_for(raw: &str, locale: Locale) -> Result<VariationAnalysis
     Ok(analyze_rational(&func, m))
 }
 
+/// The computed table for `state`: the sign of f(x) in sign mode when asked, else the
+/// usual analysis of f′(x).
+fn auto_analysis(state: &VariationTableState, locale: Locale) -> Result<VariationAnalysis, String> {
+    if state.mode == VariationTableMode::Sign && state.sign_of_function {
+        analyze_function_sign_for(&state.expr, locale)
+    } else {
+        analyze_expression_for(&state.expr, locale)
+    }
+}
+
+/// Sign table of f(x) itself (for inequalities): zeros of the numerator get `0`, zeros of
+/// the denominator are excluded points (`||`), and each interval gets the sign of f.
+#[allow(clippy::too_many_lines)]
+fn analyze_function_sign_for(raw: &str, locale: Locale) -> Result<VariationAnalysis, String> {
+    let m = tr_for(locale);
+    let trimmed = strip_function_prefix(raw);
+    if analyze_common_elementary(trimmed, m).is_some() {
+        return Err(m.table.sign_fn_unsupported.clone());
+    }
+    let func = parse_rational(raw, m)?;
+    let poles = func.den.real_roots();
+    let domain_display = if poles.is_empty() {
+        m.table.domain_all_real.clone()
+    } else {
+        let list: Vec<String> = poles.iter().map(|&p| format_num_display(p)).collect();
+        let dom = format!("ℝ \\ {{{}}}", list.join("; "));
+        fmt(&m.table.label_domain_fmt, &[("domain", &dom)])
+    };
+    let zeros: Vec<f64> = func
+        .num
+        .real_roots()
+        .into_iter()
+        .filter(|&r| poles.iter().all(|&p| (r - p).abs() > 1e-5))
+        .collect();
+    let roots_display = if func.num.is_zero() {
+        m.table.roots_all.clone()
+    } else if zeros.is_empty() {
+        m.table.roots_none.clone()
+    } else {
+        let list: Vec<String> = zeros
+            .iter()
+            .map(|&r| format!("x = {}", format_num_display(r)))
+            .collect();
+        fmt(&m.table.label_roots_fmt, &[("roots", &list.join(", "))])
+    };
+    let mut events: Vec<(f64, EventKind)> = zeros
+        .iter()
+        .map(|&r| (r, EventKind::Critical))
+        .chain(poles.iter().map(|&p| (p, EventKind::Pole)))
+        .collect();
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut intervals = Vec::with_capacity(events.len() + 1);
+    for idx in 0..=events.len() {
+        let left = idx.checked_sub(1).map(|i| events[i].0);
+        let right = events.get(idx).map(|e| e.0);
+        let sample = match (left, right) {
+            (None, None) => 0.0,
+            (None, Some(b)) => b - 1.0,
+            (Some(a), None) => a + 1.0,
+            (Some(a), Some(b)) => f64::midpoint(a, b),
+        };
+        let value = func.num.eval(sample) * func.den.eval(sample);
+        let sign = if func.num.is_zero() || value.abs() <= 1e-12 {
+            Sign::Zero
+        } else if value > 0.0 {
+            Sign::Positive
+        } else {
+            Sign::Negative
+        };
+        intervals.push(IntervalCol {
+            left_display: left.map_or_else(|| "−∞".to_owned(), format_num_display),
+            right_display: right.map_or_else(|| "+∞".to_owned(), format_num_display),
+            sign,
+        });
+    }
+
+    let blank = || FormattedVal {
+        display: String::new(),
+        latex: String::new(),
+    };
+    let mut boundaries = Vec::with_capacity(events.len() + 2);
+    boundaries.push(BoundaryCol::LeftEnd {
+        x_display: "−∞".to_owned(),
+        x_latex: r"-\infty".to_owned(),
+        val: blank(),
+        pos: VerticalPos::Middle,
+    });
+    for &(x, kind) in &events {
+        let x_display = format_num_display(x);
+        let x_latex = format_num_latex(x);
+        boundaries.push(match kind {
+            EventKind::Critical => BoundaryCol::Critical {
+                x_display,
+                x_latex,
+                y_display: "0".to_owned(),
+                y_latex: "0".to_owned(),
+                pos: VerticalPos::Middle,
+                extremum: None,
+            },
+            EventKind::Pole => BoundaryCol::Pole {
+                x_display,
+                x_latex,
+                left_val: blank(),
+                left_pos: VerticalPos::Middle,
+                right_val: blank(),
+                right_pos: VerticalPos::Middle,
+            },
+        });
+    }
+    boundaries.push(BoundaryCol::RightEnd {
+        x_display: "+∞".to_owned(),
+        x_latex: r"+\infty".to_owned(),
+        val: blank(),
+        pos: VerticalPos::Middle,
+    });
+
+    let base = RowLabels::default();
+    let labels = RowLabels {
+        deriv: base.func.clone(),
+        deriv_latex: base.func_latex.clone(),
+        func: base.func,
+        func_latex: base.func_latex,
+    };
+    let shown = trimmed.trim();
+    Ok(VariationAnalysis {
+        derivative_display: format!("{} = {shown}", labels.deriv),
+        labels,
+        roots_display,
+        domain_display,
+        boundaries,
+        intervals,
+    })
+}
+
 #[cfg(test)]
 fn analyze_expression(raw: &str) -> Result<VariationAnalysis, String> {
     analyze_expression_for(raw, Locale::Vi)
@@ -1246,6 +1515,7 @@ fn analyze_common_elementary(expr: &str, m: &'static Messages) -> Option<Variati
 
     match compact.as_str() {
         "sin(x)" | "sinx" => Some(VariationAnalysis {
+            labels: RowLabels::default(),
             derivative_display: "f′(x) = cos x".to_owned(),
             roots_display: fmt(
                 &m.table.roots_on_interval_fmt,
@@ -1301,6 +1571,7 @@ fn analyze_common_elementary(expr: &str, m: &'static Messages) -> Option<Variati
             ],
         }),
         "cos(x)" | "cosx" => Some(VariationAnalysis {
+            labels: RowLabels::default(),
             derivative_display: "f′(x) = −sin x".to_owned(),
             roots_display: fmt(&m.table.roots_on_interval_fmt, &[("roots", "x = 0")]),
             domain_display: m.table.domain_periodic.clone(),
@@ -1340,6 +1611,7 @@ fn analyze_common_elementary(expr: &str, m: &'static Messages) -> Option<Variati
             ],
         }),
         "ln(x)" | "lnx" => Some(VariationAnalysis {
+            labels: RowLabels::default(),
             derivative_display: "f′(x) = 1 / x".to_owned(),
             roots_display: m.table.roots_none.clone(),
             domain_display: fmt(&m.table.label_domain_fmt, &[("domain", "(0; +∞)")]),
@@ -1364,6 +1636,7 @@ fn analyze_common_elementary(expr: &str, m: &'static Messages) -> Option<Variati
             }],
         }),
         "e^x" | "e^(x)" | "exp(x)" => Some(VariationAnalysis {
+            labels: RowLabels::default(),
             derivative_display: "f′(x) = eˣ".to_owned(),
             roots_display: m.table.roots_none.clone(),
             domain_display: m.table.domain_all_real.clone(),
@@ -1388,6 +1661,7 @@ fn analyze_common_elementary(expr: &str, m: &'static Messages) -> Option<Variati
             }],
         }),
         "sqrt(x)" => Some(VariationAnalysis {
+            labels: RowLabels::default(),
             derivative_display: "f′(x) = 1 / (2√x)".to_owned(),
             roots_display: m.table.roots_none.clone(),
             domain_display: fmt(&m.table.label_domain_fmt, &[("domain", "[0; +∞)")]),
@@ -1587,6 +1861,7 @@ fn analyze_rational(func: &RationalFunc, m: &'static Messages) -> VariationAnaly
     });
 
     VariationAnalysis {
+        labels: RowLabels::default(),
         derivative_display,
         roots_display,
         domain_display,
@@ -1665,83 +1940,127 @@ fn one_sided_limit_at_pole(func: &RationalFunc, pole: f64, signed_delta: f64) ->
 // Clean Vietnamese & LaTeX Number Formatting
 // ---------------------------------------------------------------------------
 
-fn find_small_fraction(abs_val: f64) -> Option<(u64, u64)> {
-    const DENOMS: [u64; 6] = [2, 3, 4, 5, 6, 8];
-    for denom in DENOMS {
-        #[allow(clippy::cast_precision_loss)]
-        let scaled = abs_val * (denom as f64);
-        let numer_f = scaled.round();
-        if (1.0..=99.0).contains(&numer_f) && (scaled - numer_f).abs() < 1e-6 {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let numer = numer_f as u64;
-            if gcd(numer, denom) == 1 {
-                return Some((numer, denom));
-            }
-        }
-    }
-    None
-}
-
-const fn gcd(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        let r = a % b;
-        a = b;
-        b = r;
-    }
-    a
-}
-
-fn format_positive_num_display(abs_val: f64) -> String {
-    if abs_val < 1e-7 {
-        return "0".to_owned();
-    }
-    let rounded = abs_val.round();
-    if (abs_val - rounded).abs() < 1e-6 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let int_val = rounded as u64;
-        return int_val.to_string();
-    }
-    if (abs_val - PI).abs() < 1e-5 {
-        return "π".to_owned();
-    }
-    if let Some((n, d)) = find_small_fraction(abs_val) {
-        return format!("{n}/{d}");
-    }
-    let raw = format!("{abs_val:.2}");
-    let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
-    trimmed.replace('.', ",")
+/// Exact textbook form of `value`: integers, fractions, `kπ/q` and simplified square roots,
+/// falling back to a short decimal with a Vietnamese comma.
+fn exact_value_label(value: f64) -> crate::graph_exam::Label {
+    crate::graph_exam::exact_label(value, 1e-7)
+        .unwrap_or_else(|| crate::graph_exam::decimal_label(value, true))
 }
 
 fn format_num_display(value: f64) -> String {
     if value.abs() < 1e-7 {
         return "0".to_owned();
     }
-    let mag = format_positive_num_display(value.abs());
-    if value < 0.0 {
-        format!("−{mag}")
-    } else {
-        mag
+    match exact_value_label(value) {
+        crate::graph_exam::Label::Text(text) => text,
+        crate::graph_exam::Label::Frac { negative, num, den } => {
+            format!("{}{num}/{den}", if negative { "−" } else { "" })
+        }
     }
 }
 
 fn format_num_latex(value: f64) -> String {
-    if value.abs() < 1e-7 {
-        return "0".to_owned();
+    display_to_latex(&format_num_display(value))
+}
+
+/// Converts a display string (`−√3/2`, `+∞`, `2m − 1`) to LaTeX.
+fn display_to_latex(display: &str) -> String {
+    let display = display.trim();
+    if let Some((sign, num, den)) = split_fraction(display) {
+        let sign = if sign.is_empty() { "" } else { "-" };
+        return format!(
+            r"{sign}\frac{{{}}}{{{}}}",
+            display_to_latex(num),
+            display_to_latex(den)
+        );
     }
-    let abs_val = value.abs();
-    let sign = if value < 0.0 { "-" } else { "" };
-    let rounded = abs_val.round();
-    if (abs_val - rounded).abs() < 1e-6 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let int_val = rounded as u64;
-        return format!("{sign}{int_val}");
+    let mut out = String::with_capacity(display.len() + 8);
+    let mut chars = display.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '−' => out.push('-'),
+            '∞' => out.push_str(r"\infty "),
+            'π' => out.push_str(r"\pi "),
+            '√' => {
+                let mut radicand = String::new();
+                if chars.peek() == Some(&'(') {
+                    chars.next();
+                    for d in chars.by_ref() {
+                        if d == ')' {
+                            break;
+                        }
+                        radicand.push(d);
+                    }
+                } else {
+                    while let Some(&d) = chars.peek() {
+                        if d.is_ascii_alphanumeric() || d == '.' || d == ',' {
+                            radicand.push(d);
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                let _ = write!(out, r"\sqrt{{{}}}", display_to_latex(&radicand));
+            }
+            '&' | '%' | '#' | '_' | '{' | '}' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
     }
-    if let Some((n, d)) = find_small_fraction(abs_val) {
-        return format!(r"{sign}\frac{{{n}}}{{{d}}}");
+    out.trim_end().to_owned()
+}
+
+/// Splits `−num/den` into its sign, numerator and denominator when the value is a single
+/// fraction that should be typeset stacked, as textbooks print it.
+fn split_fraction(text: &str) -> Option<(&str, &str, &str)> {
+    let (sign, body) = if let Some(rest) = text.strip_prefix('−') {
+        ("−", rest)
+    } else if let Some(rest) = text.strip_prefix('-') {
+        ("−", rest)
+    } else {
+        ("", text)
+    };
+    let (num, den) = body.split_once('/')?;
+    let ok = |part: &str| {
+        !part.is_empty()
+            && !part.contains('/')
+            && !part.contains(char::is_whitespace)
+            && !part.contains(['+', '−', '-'])
+    };
+    let num = num.trim_start_matches('(').trim_end_matches(')');
+    let den = den.trim_start_matches('(').trim_end_matches(')');
+    (ok(num) && ok(den)).then_some((sign, num, den))
+}
+
+/// Approximate advance width of a value as rendered in the table, fractions stacked.
+#[allow(clippy::cast_precision_loss)]
+fn value_width(text: &str, font_px: f32) -> f32 {
+    let run = |s: &str| {
+        s.chars()
+            .map(|c| match c {
+                '∞' => 0.95,
+                '−' | '+' => 0.62,
+                '√' => 0.6,
+                _ => 0.52,
+            })
+            .sum::<f32>()
+            * font_px
+    };
+    match split_fraction(text) {
+        Some((sign, num, den)) => {
+            let frac_px = font_px * 0.85;
+            let body = (run(num) * 0.85).max(run(den) * 0.85).max(frac_px * 0.6) + 4.0;
+            if sign.is_empty() {
+                body
+            } else {
+                body + font_px * 0.7
+            }
+        }
+        None => run(text),
     }
-    let raw = format!("{abs_val:.2}");
-    let trimmed = raw.trim_end_matches('0').trim_end_matches('.');
-    format!("{sign}{trimmed}")
 }
 
 /// Serializes the current variation or sign table into LaTeX array markup for Word insertion
@@ -1754,12 +2073,17 @@ pub(crate) fn variation_table_to_latex(state: &VariationTableState) -> String {
 /// Serializes the current variation or sign table into LaTeX array markup localized for `locale`.
 pub(crate) fn variation_table_to_latex_for(state: &VariationTableState, locale: Locale) -> String {
     let m = tr_for(locale);
-    analyze_expression_for(&state.expr, locale).map_or_else(
+    let expr = if state.auto_compute {
+        state.expr.as_str()
+    } else {
+        ""
+    };
+    resolve_analysis(state, locale).map_or_else(
         |_| {
-            let clean = state.expr.trim();
+            let clean = expr.trim();
             format!(r"f(x) = {clean} % {}", m.table.mode_variation)
         },
-        |analysis| analysis.to_latex(state.mode, state.show_extrema, &state.expr, m),
+        |analysis| analysis.to_latex(state.mode, state.show_extrema, expr, m),
     )
 }
 
@@ -1771,12 +2095,8 @@ pub(crate) fn variation_table_svg_dimensions(
     locale: Locale,
 ) -> (f64, f64) {
     const PAD: f64 = 16.0;
-    let total_cols = if state.auto_compute {
-        analyze_expression_for(&state.expr, locale)
-            .map_or(3, |a| a.boundaries.len() + a.intervals.len())
-    } else {
-        3
-    };
+    let total_cols =
+        resolve_analysis(state, locale).map_or(3, |a| a.boundaries.len() + a.intervals.len());
     let table_w = (f64::from(HEADER_COL_W) + (total_cols as f64) * 60.0).max(540.0);
     let table_h = f64::from(match state.mode {
         VariationTableMode::Variation => ROW_X_H + ROW_DERIV_H + ROW_FUNC_H,
@@ -1812,14 +2132,10 @@ pub(crate) fn export_variation_table_svg_with_options_for(
 ) -> String {
     const PAD: f64 = 16.0;
     let m = tr_for(locale);
-    let analysis = if state.auto_compute {
-        analyze_expression_for(&state.expr, locale)
-            .unwrap_or_else(|_| manual_placeholder_analysis())
-    } else {
-        manual_placeholder_analysis()
-    };
+    let analysis =
+        resolve_analysis(state, locale).unwrap_or_else(|_| manual_placeholder_analysis());
 
-    let spec = build_vector_spec(&analysis, state.mode, &design);
+    let spec = build_vector_spec(&analysis, state.mode, state.show_extrema, &design);
     let total_cols = spec.total_cols.max(1);
     let table_w = (f64::from(HEADER_COL_W) + (total_cols as f64) * 60.0).max(540.0);
     let row_x_h = f64::from(ROW_X_H);
@@ -1844,7 +2160,6 @@ pub(crate) fn export_variation_table_svg_with_options_for(
     let paper_hex = svg_rgba_hex(design.paper);
     let text_hex = svg_rgba_hex(design.text);
     let muted_hex = svg_rgba_hex(design.text3);
-    let arrow_hex = svg_rgba_hex(design.accent_text);
 
     let mut svg = String::with_capacity(4096);
     let _ = writeln!(
@@ -1936,14 +2251,16 @@ pub(crate) fn export_variation_table_svg_with_options_for(
     );
     let _ = writeln!(
         svg,
-        r#"    <text x="{hx:.1}" y="{:.1}">f′(x)</text>"#,
-        y_row1 + row_deriv_h * 0.5 + 5.5
+        r#"    <text x="{hx:.1}" y="{:.1}">{}</text>"#,
+        y_row1 + row_deriv_h * 0.5 + 5.5,
+        escape_svg_xml(&analysis.labels.deriv)
     );
     if state.mode == VariationTableMode::Variation {
         let _ = writeln!(
             svg,
-            r#"    <text x="{hx:.1}" y="{:.1}">f(x)</text>"#,
-            y_row2 + row_func_h * 0.5 + 5.5
+            r#"    <text x="{hx:.1}" y="{:.1}">{}</text>"#,
+            y_row2 + row_func_h * 0.5 + 5.5,
+            escape_svg_xml(&analysis.labels.func)
         );
     }
     let _ = writeln!(svg, "  </g>");
@@ -1951,16 +2268,18 @@ pub(crate) fn export_variation_table_svg_with_options_for(
     // Row values.
     let _ = writeln!(
         svg,
-        r#"  <g fill="{text_hex}" font-size="16" text-anchor="middle">"#
+        r#"  <g fill="{text_hex}" color="{text_hex}" font-size="16" text-anchor="middle">"#
     );
     for (idx, boundary) in analysis.boundaries.iter().enumerate() {
         let b_col = idx * 2;
         let bx = cx0 + col_w * (b_col as f64 + 0.5);
-        let x_txt = escape_svg_xml(boundary.x_display());
-        let _ = writeln!(
-            svg,
-            r#"    <text x="{bx:.1}" y="{:.1}">{x_txt}</text>"#,
-            y0 + row_x_h * 0.5 + 5.5
+        svg_value(
+            &mut svg,
+            bx,
+            y0 + row_x_h * 0.5,
+            boundary.x_display(),
+            16.0,
+            SvgAnchor::Middle,
         );
         if boundary.is_critical() {
             let _ = writeln!(
@@ -1971,17 +2290,17 @@ pub(crate) fn export_variation_table_svg_with_options_for(
         }
         if state.mode == VariationTableMode::Variation {
             match boundary {
-                BoundaryCol::LeftEnd { val, pos, .. } | BoundaryCol::RightEnd { val, pos, .. } => {
-                    let y_pos = svg_vertical_pos_y(*pos, y_row2) + 5.5;
-                    let txt = escape_svg_xml(&val.display);
-                    let _ = writeln!(svg, r#"    <text x="{bx:.1}" y="{y_pos:.1}">{txt}</text>"#);
+                BoundaryCol::LeftEnd { val, pos, .. }
+                | BoundaryCol::RightEnd { val, pos, .. }
+                | BoundaryCol::Plain { val, pos, .. } => {
+                    let cy = svg_vertical_pos_y(*pos, y_row2);
+                    svg_value(&mut svg, bx, cy, &val.display, 16.0, SvgAnchor::Middle);
                 }
                 BoundaryCol::Critical { y_display, pos, .. } => {
                     let y_pos = svg_vertical_pos_y(*pos, y_row2) + 5.5;
                     if state.show_extrema {
-                        let txt = escape_svg_xml(y_display);
-                        let _ =
-                            writeln!(svg, r#"    <text x="{bx:.1}" y="{y_pos:.1}">{txt}</text>"#);
+                        let cy = svg_vertical_pos_y(*pos, y_row2);
+                        svg_value(&mut svg, bx, cy, y_display, 16.0, SvgAnchor::Middle);
                     } else {
                         let _ = writeln!(
                             svg,
@@ -1996,19 +2315,24 @@ pub(crate) fn export_variation_table_svg_with_options_for(
                     right_pos,
                     ..
                 } => {
-                    let ly = svg_vertical_pos_y(*left_pos, y_row2) + 5.5;
-                    let ry = svg_vertical_pos_y(*right_pos, y_row2) + 5.5;
-                    let ltxt = escape_svg_xml(&left_val.display);
-                    let rtxt = escape_svg_xml(&right_val.display);
-                    let _ = writeln!(
-                        svg,
-                        r#"    <text x="{:.1}" y="{ly:.1}" font-size="14" text-anchor="end">{ltxt}</text>"#,
-                        bx - 6.0
+                    let ly = svg_vertical_pos_y(*left_pos, y_row2);
+                    let ry = svg_vertical_pos_y(*right_pos, y_row2);
+                    let gap = f64::from(POLE_TEXT_GAP);
+                    svg_value(
+                        &mut svg,
+                        bx - gap,
+                        ly,
+                        &left_val.display,
+                        15.0,
+                        SvgAnchor::End,
                     );
-                    let _ = writeln!(
-                        svg,
-                        r#"    <text x="{:.1}" y="{ry:.1}" font-size="14" text-anchor="start">{rtxt}</text>"#,
-                        bx + 6.0
+                    svg_value(
+                        &mut svg,
+                        bx + gap,
+                        ry,
+                        &right_val.display,
+                        15.0,
+                        SvgAnchor::Start,
                     );
                 }
             }
@@ -2029,23 +2353,13 @@ pub(crate) fn export_variation_table_svg_with_options_for(
     if state.mode == VariationTableMode::Variation && !spec.arrows.is_empty() {
         let _ = writeln!(
             svg,
-            r#"  <g stroke="{arrow_hex}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none">"#
+            r#"  <g stroke="{text_hex}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none">"#
         );
         for arrow in &spec.arrows {
             let left_center = cx0 + col_w * (arrow.left_col as f64 + 0.5);
             let right_center = cx0 + col_w * (arrow.right_col as f64 + 0.5);
-            let left_pad = if arrow.left_is_pole {
-                (col_w * 0.46).min(38.0)
-            } else {
-                (col_w * 0.30).min(20.0)
-            };
-            let right_pad = if arrow.right_is_pole {
-                (col_w * 0.46).min(38.0)
-            } else {
-                (col_w * 0.30).min(20.0)
-            };
-            let x1 = left_center + left_pad;
-            let x2 = (right_center - right_pad).max(x1 + 10.0);
+            let x1 = left_center + f64::from(arrow.left_pad);
+            let x2 = (right_center - f64::from(arrow.right_pad)).max(x1 + 10.0);
             let y1 = svg_vertical_pos_y(arrow.start_pos, y_row2);
             let y2 = svg_vertical_pos_y(arrow.end_pos, y_row2);
             let _ = writeln!(
@@ -2084,6 +2398,92 @@ pub(crate) fn export_variation_table_svg_with_options_for(
     svg
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SvgAnchor {
+    Start,
+    Middle,
+    End,
+}
+
+/// Writes one table value centred vertically on `cy`, typesetting `a/b` as a stacked fraction.
+fn svg_value(svg: &mut String, x: f64, cy: f64, text: &str, size: f64, anchor: SvgAnchor) {
+    #[allow(clippy::cast_possible_truncation)]
+    let width = f64::from(value_width(text, size as f32));
+    let cx = match anchor {
+        SvgAnchor::Start => x + width * 0.5,
+        SvgAnchor::Middle => x,
+        SvgAnchor::End => x - width * 0.5,
+    };
+    if let Some((sign, num, den)) = split_fraction(text) {
+        let fs = size * 0.85;
+        let sign_w = if sign.is_empty() { 0.0 } else { size * 0.7 };
+        let body_cx = cx + sign_w * 0.5;
+        let bar_half = (width - sign_w) * 0.5;
+        if !sign.is_empty() {
+            let _ = writeln!(
+                svg,
+                r#"    <text x="{:.1}" y="{:.1}" font-size="{size:.0}" text-anchor="middle">−</text>"#,
+                body_cx - bar_half - size * 0.35,
+                cy + size * 0.33
+            );
+        }
+        let _ = writeln!(
+            svg,
+            r#"    <text x="{body_cx:.1}" y="{:.1}" font-size="{fs:.1}" text-anchor="middle">{}</text>"#,
+            cy - 3.5,
+            svg_math_runs(num)
+        );
+        let _ = writeln!(
+            svg,
+            r#"    <line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="currentColor" stroke-width="0.9" />"#,
+            body_cx - bar_half,
+            cy + 0.5,
+            body_cx + bar_half,
+            cy + 0.5
+        );
+        let _ = writeln!(
+            svg,
+            r#"    <text x="{body_cx:.1}" y="{:.1}" font-size="{fs:.1}" text-anchor="middle">{}</text>"#,
+            cy + fs + 0.5,
+            svg_math_runs(den)
+        );
+    } else {
+        let _ = writeln!(
+            svg,
+            r#"    <text x="{cx:.1}" y="{:.1}" font-size="{size:.0}" text-anchor="middle">{}</text>"#,
+            cy + size * 0.34,
+            svg_math_runs(text)
+        );
+    }
+}
+
+/// Splits a value into runs, flagging Latin letters (variables such as `m`, `a`) as italic.
+fn math_runs(text: &str) -> Vec<(String, bool)> {
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    for c in text.chars() {
+        let italic = c.is_ascii_alphabetic();
+        match runs.last_mut() {
+            Some((run, it)) if *it == italic => run.push(c),
+            _ => runs.push((c.to_string(), italic)),
+        }
+    }
+    runs
+}
+
+fn svg_math_runs(text: &str) -> String {
+    math_runs(text)
+        .into_iter()
+        .map(|(run, italic)| {
+            let run = escape_svg_xml(&run);
+            if italic {
+                format!(r#"<tspan font-style="italic">{run}</tspan>"#)
+            } else {
+                run
+            }
+        })
+        .collect()
+}
+
 const fn svg_vertical_pos_y(pos: VerticalPos, row_top: f64) -> f64 {
     match pos {
         VerticalPos::Top => row_top + 24.0,
@@ -2107,8 +2507,296 @@ fn svg_rgba_hex(color: gpui_kit::Rgba) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
+/// The table for `state`: computed from the function, or read from the hand typed rows.
+fn resolve_analysis(
+    state: &VariationTableState,
+    locale: Locale,
+) -> Result<VariationAnalysis, String> {
+    if state.auto_compute {
+        auto_analysis(state, locale)
+    } else {
+        parse_manual_table(&state.manual_spec, tr_for(locale))
+    }
+}
+
+/// Normalises one typed cell: ASCII minus and infinity spellings become the printed symbols,
+/// and `?` means a deliberately blank cell.
+fn normalize_cell(raw: &str) -> String {
+    let t = raw.trim();
+    if t == "?" {
+        return String::new();
+    }
+    let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+    match compact.to_lowercase().as_str() {
+        "inf" | "+inf" | "oo" | "+oo" | "∞" | "+∞" => return "+∞".to_owned(),
+        "-inf" | "−inf" | "-oo" | "−oo" | "-∞" | "−∞" => return "−∞".to_owned(),
+        _ => {}
+    }
+    t.replace("sqrt", "√")
+        .replace("pi", "π")
+        .replace("inf", "∞")
+        .replace('-', "−")
+}
+
+fn split_cells(content: &str) -> Vec<String> {
+    let content = content.trim().trim_end_matches(';');
+    if content.contains(';') {
+        content.split(';').map(normalize_cell).collect()
+    } else {
+        content.split_whitespace().map(normalize_cell).collect()
+    }
+}
+
+/// Reads a table typed row by row, the way it is written on paper:
+///
+/// ```text
+/// x:  −∞; −1; 1; +∞
+/// f′: +; 0; −; 0; +
+/// f:  −∞; 3; −1; +∞
+/// ```
+///
+/// The f′ row alternates interval signs with the mark at each inner x (`0`, `||` for a vertical
+/// asymptote, or blank); giving only the signs is also accepted. The f row has one value per x,
+/// written `a || b` at a vertical asymptote. Cells may hold any text (`a`, `2m − 1`); `?` is blank.
+/// The row names may be `y′`/`y` or another letter such as `g′`/`g`.
+#[allow(clippy::too_many_lines)]
+fn parse_manual_table(spec: &str, m: &'static Messages) -> Result<VariationAnalysis, String> {
+    let mut xs: Option<Vec<String>> = None;
+    let mut deriv: Option<Vec<String>> = None;
+    let mut values: Option<Vec<String>> = None;
+    let mut name = 'f';
+
+    for line in spec.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((key, content)) = line.split_once(':') else {
+            return Err(fmt(&m.table.err_manual_line_fmt, &[("line", line)]));
+        };
+        let key: String = key
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase()
+            .replace("(x)", "")
+            .replace(['′', '’', '`'], "'");
+        let mut letters = key.chars();
+        match (letters.next(), letters.next(), letters.next()) {
+            (Some('x'), None, None) => xs = Some(split_cells(content)),
+            (Some(c), Some('\''), None) if c.is_alphabetic() => {
+                name = c;
+                deriv = Some(split_cells(content));
+            }
+            (Some(c), None, None) if c.is_alphabetic() => {
+                name = c;
+                let mut cells: Vec<String> = Vec::new();
+                let raw = split_cells(content);
+                let mut iter = raw.into_iter().peekable();
+                // Without `;`, `a || b` arrives as three cells: join them back.
+                while let Some(cell) = iter.next() {
+                    if cell == "||" && !content.contains(';') {
+                        let left = cells.pop().unwrap_or_default();
+                        let right = iter.next().unwrap_or_default();
+                        cells.push(format!("{left} || {right}"));
+                    } else {
+                        cells.push(cell);
+                    }
+                }
+                values = Some(cells);
+            }
+            _ => return Err(fmt(&m.table.err_manual_line_fmt, &[("line", line)])),
+        }
+    }
+
+    let xs = xs
+        .filter(|v| v.len() >= 2)
+        .ok_or_else(|| m.table.err_manual_no_x.clone())?;
+    let n = xs.len();
+    let deriv = deriv.unwrap_or_default();
+    let (signs, marks): (Vec<String>, Vec<String>) = if deriv.len() == 2 * n - 3 {
+        (
+            deriv.iter().step_by(2).cloned().collect(),
+            deriv.iter().skip(1).step_by(2).cloned().collect(),
+        )
+    } else if deriv.len() == n - 1 {
+        (deriv, vec![String::new(); n - 2])
+    } else if deriv.is_empty() {
+        (vec![String::new(); n - 1], vec![String::new(); n - 2])
+    } else {
+        let need = (2 * n - 3).to_string();
+        let got = deriv.len().to_string();
+        return Err(fmt(
+            &m.table.err_manual_deriv_fmt,
+            &[("need", &need), ("got", &got)],
+        ));
+    };
+    let values = values.unwrap_or_else(|| vec![String::new(); n]);
+    if values.len() != n {
+        let need = n.to_string();
+        let got = values.len().to_string();
+        return Err(fmt(
+            &m.table.err_manual_values_fmt,
+            &[("need", &need), ("got", &got)],
+        ));
+    }
+
+    let sign_of = |cell: &str| match cell {
+        "+" => Sign::Positive,
+        "−" => Sign::Negative,
+        "0" => Sign::Zero,
+        _ => Sign::Unknown,
+    };
+    let intervals: Vec<IntervalCol> = signs
+        .iter()
+        .enumerate()
+        .map(|(i, cell)| IntervalCol {
+            left_display: xs[i].clone(),
+            right_display: xs[i + 1].clone(),
+            sign: sign_of(cell),
+        })
+        .collect();
+    let value = |text: &str| FormattedVal::custom(text.trim(), display_to_latex(text));
+    // Where the value sits: top when an arrow climbs into it or falls out of it.
+    // An arrow climbing in (+) or falling out (−) puts the value at the top; the mirror cases
+    // put it at the bottom; passing straight through (+ then +) leaves it in the middle.
+    let pos_between = |left: Sign, right: Sign| {
+        let top = (left == Sign::Positive) as i8 + (right == Sign::Negative) as i8;
+        let bottom = (left == Sign::Negative) as i8 + (right == Sign::Positive) as i8;
+        match top.cmp(&bottom) {
+            std::cmp::Ordering::Greater => VerticalPos::Top,
+            std::cmp::Ordering::Less => VerticalPos::Bottom,
+            std::cmp::Ordering::Equal => VerticalPos::Middle,
+        }
+    };
+
+    let mut boundaries = Vec::with_capacity(n);
+    for (i, x) in xs.iter().enumerate() {
+        let x_display = x.clone();
+        let x_latex = display_to_latex(x);
+        let left = if i == 0 {
+            Sign::Unknown
+        } else {
+            intervals[i - 1].sign
+        };
+        let right = intervals.get(i).map_or(Sign::Unknown, |iv| iv.sign);
+        if i == 0 {
+            boundaries.push(BoundaryCol::LeftEnd {
+                x_display,
+                x_latex,
+                val: value(&values[i]),
+                pos: pos_between(Sign::Unknown, right),
+            });
+        } else if i == n - 1 {
+            boundaries.push(BoundaryCol::RightEnd {
+                x_display,
+                x_latex,
+                val: value(&values[i]),
+                pos: pos_between(left, Sign::Unknown),
+            });
+        } else {
+            match marks[i - 1].as_str() {
+                "0" => {
+                    let extremum = match (left, right) {
+                        (Sign::Positive, Sign::Negative) => Some(ExtremumKind::LocalMax),
+                        (Sign::Negative, Sign::Positive) => Some(ExtremumKind::LocalMin),
+                        _ => None,
+                    };
+                    boundaries.push(BoundaryCol::Critical {
+                        x_display,
+                        x_latex,
+                        y_display: values[i].trim().to_owned(),
+                        y_latex: display_to_latex(&values[i]),
+                        pos: pos_between(left, right),
+                        extremum,
+                    });
+                }
+                "||" | "‖" => {
+                    let (l, r) = values[i]
+                        .split_once("||")
+                        .map_or((values[i].as_str(), values[i].as_str()), |(l, r)| (l, r));
+                    boundaries.push(BoundaryCol::Pole {
+                        x_display,
+                        x_latex,
+                        left_val: value(l),
+                        left_pos: pos_between(left, Sign::Unknown),
+                        right_val: value(r),
+                        right_pos: pos_between(Sign::Unknown, right),
+                    });
+                }
+                "" => boundaries.push(BoundaryCol::Plain {
+                    x_display,
+                    x_latex,
+                    val: value(&values[i]),
+                    pos: pos_between(left, right),
+                }),
+                other => return Err(fmt(&m.table.err_manual_mark_fmt, &[("mark", other)])),
+            }
+        }
+    }
+
+    Ok(VariationAnalysis {
+        labels: RowLabels::for_name(name),
+        derivative_display: String::new(),
+        roots_display: String::new(),
+        domain_display: String::new(),
+        boundaries,
+        intervals,
+    })
+}
+
+/// Writes a computed table back as hand typed rows, so a teacher can start from it and edit.
+fn analysis_to_manual_spec(analysis: &VariationAnalysis, show_extrema: bool) -> String {
+    let xs: Vec<&str> = analysis
+        .boundaries
+        .iter()
+        .map(BoundaryCol::x_display)
+        .collect();
+    let mut deriv: Vec<&str> = Vec::new();
+    for (i, interval) in analysis.intervals.iter().enumerate() {
+        deriv.push(match interval.sign {
+            Sign::Positive => "+",
+            Sign::Negative => "−",
+            Sign::Zero => "0",
+            Sign::Unknown => "?",
+        });
+        if let Some(b) = analysis.boundaries.get(i + 1)
+            && i + 1 < analysis.intervals.len()
+        {
+            deriv.push(match b {
+                BoundaryCol::Critical { .. } => "0",
+                BoundaryCol::Pole { .. } => "||",
+                _ => "",
+            });
+        }
+    }
+    let values: Vec<String> = analysis
+        .boundaries
+        .iter()
+        .map(|b| match b {
+            BoundaryCol::Pole {
+                left_val,
+                right_val,
+                ..
+            } => format!("{} || {}", left_val.display, right_val.display),
+            BoundaryCol::Critical { y_display, .. } if !show_extrema => {
+                let _ = y_display;
+                "?".to_owned()
+            }
+            other => other.outgoing_text(true).to_owned(),
+        })
+        .collect();
+    format!(
+        "x: {}\nf′: {}\nf: {}",
+        xs.join("; "),
+        deriv.join("; "),
+        values.join("; ")
+    )
+}
+
 fn manual_placeholder_analysis() -> VariationAnalysis {
     VariationAnalysis {
+        labels: RowLabels::default(),
         derivative_display: String::new(),
         roots_display: String::new(),
         domain_display: String::new(),
@@ -2148,11 +2836,7 @@ pub(crate) fn render_variation_table_view(
     let locale = current_locale(cx);
     let m = tr(cx);
     let state = workspace.variation_table_state.clone();
-    let analysis_result = if state.auto_compute {
-        Some(analyze_expression_for(&state.expr, locale))
-    } else {
-        None
-    };
+    let analysis_result = Some(resolve_analysis(&state, locale));
 
     let left_panel =
         render_config_panel(workspace, &state, analysis_result.as_ref(), m, &design, cx);
@@ -2181,8 +2865,25 @@ fn render_config_panel(
     cx: &Context<EquationWorkspace>,
 ) -> AnyElement {
     let mode_switch = render_mode_switch(state.mode, m, design, cx);
-    let expr_input = render_expr_input(workspace, m, design);
-    let preset_row = render_preset_chips(&state.expr, m, design, cx);
+    let source_section = if state.auto_compute {
+        v_flex()
+            .flex_shrink_0()
+            .w_full()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(design.text2)
+                    .child(m.table.label_function.as_str()),
+            )
+            .child(render_expr_input(workspace, m, design))
+            .child(render_preset_chips(&state.expr, m, design, cx))
+            .into_any_element()
+    } else {
+        render_manual_input(workspace, m, design)
+    };
     let summary_card = render_summary_card(state.auto_compute, analysis_result, m, design);
 
     let auto_checkbox = render_checkbox(
@@ -2190,8 +2891,21 @@ fn render_config_panel(
         m.table.chk_auto_compute.as_str(),
         state.auto_compute,
         design,
-        cx.listener(|this, _, _, cx| {
-            this.variation_table_state.auto_compute = !this.variation_table_state.auto_compute;
+        cx.listener(|this, _, window, cx| {
+            let table = &mut this.variation_table_state;
+            if table.auto_compute {
+                // Start the hand typed table from what is on screen, so a teacher can just
+                // replace values with letters or blanks.
+                if let Ok(analysis) = auto_analysis(table, current_locale(cx)) {
+                    table.manual_spec = analysis_to_manual_spec(&analysis, table.show_extrema);
+                    let spec = table.manual_spec.clone();
+                    this.table_manual_input.update(cx, |input, cx| {
+                        input.set_value(spec, window, cx);
+                    });
+                }
+            }
+            let table = &mut this.variation_table_state;
+            table.auto_compute = !table.auto_compute;
             cx.notify();
         }),
     );
@@ -2206,6 +2920,21 @@ fn render_config_panel(
             cx.notify();
         }),
     );
+
+    let sign_target_checkbox =
+        (state.mode == VariationTableMode::Sign && state.auto_compute).then(|| {
+            render_checkbox(
+                "table-opt-sign-derivative",
+                m.table.chk_sign_derivative.as_str(),
+                !state.sign_of_function,
+                design,
+                cx.listener(|this, _, _, cx| {
+                    let table = &mut this.variation_table_state;
+                    table.sign_of_function = !table.sign_of_function;
+                    cx.notify();
+                }),
+            )
+        });
 
     let import_btn = render_import_from_graph_button(m, design, cx);
 
@@ -2232,21 +2961,13 @@ fn render_config_panel(
                 .gap(px(8.0))
                 .overflow_y_scrollbar()
                 .id("table-config-scroll")
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(design.text2)
-                        .child(m.table.label_function.as_str()),
-                )
-                .child(expr_input)
-                .child(preset_row)
+                .child(source_section)
                 .child(summary_card)
                 .child(
                     v_flex()
                         .flex_shrink_0()
                         .gap(px(4.0))
+                        .children(sign_target_checkbox)
                         .child(auto_checkbox)
                         .child(extrema_checkbox),
                 ),
@@ -2322,6 +3043,8 @@ fn render_import_from_graph_button(
             {
                 let m = tr(cx);
                 this.variation_table_state.expr.clone_from(&expr);
+                // An imported function is meant to be computed, not typed by hand.
+                this.variation_table_state.auto_compute = true;
                 this.table_expr_input.update(cx, |input, cx| {
                     input.set_value(expr.clone(), window, cx);
                 });
@@ -2403,6 +3126,42 @@ fn render_mode_switch(
     }
 
     track.into_any_element()
+}
+
+fn render_manual_input(
+    workspace: &EquationWorkspace,
+    m: &'static Messages,
+    design: &Design,
+) -> AnyElement {
+    v_flex()
+        .flex_shrink_0()
+        .w_full()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(design.text2)
+                .child(m.table.manual_label.as_str()),
+        )
+        .child(
+            Textarea::new(&workspace.table_manual_input)
+                .aria_label(m.table.manual_aria.as_str())
+                .w_full()
+                .rounded(px(8.0))
+                .border_color(design.stroke2)
+                .bg(design.surface)
+                .font_family(MATH_FONT)
+                .text_size(px(14.0)),
+        )
+        .child(
+            div()
+                .text_size(px(11.5))
+                .line_height(px(16.0))
+                .text_color(design.text3)
+                .child(m.table.manual_hint.as_str()),
+        )
+        .into_any_element()
 }
 
 fn render_expr_input(
@@ -2632,25 +3391,7 @@ fn render_preview_panel(
     m: &'static Messages,
     design: &Design,
 ) -> AnyElement {
-    let inner_content = if !state.auto_compute {
-        v_flex()
-            .flex_shrink_0()
-            .mx_auto()
-            .my_auto()
-            .items_center()
-            .gap(px(12.0))
-            .child(render_manual_placeholder_table(state.mode, design))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(620.0))
-                    .text_size(px(13.0))
-                    .line_height(px(20.0))
-                    .text_color(design.text2)
-                    .child(m.table.auto_off_canvas_desc.as_str()),
-            )
-            .into_any_element()
-    } else {
+    let inner_content = {
         match analysis_result {
             Some(Ok(analysis)) => {
                 let caption = analysis.caption(state.mode, state.show_extrema, m);
@@ -2689,7 +3430,11 @@ fn render_preview_panel(
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(14.0))
                         .text_color(design.danger)
-                        .child(m.table.canvas_err_title.as_str()),
+                        .child(if state.auto_compute {
+                            m.table.canvas_err_title.as_str()
+                        } else {
+                            m.table.manual_err_title.as_str()
+                        }),
                 )
                 .child(
                     div()
@@ -2697,7 +3442,11 @@ fn render_preview_panel(
                         .text_size(px(13.0))
                         .line_height(px(20.0))
                         .text_color(design.text2)
-                        .child(fmt(&m.table.canvas_err_examples_fmt, &[("err", err)])),
+                        .child(if state.auto_compute {
+                            fmt(&m.table.canvas_err_examples_fmt, &[("err", err)])
+                        } else {
+                            err.clone()
+                        }),
                 )
                 .into_any_element(),
             None => div().into_any_element(),
@@ -2741,11 +3490,6 @@ fn render_preview_panel(
         .into_any_element()
 }
 
-fn render_manual_placeholder_table(mode: VariationTableMode, design: &Design) -> AnyElement {
-    let placeholder = manual_placeholder_analysis();
-    render_variation_table_graphic(&placeholder, mode, false, design)
-}
-
 #[derive(Clone)]
 struct TableVectorSpec {
     mode: VariationTableMode,
@@ -2761,8 +3505,10 @@ struct TableVectorSpec {
 struct ArrowSpec {
     left_col: usize,
     right_col: usize,
-    left_is_pole: bool,
-    right_is_pole: bool,
+    /// Horizontal clearance from the left mark's centre to the arrow tail.
+    left_pad: f32,
+    /// Horizontal clearance from the arrow head to the right mark's centre.
+    right_pad: f32,
     start_pos: VerticalPos,
     end_pos: VerticalPos,
 }
@@ -2770,6 +3516,7 @@ struct ArrowSpec {
 fn build_vector_spec(
     analysis: &VariationAnalysis,
     mode: VariationTableMode,
+    show_extrema: bool,
     design: &Design,
 ) -> TableVectorSpec {
     let total_cols = analysis.boundaries.len() + analysis.intervals.len();
@@ -2797,11 +3544,20 @@ fn build_vector_spec(
             if interval.sign == Sign::Unknown {
                 continue;
             }
+            // Clear the value written at each end: beside a pole the value sits to one side of
+            // the double bar, elsewhere it is centred on the mark.
+            let clearance = |b: &BoundaryCol, text: &str| {
+                if b.is_pole() {
+                    POLE_TEXT_GAP + value_width(text, 15.0) + 5.0
+                } else {
+                    (value_width(text, 16.0) * 0.5 + 6.0).max(10.0)
+                }
+            };
             arrows.push(ArrowSpec {
                 left_col: idx * 2,
                 right_col: (idx + 1) * 2,
-                left_is_pole: left_b.is_pole(),
-                right_is_pole: right_b.is_pole(),
+                left_pad: clearance(left_b, left_b.outgoing_text(show_extrema)),
+                right_pad: clearance(right_b, right_b.incoming_text(show_extrema)),
                 start_pos: left_b.outgoing_pos(),
                 end_pos: right_b.incoming_pos(),
             });
@@ -2815,7 +3571,7 @@ fn build_vector_spec(
         pole_cols,
         arrows,
         text_color: design.text,
-        arrow_color: design.accent_text,
+        arrow_color: design.text,
     }
 }
 
@@ -2830,7 +3586,7 @@ fn render_variation_table_graphic(
         VariationTableMode::Sign => ROW_X_H + ROW_DERIV_H,
     };
 
-    let spec = build_vector_spec(analysis, mode, design);
+    let spec = build_vector_spec(analysis, mode, show_extrema, design);
     let total_cols = spec.total_cols;
 
     let bg_canvas = canvas(
@@ -2945,24 +3701,13 @@ fn paint_table_vectors(
 
     // 3. Monotonic variation arrows with V arrowheads in f(x) row
     if spec.mode == VariationTableMode::Variation && !spec.arrows.is_empty() {
-        let mut arrow_path = PathBuilder::stroke(px(1.6));
+        let mut arrow_path = PathBuilder::stroke(px(1.3));
         for arrow in &spec.arrows {
             let left_center = cx0 + col_w * (arrow.left_col as f32 + 0.5);
             let right_center = cx0 + col_w * (arrow.right_col as f32 + 0.5);
 
-            let left_pad = if arrow.left_is_pole {
-                (col_w * 0.46).min(38.0)
-            } else {
-                (col_w * 0.30).min(20.0)
-            };
-            let right_pad = if arrow.right_is_pole {
-                (col_w * 0.46).min(38.0)
-            } else {
-                (col_w * 0.30).min(20.0)
-            };
-
-            let x1 = left_center + left_pad;
-            let x2 = (right_center - right_pad).max(x1 + 10.0);
+            let x1 = left_center + arrow.left_pad;
+            let x2 = (right_center - arrow.right_pad).max(x1 + 10.0);
             let y1 = vertical_pos_y(arrow.start_pos, y_row2);
             let y2 = vertical_pos_y(arrow.end_pos, y_row2);
 
@@ -3006,7 +3751,7 @@ const fn vertical_pos_y(pos: VerticalPos, row_top: f32) -> f32 {
     }
 }
 
-fn header_cell(label: &'static str, height: f32, design: &Design) -> AnyElement {
+fn header_cell(label: &str, height: f32, design: &Design) -> AnyElement {
     h_flex()
         .w(px(HEADER_COL_W))
         .h(px(height))
@@ -3017,7 +3762,7 @@ fn header_cell(label: &'static str, height: f32, design: &Design) -> AnyElement 
         .italic()
         .text_size(px(16.0))
         .text_color(design.text)
-        .child(label)
+        .child(label.to_owned())
         .into_any_element()
 }
 
@@ -3030,10 +3775,7 @@ fn render_row_x(analysis: &VariationAnalysis, design: &Design) -> AnyElement {
                 .h_full()
                 .items_center()
                 .justify_center()
-                .font_family(MATH_FONT)
-                .text_size(px(16.0))
-                .text_color(design.text)
-                .child(boundary.x_display().to_owned()),
+                .child(ui_value(boundary.x_display(), 16.0, design.text)),
         );
         if idx < analysis.intervals.len() {
             cols = cols.child(div().flex_1().h_full());
@@ -3065,6 +3807,7 @@ fn render_row_derivative(analysis: &VariationAnalysis, design: &Design) -> AnyEl
                 .into_any_element(),
             BoundaryCol::LeftEnd { .. }
             | BoundaryCol::RightEnd { .. }
+            | BoundaryCol::Plain { .. }
             | BoundaryCol::Pole { .. } => div().flex_1().h_full().into_any_element(),
         };
         cols = cols.child(boundary_cell);
@@ -3088,7 +3831,7 @@ fn render_row_derivative(analysis: &VariationAnalysis, design: &Design) -> AnyEl
         .w_full()
         .h(px(ROW_DERIV_H))
         .items_center()
-        .child(header_cell("f′(x)", ROW_DERIV_H, design))
+        .child(header_cell(&analysis.labels.deriv, ROW_DERIV_H, design))
         .child(cols)
         .into_any_element()
 }
@@ -3101,7 +3844,9 @@ fn render_row_function(
     let mut cols = h_flex().flex_1().h_full();
     for (idx, boundary) in analysis.boundaries.iter().enumerate() {
         let cell = match boundary {
-            BoundaryCol::LeftEnd { val, pos, .. } | BoundaryCol::RightEnd { val, pos, .. } => {
+            BoundaryCol::LeftEnd { val, pos, .. }
+            | BoundaryCol::RightEnd { val, pos, .. }
+            | BoundaryCol::Plain { val, pos, .. } => {
                 positioned_value_cell(&val.display, *pos, design.text)
             }
             BoundaryCol::Critical { y_display, pos, .. } => {
@@ -3120,7 +3865,7 @@ fn render_row_function(
             } => h_flex()
                 .flex_1()
                 .h_full()
-                .gap(px(8.0))
+                .gap(px(POLE_TEXT_GAP * 2.0))
                 .child(positioned_side_limit(
                     &left_val.display,
                     *left_pos,
@@ -3146,27 +3891,17 @@ fn render_row_function(
         .w_full()
         .h(px(ROW_FUNC_H))
         .items_center()
-        .child(header_cell("f(x)", ROW_FUNC_H, design))
+        .child(header_cell(&analysis.labels.func, ROW_FUNC_H, design))
         .child(cols)
         .into_any_element()
 }
 
 fn positioned_value_cell(text: &str, pos: VerticalPos, color: gpui_kit::Rgba) -> AnyElement {
-    let base = v_flex().flex_1().h_full().items_center();
-    let aligned = match pos {
-        VerticalPos::Top => base.justify_start().pt(px(12.0)),
-        VerticalPos::Middle => base.justify_center(),
-        VerticalPos::Bottom => base.justify_end().pb(px(12.0)),
-    };
-    aligned
-        .child(
-            div()
-                .font_family(MATH_FONT)
-                .text_size(px(16.0))
-                .line_height(px(20.0))
-                .text_color(color)
-                .child(text.to_owned()),
-        )
+    v_flex()
+        .flex_1()
+        .h_full()
+        .items_center()
+        .child(value_slot(ui_value(text, 16.0, color), pos))
         .into_any_element()
 }
 
@@ -3182,21 +3917,74 @@ fn positioned_side_limit(
     } else {
         base.items_start()
     };
-    let aligned = match pos {
-        VerticalPos::Top => horiz.justify_start().pt(px(12.0)),
-        VerticalPos::Middle => horiz.justify_center(),
-        VerticalPos::Bottom => horiz.justify_end().pb(px(12.0)),
-    };
-    aligned
-        .child(
+    horiz
+        .child(value_slot(ui_value(text, 15.0, design.text), pos))
+        .into_any_element()
+}
+
+/// Places a value so its centre sits on the arrow end height for `pos`.
+fn value_slot(value: AnyElement, pos: VerticalPos) -> AnyElement {
+    const SLOT_H: f32 = 36.0;
+    let centre = vertical_pos_y(pos, 0.0);
+    v_flex()
+        .pt(px(centre - SLOT_H * 0.5))
+        .child(div().h(px(SLOT_H)).flex().items_center().child(value))
+        .into_any_element()
+}
+
+/// A table value: plain text, or a stacked fraction for `a/b`.
+fn ui_value(text: &str, size: f32, color: gpui_kit::Rgba) -> AnyElement {
+    if let Some((sign, num, den)) = split_fraction(text) {
+        let frac_size = size * 0.85;
+        let part = |t: &str| {
             div()
                 .font_family(MATH_FONT)
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(design.text)
-                .child(text.to_owned()),
-        )
+                .text_size(px(frac_size))
+                .line_height(px(frac_size + 1.0))
+                .text_color(color)
+                .child(ui_math_runs(t))
+        };
+        let mut row = h_flex().items_center().gap(px(1.0));
+        if !sign.is_empty() {
+            row = row.child(
+                div()
+                    .font_family(MATH_FONT)
+                    .text_size(px(size))
+                    .text_color(color)
+                    .child("−"),
+            );
+        }
+        return row
+            .child(
+                v_flex()
+                    .items_center()
+                    .child(part(num).px(px(2.0)))
+                    .child(div().w_full().h(px(0.9)).bg(color))
+                    .child(part(den).px(px(2.0))),
+            )
+            .into_any_element();
+    }
+    div()
+        .font_family(MATH_FONT)
+        .text_size(px(size))
+        .line_height(px(size + 4.0))
+        .text_color(color)
+        .child(ui_math_runs(text))
         .into_any_element()
+}
+
+fn ui_math_runs(text: &str) -> AnyElement {
+    let mut row = h_flex().items_baseline();
+    for (run, italic) in math_runs(text) {
+        // Keep spaces as fixed gaps: a flex row would collapse them.
+        let piece = run.replace(' ', "\u{2009}");
+        let mut el = div().child(piece);
+        if italic {
+            el = el.italic();
+        }
+        row = row.child(el);
+    }
+    row.into_any_element()
 }
 
 // ---------------------------------------------------------------------------
@@ -3358,6 +4146,8 @@ mod tests {
             expr: "x^3 + 3x^2".to_owned(),
             auto_compute: true,
             show_extrema: true,
+            manual_spec: String::new(),
+            sign_of_function: false,
         };
         let latex = variation_table_to_latex(&variation_state);
         assert!(latex.contains(r"\begin{array}{c|ccccccc}"));
@@ -3371,6 +4161,8 @@ mod tests {
             expr: "(2x - 1)/(x - 1)".to_owned(),
             auto_compute: true,
             show_extrema: true,
+            manual_spec: String::new(),
+            sign_of_function: false,
         };
         let rational_latex = variation_table_to_latex(&rational_state);
         assert!(rational_latex.contains(r"\|"));
@@ -3381,6 +4173,8 @@ mod tests {
             expr: "x^3 + 3x^2".to_owned(),
             auto_compute: true,
             show_extrema: true,
+            manual_spec: String::new(),
+            sign_of_function: false,
         };
         let sign_latex = variation_table_to_latex(&sign_state);
         assert!(sign_latex.contains(r"f'(x)"));
@@ -3426,6 +4220,37 @@ mod tests {
     }
 
     #[test]
+    fn sign_table_of_the_function_marks_zeros_and_excluded_points() {
+        use super::{BoundaryCol, Sign, analyze_function_sign_for};
+        let Ok(t) = analyze_function_sign_for("(x - 1)(x + 2)/(x - 3)", Locale::Vi) else {
+            panic!("rational sign table should analyze");
+        };
+        assert_eq!(t.labels.deriv, "f(x)");
+        let xs: Vec<&str> = t.boundaries.iter().map(BoundaryCol::x_display).collect();
+        assert_eq!(xs, ["−∞", "−2", "1", "3", "+∞"]);
+        assert!(matches!(t.boundaries[3], BoundaryCol::Pole { .. }));
+        let signs: Vec<Sign> = t.intervals.iter().map(|i| i.sign).collect();
+        assert_eq!(
+            signs,
+            [
+                Sign::Negative,
+                Sign::Positive,
+                Sign::Negative,
+                Sign::Positive
+            ]
+        );
+        // A double root keeps the sign on both sides.
+        let Ok(sq) = analyze_function_sign_for("(x - 1)^2", Locale::Vi) else {
+            panic!("square should analyze");
+        };
+        let signs: Vec<Sign> = sq.intervals.iter().map(|i| i.sign).collect();
+        assert_eq!(signs, [Sign::Positive, Sign::Positive]);
+        let caption = t.caption(VariationTableMode::Sign, true, tr_for(Locale::Vi));
+        assert!(caption.starts_with("f(x) > 0"), "{caption}");
+        assert!(analyze_function_sign_for("sin x", Locale::Vi).is_err());
+    }
+
+    #[test]
     fn exports_variation_and_sign_table_svg_and_png() {
         use super::{export_variation_table_svg_for, export_variation_table_svg_with_options_for};
         use crate::design::{Design, ThemeMode};
@@ -3436,6 +4261,8 @@ mod tests {
             expr: "x^3 + 3x^2".to_owned(),
             auto_compute: true,
             show_extrema: true,
+            manual_spec: String::new(),
+            sign_of_function: false,
         };
         let svg = export_variation_table_svg_for(&variation_state, light, Locale::En);
         assert!(svg.starts_with("<svg "));
@@ -3458,9 +4285,87 @@ mod tests {
             expr: "(2x - 1)/(x - 1)".to_owned(),
             auto_compute: true,
             show_extrema: true,
+            manual_spec: String::new(),
+            sign_of_function: false,
         };
         let sign_svg = export_variation_table_svg_for(&rational_state, light, Locale::En);
         assert!(sign_svg.contains("Sign table"));
         assert!(!sign_svg.contains("<polyline points="));
+    }
+
+    #[test]
+    fn writes_textbook_values_and_merges_monotone_runs() {
+        use super::{VariationTableMode, analyze_expression};
+        let m = tr_for(Locale::Vi);
+        let Ok(quartic) = analyze_expression("x^4 - 6x^2 + 1") else {
+            panic!("quartic should analyze");
+        };
+        assert_eq!(quartic.boundaries[1].x_display(), "−√3");
+        assert_eq!(quartic.boundaries[1].x_latex(), r"-\sqrt{3}");
+        let Ok(cubic) = analyze_expression("x^3/3 - 2x^2 + 3x + 1") else {
+            panic!("cubic should analyze");
+        };
+        let latex = cubic.to_latex(VariationTableMode::Variation, true, "", m);
+        assert!(latex.contains(r"\frac{7}{3}"), "{latex}");
+        let Ok(monotone) = analyze_expression("x^3 - 3x^2 + 3x") else {
+            panic!("monotone cubic should analyze");
+        };
+        let caption = monotone.caption(VariationTableMode::Variation, true, m);
+        assert!(caption.contains("trên ℝ"), "{caption}");
+        // A sign table must not merge: f′(1) = 0 there.
+        let sign = monotone.caption(VariationTableMode::Sign, true, m);
+        assert!(!sign.contains('ℝ'), "{sign}");
+    }
+
+    #[test]
+    fn reads_hand_typed_tables() {
+        use super::{
+            BoundaryCol, VerticalPos, analysis_to_manual_spec, analyze_expression,
+            parse_manual_table,
+        };
+        let m = tr_for(Locale::Vi);
+        let Ok(t) = parse_manual_table(
+            "x: -inf; -1; 3; +inf\ny': + 0 - 0 +\ny: -inf; 2m - 1; -7/2; +inf",
+            m,
+        ) else {
+            panic!("manual table should parse");
+        };
+        assert_eq!(t.labels.func, "y");
+        assert!(matches!(
+            &t.boundaries[1],
+            BoundaryCol::Critical { y_display, pos: VerticalPos::Top, .. } if y_display == "2m − 1"
+        ));
+        assert!(matches!(
+            &t.boundaries[2],
+            BoundaryCol::Critical { y_latex, pos: VerticalPos::Bottom, .. } if y_latex == r"-\frac{7}{2}"
+        ));
+
+        let Ok(pole) = parse_manual_table("x: -∞; 1; +∞\nf': -; ||; -\nf: 2; -∞ || +∞; 2", m)
+        else {
+            panic!("pole table should parse");
+        };
+        assert!(matches!(
+            &pole.boundaries[1],
+            BoundaryCol::Pole {
+                left_pos: VerticalPos::Bottom,
+                right_pos: VerticalPos::Top,
+                ..
+            }
+        ));
+
+        assert!(parse_manual_table("x: 1; 2; 3\nf': +; 0; -; 0\nf: 1; 2; 3", m).is_err());
+        assert!(parse_manual_table("x: 1; 2; 3\nf': +; 7; -\nf: 1; 2; 3", m).is_err());
+        assert!(parse_manual_table("hello", m).is_err());
+
+        // A computed table round trips through the hand typed form.
+        let Ok(auto) = analyze_expression("(x^2 + x + 1)/(x + 1)") else {
+            panic!("rational should analyze");
+        };
+        let spec = analysis_to_manual_spec(&auto, true);
+        let Ok(back) = parse_manual_table(&spec, m) else {
+            panic!("round trip should parse: {spec}");
+        };
+        assert_eq!(back.boundaries.len(), auto.boundaries.len());
+        assert!(back.boundaries[2].is_pole());
     }
 }
