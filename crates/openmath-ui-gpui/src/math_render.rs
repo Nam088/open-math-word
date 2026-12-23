@@ -1074,6 +1074,9 @@ fn render_operator_spaced(op: &str, style: MathRenderStyle, spaced: bool) -> Any
     // Typeset ASCII hyphen-minus as the real minus sign (U+2212) and an apostrophe as prime.
     let glyph = match op {
         "-" => "−",
+        // Set difference: textbooks print a full height backslash (ℝ \ {1}); the font's
+        // U+2216 is a small diagonal that reads as a stray mark.
+        "∖" => "\\",
         "'" => "′",
         "''" => "″",
         other => other,
@@ -1129,6 +1132,10 @@ fn render_operator_spaced(op: &str, style: MathRenderStyle, spaced: bool) -> Any
                 | "∴"
                 | "∵"
                 | "∣"
+                | "∼"
+                | "∽"
+                | "∥"
+                | "⊥"
         );
     if op == "\u{200B}" {
         // `\!`: a negative thin space.
@@ -1138,6 +1145,11 @@ fn render_operator_spaced(op: &str, style: MathRenderStyle, spaced: bool) -> Any
         .text_size(px(style.base_px))
         .text_color(style.ink)
         .child(glyph.to_string());
+    if needs_math_font(glyph) {
+        // STIX Two Text has no math operator glyphs; left to system fallback, ∥ ∽ ⌢ come out
+        // small and off weight. Take them from the matching STIX Two Math face.
+        el = el.font_family(crate::design::MATH_FONT_STIX_MATH);
+    }
     if is_binary_or_rel {
         // TeX math spacing: medium space (4/18 em) around binary operators, thick space
         // (5/18 em) around relations and arrows.
@@ -1177,6 +1189,16 @@ fn render_operator_spaced(op: &str, style: MathRenderStyle, spaced: bool) -> Any
         el = el.mr(px((style.base_px * 0.17).max(2.0)));
     }
     el.into_any_element()
+}
+
+/// Glyphs from the Unicode math symbol blocks, which STIX Two Text does not cover.
+fn needs_math_font(glyph: &str) -> bool {
+    glyph.chars().any(|c| {
+        matches!(
+            u32::from(c),
+            0x2190..=0x23FF | 0x27C0..=0x27FF | 0x2900..=0x2AFF | 0x25A0..=0x25FF
+        )
+    })
 }
 
 fn apply_text_style(el: gpui_kit::Div, text_style: TextStyle) -> gpui_kit::Div {

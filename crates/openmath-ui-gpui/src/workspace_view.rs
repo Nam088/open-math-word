@@ -11,7 +11,7 @@ mod doc_tabs;
 mod editor;
 mod live_editor;
 
-use gpui_kit::component::input::{EditorState, InputEvent, InputState};
+use gpui_kit::component::input::{EditorState, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,6 +29,7 @@ use openmath_domain::{
 
 use crate::design::{Design, ThemeMode};
 use crate::graph_eval::{GraphCurve, GraphState, export_graph_svg_for};
+use crate::graph_exam::export_graph_exam_svg;
 use crate::graph_view::{export_graph_svg_with_options_for, render_graph_view};
 use crate::i18n::{Locale, Messages, current_locale, fmt as tr_fmt, set_locale, tr, tr_for};
 use crate::latex_assist::{apply_template_to_text, wrap_selection};
@@ -219,6 +220,8 @@ pub(crate) struct EquationWorkspace {
     pub(crate) graph_ymin_input: Entity<InputState>,
     pub(crate) graph_ymax_input: Entity<InputState>,
     pub(crate) table_expr_input: Entity<InputState>,
+    /// Hand typed rows of the variation table, used while auto compute is off.
+    pub(crate) table_manual_input: Entity<TextareaState>,
     pub(crate) save_dialog_title_input: Entity<InputState>,
     pub(crate) shortcuts_search_input: Entity<InputState>,
     pub(crate) ocr_latex_input: Entity<InputState>,
@@ -353,6 +356,7 @@ impl EquationWorkspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let prefs = services.load_preferences().unwrap_or_default();
+        services.set_office_font(prefs.math_font);
         let restored_locale = Locale::from_code(&prefs.locale).unwrap_or(Locale::Vi);
         set_locale(restored_locale, cx);
         let applied_locale = current_locale(cx);
@@ -415,7 +419,13 @@ impl EquationWorkspace {
             graph_state.sync_parameters(applied_locale);
         }
         let open_review_graph = review_graph.is_some() || review_graph_expr.is_some();
-        let variation_table_state = VariationTableState::default();
+        let mut variation_table_state = VariationTableState::default();
+        // `OPENMATH_UI_TABLE=manual` (screenshot review only) opens the hand typed table.
+        if std::env::var("OPENMATH_UI_TABLE").is_ok_and(|v| v.trim() == "manual") {
+            variation_table_state.auto_compute = false;
+            variation_table_state.manual_spec =
+                "x: −∞; −1; 3; +∞\ny′: +; 0; −; 0; +\ny: −∞; 2m − 1; −7/2; +∞".to_owned();
+        }
         let ocr_state = OcrState::default();
 
         let symbol_search_input = cx.new(|cx| {
@@ -454,6 +464,11 @@ impl EquationWorkspace {
             window,
             cx,
         );
+        let table_manual_input = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).auto_grow(4, 10);
+            state.set_value(variation_table_state.manual_spec.clone(), window, cx);
+            state
+        });
         let save_dialog_title_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(m.dialogs.save_name_placeholder.as_str())
         });
@@ -573,6 +588,13 @@ impl EquationWorkspace {
                     cx.notify();
                 }
             });
+        let table_manual_sub =
+            cx.subscribe_in(&table_manual_input, window, |this, state, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.variation_table_state.manual_spec = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
         let save_dialog_sub = cx.subscribe_in(
             &save_dialog_title_input,
             window,
@@ -651,6 +673,7 @@ impl EquationWorkspace {
             graph_ymin_input,
             graph_ymax_input,
             table_expr_input,
+            table_manual_input,
             save_dialog_title_input,
             shortcuts_search_input,
             ocr_latex_input,
@@ -754,6 +777,7 @@ impl EquationWorkspace {
                 graph_ymin_sub,
                 graph_ymax_sub,
                 table_expr_sub,
+                table_manual_sub,
                 save_dialog_sub,
                 shortcuts_search_sub,
                 ocr_latex_sub,
@@ -1436,12 +1460,19 @@ impl EquationWorkspace {
         let print_design = Design::for_mode(ThemeMode::Light);
         match self.preview_tab {
             PreviewTab::Graph => {
-                let svg = export_graph_svg_with_options_for(
-                    &self.graph_state,
-                    print_design,
-                    locale,
-                    true,
-                );
+                let (svg, width_pt, height_pt) = if self.graph_state.exam_style {
+                    let fig = export_graph_exam_svg(&self.graph_state, locale, true);
+                    let (w, h) = fig.size_pt();
+                    (fig.svg, w, h)
+                } else {
+                    let svg = export_graph_svg_with_options_for(
+                        &self.graph_state,
+                        print_design,
+                        locale,
+                        true,
+                    );
+                    (svg, 440.0, 194.0)
+                };
                 let alt_text = self
                     .graph_state
                     .curves
@@ -1454,8 +1485,8 @@ impl EquationWorkspace {
                 let graphic = GraphicPayload {
                     png_bytes: Vec::new(),
                     svg,
-                    width_pt: 440.0,
-                    height_pt: 194.0,
+                    width_pt,
+                    height_pt,
                     alt_text: if alt_text.is_empty() {
                         "OpenMathWord graph".to_owned()
                     } else {
@@ -1756,7 +1787,11 @@ impl EquationWorkspace {
         let m = tr(cx);
         let locale = current_locale(cx);
         if self.preview_tab == PreviewTab::Graph && format == CopyFormat::Svg {
-            let svg = export_graph_svg_for(&self.graph_state, Design::get(cx), locale);
+            let svg = if self.graph_state.exam_style {
+                export_graph_exam_svg(&self.graph_state, locale, false).svg
+            } else {
+                export_graph_svg_for(&self.graph_state, Design::get(cx), locale)
+            };
             cx.write_to_clipboard(ClipboardItem::new_string(svg));
             self.status_level = StatusLevel::Ready;
             self.status_message = m.status.copied_graph_svg.as_str().into();
@@ -1879,12 +1914,16 @@ impl EquationWorkspace {
                 .spawn(async move {
                     if is_graph && format.is_visual_or_vector() {
                         let transparent = format == ExportFormat::PngTransparent;
-                        let svg = export_graph_svg_with_options_for(
-                            &graph_state,
-                            design,
-                            locale,
-                            transparent,
-                        );
+                        let svg = if graph_state.exam_style {
+                            export_graph_exam_svg(&graph_state, locale, transparent).svg
+                        } else {
+                            export_graph_svg_with_options_for(
+                                &graph_state,
+                                design,
+                                locale,
+                                transparent,
+                            )
+                        };
                         let res = export_visual_svg_to_file(&svg, format, &export_path);
                         return (res, true);
                     }
@@ -2103,6 +2142,7 @@ impl EquationWorkspace {
     pub(crate) fn set_math_font(&mut self, font: MathFontChoice, cx: &mut Context<Self>) {
         if self.math_font != font {
             self.math_font = font;
+            self.services.set_office_font(font);
             self.persist_preferences(cx);
             cx.notify();
         }
