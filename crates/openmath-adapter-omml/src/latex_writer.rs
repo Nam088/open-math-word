@@ -240,6 +240,7 @@ fn is_binary_or_relation_operator(op: &str) -> bool {
             | "∨"
             | "⊥"
             | "∥"
+            | "∽"
     )
 }
 
@@ -907,6 +908,9 @@ fn unicode_operator_to_latex(op: &str) -> Option<&'static str> {
         "∢" => Some("\\sphericalangle"),
         "⊥" => Some("\\perp"),
         "∥" => Some("\\parallel"),
+        "∽" => Some("\\backsim"),
+        "⌢" => Some("\\frown"),
+        "⌣" => Some("\\smile"),
         "⌊" => Some("\\lfloor"),
         "⌋" => Some("\\rfloor"),
         "⌈" => Some("\\lceil"),

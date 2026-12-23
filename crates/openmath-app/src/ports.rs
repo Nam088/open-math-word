@@ -1,6 +1,6 @@
 use openmath_domain::{
-    AppPreferences, ExportOptions, GraphicPayload, HistoryEntry, InsertMode, LatexSource, MathNode,
-    OfficeContext, OfficeTarget, OmmlPayload, RenderedPreview, Snippet,
+    AppPreferences, ExportOptions, GraphicPayload, HistoryEntry, InsertMode, LatexSource,
+    MathFontChoice, MathNode, OfficeContext, OfficeTarget, OmmlPayload, RenderedPreview, Snippet,
 };
 
 use crate::AppError;
@@ -14,6 +14,19 @@ pub trait OmmlCodecPort: Send + Sync {
         mode: InsertMode,
         font_size_pt: f64,
     ) -> Result<OmmlPayload, AppError>;
+
+    /// Like [`Self::latex_to_omml`], typeset for the chosen math font. Times New Roman gives
+    /// the `MathType` look on paper; codecs without font support ignore `font`.
+    fn latex_to_omml_with_font(
+        &self,
+        src: &LatexSource,
+        mode: InsertMode,
+        font_size_pt: f64,
+        font: MathFontChoice,
+    ) -> Result<OmmlPayload, AppError> {
+        let _ = font;
+        self.latex_to_omml(src, mode, font_size_pt)
+    }
 
     /// Converts a validated LaTeX equation into `MathML` Core markup.
     fn latex_to_mathml(&self, src: &LatexSource) -> Result<String, AppError>;

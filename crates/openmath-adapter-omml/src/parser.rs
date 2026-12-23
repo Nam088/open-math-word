@@ -252,15 +252,36 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_number(&mut self) -> MathNode {
-        let start = self.pos;
+        let mut number = String::new();
         while let Some(ch) = self.peek_char() {
             if ch.is_ascii_digit() || ch == '.' {
+                number.push(ch);
                 self.pos += ch.len_utf8();
-            } else {
-                break;
+                continue;
             }
+            // A comma between digits is a decimal comma (Vietnamese and European textbooks
+            // print 1,5 with no space), written `1,5` or TeX style `1{,}5`.
+            let rest = &self.src[self.pos..];
+            let comma_len = if rest.starts_with(',') {
+                1
+            } else if rest.starts_with("{,}") {
+                3
+            } else {
+                0
+            };
+            if comma_len > 0
+                && rest[comma_len..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit())
+            {
+                number.push(',');
+                self.pos += comma_len;
+                continue;
+            }
+            break;
         }
-        MathNode::Number(self.src[start..self.pos].to_string())
+        MathNode::Number(number)
     }
 
     fn parse_brace_group(&mut self) -> Result<MathNode, DomainError> {
@@ -519,6 +540,16 @@ impl<'a> Parser<'a> {
     fn parse_stacked(&mut self, position: StackPosition) -> Result<MathNode, DomainError> {
         let annotation = self.parse_script_arg()?;
         let base = self.parse_script_arg()?;
+        // `\overset{\frown}{AB}` is how arcs are usually typed; draw it as the stretchy arc
+        // accent so it spans AB, as textbooks print it.
+        if position == StackPosition::Over
+            && matches!(&annotation, MathNode::Operator(op) if op == "⌢")
+        {
+            return Ok(MathNode::Accent {
+                symbol: "⌒".to_string(),
+                base: Box::new(base),
+            });
+        }
         Ok(MathNode::Stacked {
             base: Box::new(base),
             annotation: Box::new(annotation),
@@ -999,6 +1030,10 @@ fn map_symbol_command(name: &str) -> MathNode {
         "approx" => op("≈"),
         "equiv" => op("≡"),
         "sim" => op("∼"),
+        // `\backsim` is how Vietnamese textbooks write similar triangles: △ABC ∽ △DEF.
+        "backsim" | "thicksim" => op("∽"),
+        "frown" | "smallfrown" => op("⌢"),
+        "smile" | "smallsmile" => op("⌣"),
         "simeq" => op("≃"),
         "cong" => op("≅"),
         "propto" => op("∝"),
@@ -1024,7 +1059,7 @@ fn map_symbol_command(name: &str) -> MathNode {
         "supseteq" => op("⊇"),
         "cup" => op("∪"),
         "cap" => op("∩"),
-        "setminus" => op("∖"),
+        "setminus" | "backslash" => op("∖"),
         "mid" => op("∣"),
         "emptyset" | "varnothing" => id("∅"),
         "forall" => op("∀"),
@@ -1495,4 +1530,39 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn reads_decimal_comma_and_textbook_symbols() -> Result<(), DomainError> {
+        // A comma between digits is a decimal comma, with or without TeX's `{,}` guard.
+        assert_eq!(parse_latex_ast("1,5")?, MathNode::Number("1,5".to_string()));
+        assert_eq!(parse_latex_ast("2{,}25")?, MathNode::Number("2,25".to_string()));
+        // With a space it stays a list separator.
+        match parse_latex_ast("1, 5")? {
+            MathNode::Row(items) => assert_eq!(items[1], MathNode::Operator(",".to_string())),
+            other => panic!("expected a row, got {other:?}"),
+        }
+        // A trailing comma before a letter is punctuation, not part of the number.
+        match parse_latex_ast("6x, y")? {
+            MathNode::Row(items) => {
+                assert_eq!(items[0], MathNode::Number("6".to_string()));
+                assert_eq!(items[2], MathNode::Operator(",".to_string()));
+            }
+            other => panic!("expected a row, got {other:?}"),
+        }
+        for (latex, glyph) in [
+            ("\\backslash", "∖"),
+            ("\\setminus", "∖"),
+            ("\\backsim", "∽"),
+            ("\\frown", "⌢"),
+        ] {
+            assert_eq!(parse_latex_ast(latex)?, MathNode::Operator(glyph.to_string()));
+        }
+        // `\overset{\frown}{AB}` is the stretchy arc, same as `\overarc{AB}`.
+        assert_eq!(
+            parse_latex_ast("\\overset{\\frown}{AB}")?,
+            parse_latex_ast("\\overarc{AB}")?
+        );
+        Ok(())
+    }
 }
+

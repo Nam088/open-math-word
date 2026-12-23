@@ -1,12 +1,12 @@
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use openmath_domain::{
     AppPreferences, CopyFormat, ExportOptions, GraphicPayload, HistoryEntry, InsertMode,
-    LatexSource, MathNode, OfficeContext, OfficeTarget, RenderedPreview, Snippet,
+    LatexSource, MathFontChoice, MathNode, OfficeContext, OfficeTarget, RenderedPreview, Snippet,
 };
 
 use crate::{
@@ -31,9 +31,27 @@ pub struct AppServices {
     history_repo: Arc<dyn HistoryRepositoryPort>,
     snippet_repo: Arc<dyn SnippetRepositoryPort>,
     clipboard: Arc<dyn ClipboardPort>,
+    /// Font equations are typeset in when sent to Office as OMML.
+    office_font: RwLock<MathFontChoice>,
 }
 
 impl AppServices {
+    /// Chooses the font for equations sent to Office (see
+    /// [`OmmlCodecPort::latex_to_omml_with_font`]).
+    pub fn set_office_font(&self, font: MathFontChoice) {
+        *self
+            .office_font
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = font;
+    }
+
+    fn office_font(&self) -> MathFontChoice {
+        *self
+            .office_font
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     #[must_use]
     pub fn new(
         omml_codec: Arc<dyn OmmlCodecPort>,
@@ -50,6 +68,7 @@ impl AppServices {
             history_repo,
             snippet_repo,
             clipboard,
+            office_font: RwLock::new(MathFontChoice::default()),
         }
     }
 
@@ -80,7 +99,9 @@ impl AppServices {
         }
 
         let font_size_pt = sanitize_font_size(context.font_size_pt);
-        let payload = self.omml_codec.latex_to_omml(&src, mode, font_size_pt)?;
+        let payload =
+            self.omml_codec
+                .latex_to_omml_with_font(&src, mode, font_size_pt, self.office_font())?;
         let elapsed_ms = self.office_bridge.insert_omml(target, &payload, mode)?;
 
         let now = unix_timestamp_secs();
@@ -112,7 +133,7 @@ impl AppServices {
             CopyFormat::MathMl => self.omml_codec.latex_to_mathml(&src)?,
             CopyFormat::Omml => {
                 self.omml_codec
-                    .latex_to_omml(&src, mode, 12.0)?
+                    .latex_to_omml_with_font(&src, mode, 12.0, self.office_font())?
                     .omath_fragment
             }
             CopyFormat::Svg => self
@@ -160,7 +181,9 @@ impl AppServices {
             return Err(AppError::OfficeNotRunning);
         }
         let font_size_pt = sanitize_font_size(context.font_size_pt);
-        let payload = self.omml_codec.latex_to_omml(&src, mode, font_size_pt)?;
+        let payload =
+            self.omml_codec
+                .latex_to_omml_with_font(&src, mode, font_size_pt, self.office_font())?;
         let elapsed_ms = self
             .office_bridge
             .update_selected_omml(target, &payload, mode)?;

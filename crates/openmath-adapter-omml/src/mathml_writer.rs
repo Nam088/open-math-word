@@ -362,6 +362,16 @@ fn write_chem_token(w: &mut Writer<Cursor<Vec<u8>>>, token: &ChemToken) -> Resul
             w.write_event(Event::Empty(el)).map_err(|e| xml_err(&e))
         }
         ChemToken::Operator(op) => write_text_tag(w, "mo", op),
+        ChemToken::LabeledArrow { arrow, above, below } => {
+            let tag = if below.is_some() { "munderover" } else { "mover" };
+            write_tag(w, tag, |w| {
+                write_text_tag(w, "mo", arrow)?;
+                if let Some(low) = below {
+                    write_text_tag(w, "mtext", low)?;
+                }
+                write_text_tag(w, "mtext", above)
+            })
+        }
         ChemToken::Fraction {
             numerator,
             denominator,

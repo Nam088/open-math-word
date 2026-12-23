@@ -188,7 +188,9 @@ fn layout_node(node: &MathNode, size: f32, font: &str) -> SvgBox {
                 let primes: String = s.chars().map(|_| '′').collect();
                 return layout_text_box(&primes, size, false, false, font);
             }
-            layout_text_box(s, size, true, false, font)
+            // MathType (Times New Roman) sets Greek letters upright: α, β, π, Δ.
+            let italic = !(is_times_font(font) && s.chars().all(is_greek));
+            layout_text_box(s, size, italic, false, font)
         }
         MathNode::Number(n) => layout_text_box(n, size, false, false, font),
         MathNode::Operator(op) => layout_operator(op, size, font, true),
@@ -294,7 +296,12 @@ fn layout_row(items: &[MathNode], size: f32, font: &str) -> SvgBox {
             }
             _ => layout_node(item, size, font),
         };
-        if idx > 0 && !is_space_node(item) && !is_space_node(&items[idx - 1]) {
+        if idx > 0 && is_prime(item) && is_prime(&items[idx - 1]) {
+            // `f''`: consecutive primes touch, like a double prime `″`.
+            x -= size * 0.1;
+        }
+        if idx > 0 && !is_space_node(item) && !is_space_node(&items[idx - 1]) && !is_prime(item)
+        {
             x += size * 0.06;
             if function_gap(&items[idx - 1], item) {
                 x += size * 0.11;
@@ -527,18 +534,22 @@ fn layout_radical(
     let mut prefix_w = 0.0f32;
     let mut content = String::new();
 
+    let hook_w = size * 0.55;
     if let Some(deg) = index {
+        // The index sits in the crook of the radical, above its short left stroke, as in
+        // MathType and TeX: its right edge reaches past the stroke's peak.
         let idx_box = layout_node(deg, (size * 0.58).max(9.0), font);
-        let deg_y = -inner.ascent * 0.55;
+        let tuck = hook_w * 0.5;
+        prefix_w = (idx_box.width - tuck).max(0.0);
+        let deg_x = prefix_w + tuck - idx_box.width;
+        let deg_y = -inner.ascent * 0.15 - size * 0.16;
         let _ = write!(
             content,
-            "<g transform=\"translate(0,{deg_y:.2})\">{}</g>",
+            "<g transform=\"translate({deg_x:.2},{deg_y:.2})\">{}</g>",
             idx_box.content
         );
-        prefix_w = idx_box.width + 2.0;
     }
 
-    let hook_w = size * 0.55;
     let top_y = -(inner.ascent + size * 0.18);
     let bot_y = inner.descent * 0.6;
     let mid_y = -inner.ascent * 0.15;
@@ -654,13 +665,6 @@ fn layout_nary(
         NaryOperator::Intersection => "⋂",
         NaryOperator::DirectSum => "⨁",
     };
-    let op_box = layout_text_box(sym, size * 1.45, false, false, font);
-    let sub_size = (size * 0.66).max(9.0);
-    let mut total_w = op_box.width;
-    let mut ascent = op_box.ascent;
-    let mut descent = op_box.descent;
-    let mut content = op_box.content;
-
     let is_integral = matches!(
         operator,
         NaryOperator::Integral
@@ -669,13 +673,25 @@ fn layout_nary(
             | NaryOperator::ContourIntegral
             | NaryOperator::SurfaceIntegral
     );
+    let op_box = if is_integral {
+        layout_integral_glyph(sym, size)
+    } else {
+        layout_text_box(sym, size * 1.45, false, false, font)
+    };
+    let sub_size = (size * 0.66).max(9.0);
+    let mut total_w = op_box.width;
+    let mut ascent = op_box.ascent;
+    let mut descent = op_box.descent;
+    let mut content = op_box.content;
+
     if is_integral {
         // Integrals take their limits at the side (upper right, lower tucked under the slant).
         let mut side_w = 0.0f32;
         if let Some(u) = upper {
             let ub = layout_node(u, sub_size, font);
-            let ux = op_box.width + size * 0.04;
-            let uy = -op_box.ascent * 0.72;
+            // Clear of the sign's upper hook, which overhangs its advance width.
+            let ux = op_box.width + size * 0.12;
+            let uy = -op_box.ascent + ub.ascent * 0.7;
             let _ = write!(
                 content,
                 "<g transform=\"translate({ux:.2},{uy:.2})\">{}</g>",
@@ -686,8 +702,8 @@ fn layout_nary(
         }
         if let Some(l) = lower {
             let lb = layout_node(l, sub_size, font);
-            let lx = (op_box.width - size * 0.32).max(0.0);
-            let ly = op_box.descent * 0.85 + lb.ascent * 0.35;
+            let lx = (op_box.width - size * 0.3).max(0.0);
+            let ly = op_box.descent + lb.ascent * 0.45;
             let _ = write!(
                 content,
                 "<g transform=\"translate({lx:.2},{ly:.2})\">{}</g>",
@@ -739,6 +755,26 @@ fn layout_nary(
         width: total_w,
         ascent,
         descent,
+        content,
+    }
+}
+
+/// A display-size integral sign. Text fonts such as Times New Roman draw `∫` at letter height,
+/// so it is always set in the bundled STIX Two Math and centred on the math axis.
+fn layout_integral_glyph(sym: &str, size: f32) -> SvgBox {
+    let glyph_size = size * 1.9;
+    let width = estimate_text_width(sym, glyph_size, MATH_FALLBACK, false, false);
+    // STIX Two Math's text integral spans roughly 0.78 em above to 0.28 em below its baseline.
+    let half = glyph_size * 0.53;
+    let baseline = math_axis(size) + half - glyph_size * 0.28;
+    let content = format!(
+        "<text x=\"0\" y=\"{baseline:.2}\" stroke=\"none\" font-family=\"{family}\" font-size=\"{glyph_size:.2}\">{sym}</text>",
+        family = escape_xml(MATH_FALLBACK),
+    );
+    SvgBox {
+        width,
+        ascent: half - math_axis(size),
+        descent: half + math_axis(size),
         content,
     }
 }
@@ -1328,10 +1364,19 @@ fn layout_operator(op: &str, size: f32, font: &str, spaced: bool) -> SvgBox {
             content: String::new(),
         };
     }
+    if glyph == "△" {
+        // The fallback face draws `△` taller than the capitals it prefixes; MathType sets it
+        // at cap height: `△ABC`.
+        return layout_text_box(glyph, size * 0.78, false, false, font);
+    }
     let mut b = layout_text_box(glyph, size, false, false, font);
     if spaced && is_spaced_op(op) {
         // Script and limit sizes drop TeX's medium/thick spaces (`b^{n+1}`, `\sum_{i=1}`).
-        let pad = if size < BASE_FONT_PX * 0.8 {
+        // Fraction numerators and radicands (about 0.8 of the text size) keep full spacing:
+        // `b² − 4ac` inside the quadratic formula's root.
+        let pad = if op == "∖" {
+            size * 0.1
+        } else if size < BASE_FONT_PX * 0.72 {
             size * 0.08
         } else {
             size * 0.22
@@ -1665,8 +1710,25 @@ fn is_spaced_op(op: &str) -> bool {
         "+" | "-" | "−" | "=" | "<" | ">" | "×" | "·" | "÷" | "±" | "∓" | "≤" | "≥" | "≠" | "≈"
             | "≡" | "∼" | "≃" | "≅" | "∝" | "→" | "←" | "↔" | "⇒" | "⇐" | "⇔" | "⟺" | "⟹"
             | "⟸" | "↦" | "↗" | "↘" | "↖" | "↙" | "∈" | "∉" | "⊂" | "⊆" | "⊃" | "⊇" | "∪"
-            | "∩" | "∣"
+            | "∩" | "∣" | "∖" | "∽" | "∥" | "⊥" | ":"
     )
+}
+
+/// The export font is Times New Roman (the `MathType` look).
+fn is_times_font(font: &str) -> bool {
+    font.trim_start_matches(['\'', '"']).starts_with("Times New Roman")
+}
+
+fn is_greek(c: char) -> bool {
+    ('\u{0391}'..='\u{03A9}').contains(&c)
+        || ('\u{03B1}'..='\u{03C9}').contains(&c)
+        || matches!(c, 'ϑ' | 'ϕ' | 'ϖ' | 'ϵ' | 'ϱ' | 'ς')
+}
+
+/// `f'`: the apostrophe the parser produces for a prime.
+fn is_prime(node: &MathNode) -> bool {
+    matches!(node, MathNode::Identifier(s) | MathNode::Operator(s)
+        if !s.is_empty() && s.chars().all(|c| matches!(c, '\'' | '′')))
 }
 
 fn escape_xml(s: &str) -> String {
@@ -1686,6 +1748,33 @@ mod tests {
 
     fn svg_of(src: &str) -> Result<String, DomainError> {
         Ok(ast_to_svg(&parse_latex_ast(src)?, &ExportOptions::default()))
+    }
+
+    fn svg_times(src: &str) -> Result<String, DomainError> {
+        let opts = ExportOptions {
+            font_family: "Times New Roman".to_string(),
+            ..ExportOptions::default()
+        };
+        Ok(ast_to_svg(&parse_latex_ast(src)?, &opts))
+    }
+
+    #[test]
+    fn times_export_matches_mathtype_conventions() -> Result<(), DomainError> {
+        // Greek upright in Times, italic in the default font.
+        let greek = svg_times("\\alpha + \\Delta")?;
+        assert!(!greek.contains(r#"font-style="italic">α"#), "{greek}");
+        assert!(!greek.contains(r#"font-style="italic">Δ"#), "{greek}");
+        assert!(svg_of("\\alpha")?.contains(r#"font-style="italic">α"#));
+        // Integrals use the large STIX sign, never the letter-height text glyph.
+        let int = svg_times("\\int_0^1 f(x)\\,dx")?;
+        assert!(int.contains(r#"font-family="'STIX Two Math'" font-size="45.60">∫"#), "{int}");
+        // `:` is spaced like `=`: the colon glyph is padded inside its box.
+        let colon = svg_times("15 : 3")?;
+        assert!(colon.contains(r#"<g transform="translate(5.28,0)"><text x="0" y="0" stroke="none" font-size="24.00">:</text>"#), "{colon}");
+        // Chemistry arrow condition renders above the arrow, not as raw `\circ`.
+        let ce = svg_times("\\ce{CaCO3 ->[t^\\circ] CaO}")?;
+        assert!(ce.contains("t°") && !ce.contains("circ"), "{ce}");
+        Ok(())
     }
 
     #[test]

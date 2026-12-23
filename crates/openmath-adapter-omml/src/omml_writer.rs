@@ -2,6 +2,7 @@ use std::io::Cursor;
 
 use openmath_app::{AppError, OmmlCodecPort};
 use openmath_domain::{
+    MathFontChoice,
     ColumnAlign, EnclosureKind, ExportOptions, InsertMode, LatexSource, MathNode, MatrixKind,
     NaryOperator, OmmlPayload, StackPosition, TextStyle,
 };
@@ -40,6 +41,25 @@ impl OmmlCodecPort for QuickXmlOmmlCodec {
     ) -> Result<OmmlPayload, AppError> {
         let ast = parse_latex_ast(src.as_str())?;
         let omath_fragment = serialize_omath_fragment(&ast, mode, font_size_pt)?;
+        let word_open_xml = wrap_word_open_xml(&omath_fragment, mode);
+        let mathml = ast_to_mathml(&ast)?;
+        Ok(OmmlPayload {
+            omath_fragment,
+            word_open_xml,
+            mathml,
+        })
+    }
+
+    fn latex_to_omml_with_font(
+        &self,
+        src: &LatexSource,
+        mode: InsertMode,
+        font_size_pt: f64,
+        font: MathFontChoice,
+    ) -> Result<OmmlPayload, AppError> {
+        let ast = parse_latex_ast(src.as_str())?;
+        let mathtype = font == MathFontChoice::TimesNewRoman;
+        let omath_fragment = serialize_omath_fragment_styled(&ast, mode, font_size_pt, mathtype)?;
         let word_open_xml = wrap_word_open_xml(&omath_fragment, mode);
         let mathml = ast_to_mathml(&ast)?;
         Ok(OmmlPayload {
@@ -100,6 +120,18 @@ pub(crate) fn serialize_omath_fragment(
     mode: InsertMode,
     font_size_pt: f64,
 ) -> Result<String, AppError> {
+    serialize_omath_fragment_styled(node, mode, font_size_pt, false)
+}
+
+/// Serializes `node` to OMML. With `mathtype_style`, runs are Word "normal text" in Times New
+/// Roman with italic Latin variables and spaced operators, which prints like a `MathType`
+/// equation; otherwise Word typesets it in Cambria Math.
+pub(crate) fn serialize_omath_fragment_styled(
+    node: &MathNode,
+    mode: InsertMode,
+    font_size_pt: f64,
+    mathtype_style: bool,
+) -> Result<String, AppError> {
     let mut writer = Writer::new(Cursor::new(Vec::new()));
     let half_points = to_half_points(font_size_pt);
 
@@ -110,11 +142,11 @@ pub(crate) fn serialize_omath_fragment(
         write_start(&mut writer, para)?;
 
         write_empty_with_attr(&mut writer, "m:oMathParaPr", "m:jc", "center")?;
-        write_omath_element(&mut writer, node, half_points, false)?;
+        write_omath_element(&mut writer, node, half_points, false, mathtype_style)?;
 
         write_end(&mut writer, "m:oMathPara")?;
     } else {
-        write_omath_element(&mut writer, node, half_points, true)?;
+        write_omath_element(&mut writer, node, half_points, true, mathtype_style)?;
     }
 
     let bytes = writer.into_inner().into_inner();
@@ -153,6 +185,8 @@ fn wrap_word_open_xml(omath_fragment: &str, mode: InsertMode) -> String {
 struct RunStyle<'a> {
     half_pts: u32,
     color_hex: Option<&'a str>,
+    /// `MathType` look: Times New Roman normal text runs (see [`serialize_omath_fragment_styled`]).
+    times: bool,
 }
 
 fn write_omath_element(
@@ -160,6 +194,7 @@ fn write_omath_element(
     node: &MathNode,
     half_pts: u32,
     include_ns: bool,
+    times: bool,
 ) -> Result<(), AppError> {
     let mut start = BytesStart::new("m:oMath");
     if include_ns {
@@ -170,11 +205,13 @@ fn write_omath_element(
     let style = RunStyle {
         half_pts,
         color_hex: None,
+        times,
     };
     write_node(w, node, style)?;
     write_end(w, "m:oMath")
 }
 
+#[allow(clippy::too_many_lines)]
 fn write_node(
     w: &mut Writer<Cursor<Vec<u8>>>,
     node: &MathNode,
@@ -182,8 +219,16 @@ fn write_node(
 ) -> Result<(), AppError> {
     match node {
         MathNode::Row(items) => {
-            for item in items {
-                write_node(w, item, style)?;
+            for (idx, item) in items.iter().enumerate() {
+                match item {
+                    // Normal text runs get no math spacing from Word: space operators the way
+                    // MathType does.
+                    MathNode::Operator(op) if style.times => {
+                        let text = mathtype_operator_text(op, is_unary_sign(items, idx));
+                        write_math_run(w, &text, style, true)?;
+                    }
+                    _ => write_node(w, item, style)?,
+                }
             }
             Ok(())
         }
@@ -193,6 +238,11 @@ fn write_node(
             } else {
                 write_math_run(w, text, style, false)
             }
+        }
+        // A relation alone in a cell (`&=`) or under `\overset` still gets MathType spacing.
+        MathNode::Operator(op) if style.times => {
+            let sign = matches!(op.as_str(), "+" | "-" | "−" | "±" | "∓");
+            write_math_run(w, &mathtype_operator_text(op, sign), style, true)
         }
         MathNode::Number(num) | MathNode::Operator(num) => write_math_run(w, num, style, true),
         MathNode::Text { content, style: ts } => write_plain_text_run(w, content, *ts, style),
@@ -273,6 +323,7 @@ fn write_node(
             let next_style = RunStyle {
                 half_pts: style.half_pts,
                 color_hex: resolved.as_deref().or(style.color_hex),
+                times: style.times,
             };
             write_node(w, body, next_style)
         }
@@ -299,6 +350,22 @@ fn write_labeled_arrow(
     style: RunStyle<'_>,
 ) -> Result<(), AppError> {
     let arrow_run = |w: &mut Writer<Cursor<Vec<u8>>>| write_math_run(w, arrow, style, true);
+    if style.times {
+        let gap = MT_SPACE.to_string();
+        write_math_run(w, &gap, style, true)?;
+        write_labeled_arrow_body(w, arrow_run, above, below, style)?;
+        return write_math_run(w, &gap, style, true);
+    }
+    write_labeled_arrow_body(w, arrow_run, above, below, style)
+}
+
+fn write_labeled_arrow_body(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    arrow_run: impl Fn(&mut Writer<Cursor<Vec<u8>>>) -> Result<(), AppError> + Copy,
+    above: &MathNode,
+    below: Option<&MathNode>,
+    style: RunStyle<'_>,
+) -> Result<(), AppError> {
     match below {
         Some(low) if is_empty_node(above) => write_tag(w, "m:limLow", |w| {
             write_tag(w, "m:e", arrow_run)?;
@@ -516,6 +583,17 @@ fn write_chem_token(
             Ok(())
         }
         ChemToken::Space => write_plain_text_run(w, " ", TextStyle::Normal, style),
+        ChemToken::LabeledArrow { arrow, above, below } => {
+            let label = |t: &str| MathNode::Text {
+                content: t.to_owned(),
+                style: TextStyle::Normal,
+            };
+            let below = below.as_deref().map(label);
+            write_labeled_arrow(w, arrow, &label(above), below.as_ref(), style)
+        }
+        ChemToken::Operator(op) if style.times => {
+            write_math_run(w, &mathtype_operator_text(op, false), style, true)
+        }
         ChemToken::Operator(op) => write_math_run(w, op, style, true),
         ChemToken::Fraction {
             numerator,
@@ -546,7 +624,7 @@ fn write_chem_token(
                     write_plain_text_run(w, sub, TextStyle::Normal, style)
                 })?;
                 write_tag(w, "m:sup", |w| {
-                    write_plain_text_run(w, sup, TextStyle::Normal, style)
+                    write_plain_text_run(w, &chem_charge_text(sup, style), TextStyle::Normal, style)
                 })
             }),
             (Some(sub), None) => write_tag(w, "m:sSub", |w| {
@@ -558,7 +636,7 @@ fn write_chem_token(
             (None, Some(sup)) => write_tag(w, "m:sSup", |w| {
                 write_tag(w, "m:e", |w| write_chem_token(w, base, style))?;
                 write_tag(w, "m:sup", |w| {
-                    write_plain_text_run(w, sup, TextStyle::Normal, style)
+                    write_plain_text_run(w, &chem_charge_text(sup, style), TextStyle::Normal, style)
                 })
             }),
             (None, None) => write_chem_token(w, base, style),
@@ -722,13 +800,125 @@ fn write_math_run(
     style: RunStyle<'_>,
     normal_style: bool,
 ) -> Result<(), AppError> {
+    // `f'`: print a real prime `′`, not a typewriter apostrophe.
+    let primes;
+    let text = if !text.is_empty() && text.chars().all(|c| c == '\'') {
+        primes = "′".repeat(text.chars().count());
+        primes.as_str()
+    } else {
+        text
+    };
     write_tag(w, "m:r", |w| {
+        if style.times {
+            write_tag(w, "m:rPr", |w| write_val_tag(w, "m:nor", "1"))?;
+            // Latin variables are italic, as in MathType; digits, Greek and symbols upright.
+            let italic = !normal_style && text.chars().all(|c| c.is_ascii_alphabetic());
+            let text = if style.times && text == "-" { "−" } else { text };
+            write_word_run_props(w, style, false, italic)?;
+            return write_text_tag(w, "m:t", text);
+        }
         if normal_style {
             write_empty_with_attr(w, "m:rPr", "m:sty", "p")?;
         }
-        write_word_run_props(w, style, false)?;
+        write_word_run_props(w, style, false, false)?;
         write_text_tag(w, "m:t", text)
     })
+}
+
+/// Four-per-em space: the gap `MathType` leaves around `=` and `+` at text size.
+const MT_SPACE: char = '\u{2005}';
+
+/// Operator text for a `MathType` style run: a real minus sign, padded binary operators and
+/// relations, and a space after list commas.
+fn mathtype_operator_text(op: &str, unary: bool) -> String {
+    let glyph = match op {
+        "-" => "−",
+        "*" => "∗",
+        other => other,
+    };
+    let padded = !unary
+        && matches!(
+            glyph,
+            "+" | "−"
+                | "="
+                | "<"
+                | ">"
+                | "×"
+                | "·"
+                | "÷"
+                | "±"
+                | "∓"
+                | "≤"
+                | "≥"
+                | "≠"
+                | "≈"
+                | "≡"
+                | "∼"
+                | "≃"
+                | "≅"
+                | "∝"
+                | "→"
+                | "←"
+                | "↔"
+                | "⇒"
+                | "⇐"
+                | "⇔"
+                | "⟺"
+                | "⟹"
+                | "⟸"
+                | "∈"
+                | "∉"
+                | "⊂"
+                | "⊆"
+                | "⊃"
+                | "⊇"
+                | "∪"
+                | "∩"
+                | "∖"
+                | "∥"
+                | "⊥"
+                | "∽"
+                | "∣"
+                | "⇌"
+                | "⇄"
+                | "⟶"
+                | ":"
+        );
+    if padded {
+        format!("{MT_SPACE}{glyph}{MT_SPACE}")
+    } else if matches!(glyph, "," | ";") {
+        format!("{glyph}{MT_SPACE}")
+    } else {
+        glyph.to_owned()
+    }
+}
+
+/// Ion charge text (`2-`, `-`): a real minus sign in the `MathType` look.
+fn chem_charge_text(sup: &str, style: RunStyle<'_>) -> String {
+    if style.times {
+        sup.replace('-', "−")
+    } else {
+        sup.to_owned()
+    }
+}
+
+/// A leading `−`/`+`/`±` (start of a row or after another operator) is a sign, not a binary
+/// operator, and gets no spacing: `−b`, `x = −2`.
+fn is_unary_sign(items: &[MathNode], idx: usize) -> bool {
+    let MathNode::Operator(op) = &items[idx] else {
+        return false;
+    };
+    if !matches!(op.as_str(), "+" | "-" | "−" | "±" | "∓") {
+        return false;
+    }
+    match idx.checked_sub(1).map(|i| &items[i]) {
+        None => true,
+        Some(MathNode::Operator(prev)) => !matches!(
+            prev.as_str(),
+            ")" | "]" | "}" | "|" | "!" | "'" | "′" | "″" | "°"
+        ),
+        Some(_) => false,
+    }
 }
 
 fn write_plain_text_run(
@@ -743,7 +933,7 @@ fn write_plain_text_run(
             write_val_tag(w, "m:nor", "1")?;
             write_val_tag(w, "m:sty", "p")
         })?;
-        write_word_run_props(w, style, is_bold)?;
+        write_word_run_props(w, style, is_bold, false)?;
         write_text_tag(w, "m:t", text)
     })
 }
@@ -752,16 +942,30 @@ fn write_word_run_props(
     w: &mut Writer<Cursor<Vec<u8>>>,
     style: RunStyle<'_>,
     bold: bool,
+    italic: bool,
 ) -> Result<(), AppError> {
     let sz = style.half_pts.to_string();
+    let font = if style.times {
+        "Times New Roman"
+    } else {
+        "Cambria Math"
+    };
     write_tag(w, "w:rPr", |w| {
         let mut rfonts = BytesStart::new("w:rFonts");
-        rfonts.push_attribute(("w:ascii", "Cambria Math"));
-        rfonts.push_attribute(("w:hAnsi", "Cambria Math"));
+        rfonts.push_attribute(("w:ascii", font));
+        rfonts.push_attribute(("w:hAnsi", font));
+        if style.times {
+            rfonts.push_attribute(("w:cs", font));
+            rfonts.push_attribute(("w:eastAsia", font));
+        }
         w.write_event(Event::Empty(rfonts))
             .map_err(|e| xml_err(&e))?;
         if bold {
             w.write_event(Event::Empty(BytesStart::new("w:b")))
+                .map_err(|e| xml_err(&e))?;
+        }
+        if italic {
+            w.write_event(Event::Empty(BytesStart::new("w:i")))
                 .map_err(|e| xml_err(&e))?;
         }
         if let Some(hex) = style.color_hex {
@@ -1016,4 +1220,64 @@ mod tests {
         assert!(png_3x.len() > png_1x.len());
         Ok(())
     }
+
+    #[test]
+    fn times_mode_prints_like_mathtype() -> Result<(), AppError> {
+        let codec = QuickXmlOmmlCodec::new();
+        let src = LatexSource::parse("y = -x^3 - 3x + 1,5, \\alpha")?;
+        let times = codec
+            .latex_to_omml_with_font(&src, InsertMode::Inline, 12.0, MathFontChoice::TimesNewRoman)?
+            .omath_fragment;
+        // Normal text runs in Times New Roman: Word keeps the font instead of Cambria Math.
+        assert!(times.contains(r#"w:ascii="Times New Roman""#), "{times}");
+        assert!(!times.contains("Cambria Math"), "{times}");
+        assert!(times.contains(r#"<m:nor m:val="1"/>"#), "{times}");
+        // Latin variables italic, numbers and Greek upright.
+        assert!(times.contains(r#"<w:i/><w:sz w:val="24"/></w:rPr><m:t>y</m:t>"#), "{times}");
+        assert!(times.contains("</w:rPr><m:t>1,5</m:t>"), "{times}");
+        assert!(!times.contains(r#"<w:i/><w:sz w:val="24"/></w:rPr><m:t>1,5</m:t>"#), "{times}");
+        assert!(!times.contains(r#"<w:i/><w:sz w:val="24"/></w:rPr><m:t>α</m:t>"#), "{times}");
+        // Spaced binary minus and equals, unspaced leading sign, real minus glyph, list comma.
+        assert!(times.contains("<m:t>\u{2005}=\u{2005}</m:t>"), "{times}");
+        assert!(times.contains("<m:t>\u{2005}−\u{2005}</m:t>"), "{times}");
+        assert!(times.contains("\u{2005}</m:t></m:r><m:r><m:rPr><m:nor m:val=\"1\"/></m:rPr><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\" w:cs=\"Times New Roman\" w:eastAsia=\"Times New Roman\"/><w:sz w:val=\"24\"/></w:rPr><m:t>−</m:t>"), "{times}");
+        assert!(times.contains("<m:t>,\u{2005}</m:t>"), "{times}");
+        assert!(!times.contains("<m:t>-</m:t>"), "{times}");
+
+        // Chemistry arrows/plus, aligned relations and ion charges follow the same rules.
+        let render = |latex: &str| -> Result<String, AppError> {
+            Ok(codec
+                .latex_to_omml_with_font(
+                    &LatexSource::parse(latex)?,
+                    InsertMode::Inline,
+                    12.0,
+                    MathFontChoice::TimesNewRoman,
+                )?
+                .omath_fragment)
+        };
+        let ce = render("\\ce{2H2 + O2 -> 2H2O}")?;
+        assert!(ce.contains("<m:t>\u{2005}+\u{2005}</m:t>"), "{ce}");
+        assert!(ce.contains("<m:t>\u{2005}→\u{2005}</m:t>"), "{ce}");
+        let ion = render("\\ce{SO4^2-}")?;
+        assert!(ion.contains("<m:t>2−</m:t>"), "{ion}");
+        let aligned = render("\\begin{aligned} x &= 2 \\\\ y &= 3 \\end{aligned}")?;
+        assert_eq!(aligned.matches("<m:t>\u{2005}=\u{2005}</m:t>").count(), 2, "{aligned}");
+
+        // Arrow conditions sit above the arrow instead of leaking `[t\circ]` as text.
+        let cond = render("\\ce{CaCO3 ->[t^\\circ] CaO + CO2}")?;
+        assert!(cond.contains("<m:limUpp>") && cond.contains("t°"), "{cond}");
+        assert!(!cond.contains("circ") && !cond.contains("<m:t>[</m:t>"), "{cond}");
+        // Primes print as `′`, the division colon is spaced.
+        let prime = render("f''(x) = 15 : 3")?;
+        assert!(prime.contains("<m:t>′</m:t>") && !prime.contains("&apos;"), "{prime}");
+        assert!(prime.contains("<m:t>\u{2005}:\u{2005}</m:t>"), "{prime}");
+
+        // Every other choice keeps Word's Cambria Math typesetting.
+        let cambria = codec
+            .latex_to_omml_with_font(&src, InsertMode::Inline, 12.0, MathFontChoice::CambriaMath)?
+            .omath_fragment;
+        assert!(cambria.contains("Cambria Math") && !cambria.contains("<m:nor"));
+        Ok(())
+    }
 }
+

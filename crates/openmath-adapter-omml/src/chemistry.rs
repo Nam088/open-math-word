@@ -27,6 +27,12 @@ pub(crate) enum ChemToken {
     Operator(String),
     /// Explicit space between chemical tokens (for example before `↑` / `↓` or `(aq)`).
     Space,
+    /// Reaction arrow with a condition written `->[t°]` (above) and optionally `[...]` below.
+    LabeledArrow {
+        arrow: String,
+        above: String,
+        below: Option<String>,
+    },
     /// Fractional stoichiometric coefficient written as `\frac{3n+1}{2}`.
     Fraction {
         numerator: String,
@@ -80,6 +86,19 @@ fn format_tokens_unicode(tokens: &[ChemToken], out: &mut String) {
                 out.push(*open);
                 format_tokens_unicode(inner, out);
                 out.push(*close);
+            }
+            ChemToken::LabeledArrow { arrow, above, below } => {
+                if !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                out.push_str(arrow);
+                out.push('(');
+                out.push_str(above);
+                if let Some(low) = below {
+                    out.push_str(", ");
+                    out.push_str(low);
+                }
+                out.push_str(") ");
             }
             ChemToken::Fraction {
                 numerator,
@@ -171,7 +190,19 @@ impl<'a> ChemParser<'a> {
 
             if let Some(arrow) = self.try_consume_arrow() {
                 pending_space = false;
-                tokens.push(ChemToken::Operator(arrow.to_string()));
+                let mut conds = Vec::new();
+                while conds.len() < 2 && let Some(cond) = self.read_arrow_condition() {
+                    conds.push(cond);
+                }
+                let mut conds = conds.into_iter();
+                tokens.push(match conds.next() {
+                    Some(above) => ChemToken::LabeledArrow {
+                        arrow: arrow.to_string(),
+                        above,
+                        below: conds.next(),
+                    },
+                    None => ChemToken::Operator(arrow.to_string()),
+                });
                 continue;
             }
 
@@ -284,6 +315,25 @@ impl<'a> ChemParser<'a> {
         } else {
             attach_script(tokens, sub, sup);
         }
+    }
+
+    /// Reads a `[condition]` directly after an arrow (`->[t^\circ]`), as display text.
+    fn read_arrow_condition(&mut self) -> Option<String> {
+        let rest = self.rest().strip_prefix('[')?;
+        let end = rest.find(']')?;
+        let raw = &rest[..end];
+        self.pos += end + 2;
+        Some(
+            raw.replace("\\text{", "")
+                .replace("^\\circ", "°")
+                .replace("^{\\circ}", "°")
+                .replace("\\circ", "°")
+                .replace("^{o}", "°")
+                .replace("^o", "°")
+                .replace(['{', '}'], "")
+                .trim()
+                .to_string(),
+        )
     }
 
     fn try_consume_arrow(&mut self) -> Option<&'static str> {
