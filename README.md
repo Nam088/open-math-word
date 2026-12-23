@@ -33,8 +33,11 @@ To change an equation you already inserted: select it in Word and click **Read f
 * Fractions, roots, powers, subscripts, integrals, sums, limits, matrices, systems of equations, stretchy brackets… all one click away on **ten ribbon tabs**.
 * **Edit right on the equation**, like writing by hand: click where you want to change something, press Tab to jump to the next box.
 * **Multi line** equations with left, center or right alignment and **equation numbers** (1), (2)…
-* **Graph plotting**, implicit functions included, and **variation tables**.
+* **Graph plotting**, implicit functions included. Turn on **Exam style** for black ink figures like a printed test: Oxy axes, origin O, special values (½, √2…), guide lines and dashed asymptotes.
+* **Variation tables** computed from the function, or **typed by hand** row by row (letters such as 2m − 1 allowed, `?` leaves a cell blank).
+* **Sign tables**: the sign of **f(x)** for solving inequalities (zeros marked 0, excluded points marked ||), or the sign of the derivative f′(x).
 * Textbook quality type with the bundled STIX Two Math font, or Cambria Math and Times New Roman.
+* Pick **Times New Roman** and equations inserted into Word (Windows) print the MathType way: Times letters, italic variables, upright numbers and function names.
 
 ### Chemistry
 * Quick chemical formulas with `\ce{...}`, for example `\ce{2H2 + O2 -> 2H2O}`: subscripts, charges, arrows and reaction conditions.
@@ -43,7 +46,14 @@ To change an equation you already inserted: select it in Word and click **Read f
 
 ### Physics
 * **Plots over time**: type `x(t) = 4cos(2t + π/3)` and the axes become t and x. Comes with examples for harmonic and damped oscillation, alternating current and radioactive decay.
-* **Circuit diagrams** (**Tools → Circuit** tab): drag resistors, lamps, batteries, switches, ammeters, voltmeters, capacitors and inductors onto a grid. Wires snap onto terminals and junction dots appear on their own. Six templates to start from. Click **Copy to paste into Word** and paste it into your document.
+* **Physics diagrams** (**Tools → Physics diagram** tab), in five subjects, drawn the textbook way and pasted straight into Word:
+  * **Circuits**: resistor, rheostat, lamp, battery, switch, ammeter, voltmeter, capacitor, inductor, diode, LED, fuse, motor, galvanometer and wire crossings. Wires snap onto terminals and junction dots appear on their own. Six templates.
+  * **Mechanics**: simple and double pendulum, hanging and horizontal spring, fixed and movable pulley, Atwood machine, inclined plane with force vectors.
+  * **Optics**: converging and diverging lens (image built with the special rays), plane mirror, concave mirror, refraction, prism.
+  * **Waves**: transverse wave (λ, A, v), standing wave on a string (nodes, antinodes).
+  * **Fields**: point charge field, field lines of two charges, uniform field between capacitor plates, magnetic field around a straight wire, transformer.
+  * Click a figure to **edit its labels** (comma separated, `m_1` for a subscript), **change its angle** α or i, or **flip it**. Drag in springs, force vectors, light rays, text or point names A, B, M, N anywhere.
+  * Click **Copy to paste into Word** and paste it into your document.
 
 ### Handy extras
 * **Tabs**: work on several equations at once, each keeping its own content and view settings.
@@ -65,7 +75,7 @@ To change an equation you already inserted: select it in Word and click **Read f
 | `\` | Quick command, for example `\alpha`, `\frac` |
 | Right click | Open the action menu |
 
-In the circuit editor: **W** draws wires, **R** rotates, **Delete** deletes, **Esc** goes back to selecting.
+In the diagram editor: **W** draws wires, **R** rotates, **Delete** deletes, **Esc** goes back to selecting.
 
 ## FAQ
 

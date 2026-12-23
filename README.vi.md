@@ -33,8 +33,11 @@ Muốn sửa một công thức đã chèn: chọn nó trong Word, bấm **Đọ
 * Phân số, căn, mũ, chỉ số, tích phân, tổng, giới hạn, ma trận, hệ phương trình, ngoặc tự giãn… đều có nút bấm sẵn trên **10 tab ribbon**.
 * **Soạn trực tiếp trên công thức** như khi viết tay: bấm vào đâu sửa ở đó, Tab để nhảy sang ô kế tiếp.
 * Công thức **nhiều dòng**, căn trái, giữa, phải, **đánh số** (1), (2)…
-* **Vẽ đồ thị** hàm số (kể cả hàm ẩn) và **bảng biến thiên**.
+* **Vẽ đồ thị** hàm số (kể cả hàm ẩn). Bật **Chuẩn đề thi** để có hình nét đen như đề in: trục Oxy, gốc O, giá trị đặc biệt (½, √2…), đường gióng, tiệm cận nét đứt.
+* **Bảng biến thiên** tự tính từ hàm số, hoặc **nhập tay** từng dòng (được ghi chữ như 2m − 1, để trống ô bằng `?`).
+* **Bảng xét dấu**: xét dấu **f(x)** để giải bất phương trình (nghiệm ghi 0, điểm loại trừ ghi ||), hoặc xét dấu đạo hàm f′(x).
 * Chữ đẹp kiểu sách giáo khoa: dùng font STIX Two Math có sẵn trong app, hoặc Cambria Math, Times New Roman.
+* Chọn font **Times New Roman** thì công thức chèn vào Word (Windows) in ra giống kiểu MathType: chữ Times, biến in nghiêng, số và hàm số in đứng.
 
 ### Hóa học
 * Gõ công thức hóa học nhanh với `\ce{...}`, ví dụ `\ce{2H2 + O2 -> 2H2O}`: chỉ số, điện tích, mũi tên, điều kiện phản ứng.
@@ -43,7 +46,14 @@ Muốn sửa một công thức đã chèn: chọn nó trong Word, bấm **Đọ
 
 ### Vật lý
 * **Đồ thị theo thời gian**: gõ `x(t) = 4cos(2t + π/3)` là trục tự đổi thành t và x. Có sẵn mẫu dao động điều hòa, tắt dần, điện xoay chiều, phóng xạ.
-* **Vẽ sơ đồ mạch điện** (tab **Công cụ → Mạch điện**): kéo điện trở, đèn, nguồn, khóa K, ampe kế, vôn kế, tụ, cuộn cảm lên lưới. Dây tự hút vào chân linh kiện và tự thêm chấm nối. Có 6 mạch mẫu để sửa tiếp. Bấm **Sao chép để dán vào Word** rồi dán vào bài.
+* **Sơ đồ vật lý** (tab **Công cụ → Sơ đồ vật lý**), chia theo 5 môn, vẽ theo kiểu sách giáo khoa và dán thẳng vào Word:
+  * **Mạch điện**: điện trở, biến trở, đèn, nguồn, khóa K, ampe kế, vôn kế, tụ, cuộn cảm, điốt, LED, cầu chì, động cơ, điện kế, dây chéo không nối. Dây tự hút vào chân linh kiện và tự thêm chấm nối. Có 6 mạch mẫu.
+  * **Cơ học**: con lắc đơn, con lắc đôi, con lắc lò xo treo và nằm ngang, ròng rọc cố định, ròng rọc động, máy Atwood, mặt phẳng nghiêng có các vectơ lực.
+  * **Quang học**: thấu kính hội tụ, thấu kính phân kì (dựng ảnh bằng tia đặc biệt), gương phẳng, gương cầu lõm, khúc xạ ánh sáng, lăng kính.
+  * **Sóng**: sóng ngang (λ, A, v), sóng dừng trên dây (nút, bụng).
+  * **Điện từ**: điện trường điện tích điểm, đường sức hai điện tích, điện trường đều giữa hai bản tụ, từ trường quanh dây dẫn thẳng, máy biến áp.
+  * Bấm vào hình mẫu để **sửa nhãn** (gõ cách nhau dấu phẩy, `m_1` ra chỉ số dưới), **đổi góc** α, i, **lật ngang**. Kéo thêm lò xo, vectơ lực, tia sáng, chữ hay tên điểm A, B, M, N vào bất cứ đâu.
+  * Bấm **Sao chép để dán vào Word** rồi dán vào bài.
 
 ### Tiện ích
 * **Nhiều tab**: soạn nhiều công thức cùng lúc, mỗi tab giữ công thức và cách hiển thị riêng.
@@ -65,7 +75,7 @@ Muốn sửa một công thức đã chèn: chọn nó trong Word, bấm **Đọ
 | `\` | Gõ lệnh nhanh, ví dụ `\alpha`, `\frac` |
 | Chuột phải | Mở menu thao tác |
 
-Trong trình vẽ mạch: **W** để vẽ dây, **R** để xoay, **Delete** để xóa, **Esc** để quay lại chế độ chọn.
+Trong trình vẽ sơ đồ: **W** để vẽ dây, **R** để xoay, **Delete** để xóa, **Esc** để quay lại chế độ chọn.
 
 ## Câu hỏi thường gặp
 
