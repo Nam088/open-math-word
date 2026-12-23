@@ -16,7 +16,7 @@ const SYMBOLS: &[SymbolItem] = &[
         category: SymbolCategory::Basic,
         display: "A/B",
         template: "\\dfrac{}{}",
-        tooltip: "Phân số lớn Display (\\dfrac{a}{b})",
+        tooltip: "Phân số cỡ lớn (\\dfrac{a}{b})",
     },
     SymbolItem {
         id: "sqrt",
@@ -1431,18 +1431,87 @@ pub fn symbols_for_category(category: SymbolCategory) -> Vec<&'static SymbolItem
 /// Searches built-in symbols case-insensitively across `id`, `display`, `template`, and `tooltip`.
 #[must_use]
 pub fn search_symbols(query: &str) -> Vec<&'static SymbolItem> {
-    let needle = query.trim().to_lowercase();
+    let needle = fold(query.trim());
     if needle.is_empty() {
         return SYMBOLS.iter().collect();
     }
-
-    SYMBOLS
+    let mut scored: Vec<(u32, usize, &'static SymbolItem)> = SYMBOLS
         .iter()
-        .filter(|item| {
-            item.id.to_lowercase().contains(&needle)
-                || item.display.to_lowercase().contains(&needle)
-                || item.template.to_lowercase().contains(&needle)
-                || item.tooltip.to_lowercase().contains(&needle)
+        .enumerate()
+        .filter_map(|(order, item)| match_score(item, &needle).map(|s| (s, order, item)))
+        .collect();
+    // Best match first; catalog order breaks ties so related symbols stay together.
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, item)| item).collect()
+}
+
+/// How well `item` matches the folded query, or `None` when it does not match.
+///
+/// Whole names and command prefixes rank first, then words of the Vietnamese name that start
+/// with the query (so `can` finds "Căn bậc hai" and `h` finds "hai", "hợp", not every name
+/// that merely contains an h). Plain substrings count only for queries of three or more
+/// characters, so one typed letter does not match the whole catalog.
+fn match_score(item: &SymbolItem, needle: &str) -> Option<u32> {
+    let command = fold(
+        item.template
+            .trim()
+            .trim_start_matches('\\')
+            .split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or(""),
+    );
+    let id = fold(item.id);
+    let display = fold(item.display);
+    let name = fold(item.tooltip);
+    let template = fold(item.template);
+    let bare = needle.trim_start_matches('\\');
+    if display == needle || id == needle || (!bare.is_empty() && command == bare) {
+        return Some(100);
+    }
+    // A typed backslash means a LaTeX command; otherwise the Vietnamese name comes first.
+    let command_prefix = !bare.is_empty() && (command.starts_with(bare) || id.starts_with(bare));
+    if command_prefix && needle.starts_with('\\') {
+        return Some(90);
+    }
+    let words = |text: &str| -> bool {
+        text.split(|c: char| !c.is_alphanumeric())
+            .any(|w| !w.is_empty() && w.starts_with(needle))
+    };
+    if name.starts_with(needle) {
+        return Some(85);
+    }
+    if words(&name) {
+        return Some(75);
+    }
+    if command_prefix {
+        return Some(70);
+    }
+    if needle.chars().count() >= 3
+        && (name.contains(needle) || template.contains(needle) || id.contains(needle))
+    {
+        return Some(30);
+    }
+    if !needle.chars().any(char::is_alphanumeric) && display.contains(needle) {
+        return Some(50);
+    }
+    None
+}
+
+/// Lowercase without Vietnamese diacritics, so `can bac` matches "Căn bậc".
+fn fold(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'á' | 'ạ' | 'ả' | 'ã' | 'â' | 'ầ' | 'ấ' | 'ậ' | 'ẩ' | 'ẫ' | 'ă' | 'ằ' | 'ắ'
+            | 'ặ' | 'ẳ' | 'ẵ' => 'a',
+            'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => 'e',
+            'ì' | 'í' | 'ị' | 'ỉ' | 'ĩ' => 'i',
+            'ò' | 'ó' | 'ọ' | 'ỏ' | 'õ' | 'ô' | 'ồ' | 'ố' | 'ộ' | 'ổ' | 'ỗ' | 'ơ' | 'ờ' | 'ớ'
+            | 'ợ' | 'ở' | 'ỡ' => 'o',
+            'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => 'u',
+            'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
+            'đ' => 'd',
+            other => other,
         })
         .collect()
 }
@@ -1518,6 +1587,17 @@ mod tests {
         // Match by display symbol.
         let by_display = search_symbols("∬");
         assert!(by_display.iter().any(|item| item.id == "iint"));
+
+        // Diacritic-free and ranked: `can` puts square roots first.
+        let roots = search_symbols("can");
+        assert!(roots.first().is_some_and(|item| item.tooltip.starts_with("Căn")));
+        // One letter matches word starts only, names that begin with it first.
+        let h = search_symbols("h");
+        assert!(h.len() < all_symbols().len() / 2, "{} matches for h", h.len());
+        assert!(h.first().is_some_and(|item| fold(item.tooltip).starts_with('h')));
+        assert!(h.iter().all(|item| !item.tooltip.starts_with("Phân số (")));
+        // A command name wins over names that only mention it.
+        assert_eq!(search_symbols("frac").first().map(|i| i.id), Some("frac"));
 
         // Non-matching query returns empty.
         assert_eq!(

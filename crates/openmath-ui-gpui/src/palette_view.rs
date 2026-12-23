@@ -632,6 +632,15 @@ fn matching_presets(query: &str) -> Vec<&'static QuickPreset> {
         .collect()
 }
 
+/// The symbol name without its trailing `(\\command)` part, which the row already shows
+/// in the template column.
+fn short_name(tooltip: &str) -> &str {
+    match tooltip.rfind(" (") {
+        Some(i) if tooltip.ends_with(')') && tooltip[i..].contains('\\') => &tooltip[..i],
+        _ => tooltip,
+    }
+}
+
 const EMPTY_SEARCH_CHIPS: [(&str, &str, &str); 3] = [
     ("∬", r"\iint", r"\iint"),
     ("∭", r"\iiint", r"\iiint"),
@@ -790,11 +799,19 @@ fn render_search_dropdown<T: Render>(
                             .active(move |style| style.bg(design.subtle))
                             .child(
                                 div()
-                                    .w(px(26.0))
+                                    .w(px(56.0))
                                     .flex_shrink_0()
-                                    .text_center()
+                                    .flex()
+                                    .justify_center()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
                                     .font_family(MATH_FONT)
-                                    .text_size(px(18.0))
+                                    // Long glyphs such as "arccos" shrink instead of wrapping.
+                                    .text_size(px(match item.display.chars().count() {
+                                        0..=3 => 17.0,
+                                        4..=5 => 13.0,
+                                        _ => 11.0,
+                                    }))
                                     .text_color(design.text)
                                     .child(item.display),
                             )
@@ -811,7 +828,7 @@ fn render_search_dropdown<T: Render>(
                                             .truncate()
                                             .text_size(px(13.0))
                                             .text_color(design.text)
-                                            .child(item.tooltip),
+                                            .child(short_name(item.tooltip)),
                                     )
                                     .child(
                                         div()
