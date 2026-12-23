@@ -24,6 +24,7 @@ use crate::circuit::{
     Circuit, CircuitDoc, CircuitTemplate, Item, Part, paint_prims, render_circuit, snap,
 };
 use crate::design::Design;
+use crate::figures::{FigureKind, Subject};
 use crate::i18n::tr;
 
 /// Pixels per grid unit on the editing canvas.
@@ -46,6 +47,7 @@ enum Tool {
 enum NewItem {
     Part(Part),
     Dot,
+    Text,
 }
 
 impl NewItem {
@@ -60,6 +62,10 @@ impl NewItem {
                 side: 1.0,
             },
             Self::Dot => Item::Dot { at: [0.0, 0.0] },
+            Self::Text => Item::Text {
+                at: [0.0, 0.0],
+                text: "A".to_owned(),
+            },
         }
     }
 }
@@ -85,6 +91,8 @@ pub(crate) enum CircuitEditorEvent {
 
 pub(crate) struct CircuitEditor {
     doc: CircuitDoc,
+    /// Dialog tab: which templates and parts are offered.
+    subject: Subject,
     selected: Option<usize>,
     tool: Tool,
     /// Wire being drawn: start and current end (already snapped).
@@ -114,16 +122,23 @@ impl CircuitEditor {
                 return;
             }
             let next = state.read(cx).value().to_string();
-            if let Some(Item::Part { label, .. }) =
-                this.selected.and_then(|idx| this.doc.items.get_mut(idx))
-                && *label != next
-            {
-                *label = next;
-                cx.notify();
+            match this.selected.and_then(|idx| this.doc.items.get_mut(idx)) {
+                Some(Item::Part { label, .. } | Item::Text { text: label, .. })
+                    if *label != next =>
+                {
+                    *label = next;
+                    cx.notify();
+                }
+                Some(Item::Figure { fig }) if fig.label_list() != next => {
+                    fig.set_labels(&next);
+                    cx.notify();
+                }
+                _ => {}
             }
         });
         Self {
             doc: template_doc(template),
+            subject: Subject::Circuit,
             selected: None,
             tool: Tool::Select,
             wire: None,
@@ -169,7 +184,8 @@ impl CircuitEditor {
     fn select(&mut self, idx: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = idx.filter(|i| *i < self.doc.items.len());
         let label = match self.selected.and_then(|i| self.doc.items.get(i)) {
-            Some(Item::Part { label, .. }) => label.clone(),
+            Some(Item::Part { label, .. } | Item::Text { text: label, .. }) => label.clone(),
+            Some(Item::Figure { fig }) => fig.label_list(),
             _ => String::new(),
         };
         self.label_input
@@ -363,6 +379,13 @@ impl CircuitEditor {
                         self.doc.dot(p);
                         self.doc.items.len() - 1
                     }
+                    NewItem::Text => {
+                        self.doc.items.push(Item::Text {
+                            at: snap(at),
+                            text: "A".to_owned(),
+                        });
+                        self.doc.items.len() - 1
+                    }
                 };
                 self.move_item_to(idx, self.doc.items[idx].mid());
                 self.tool = Tool::Select;
@@ -419,6 +442,29 @@ impl CircuitEditor {
             _ => return,
         }
         cx.stop_propagation();
+    }
+}
+
+/// A ready-made figure placed near the grid's top-left corner.
+fn figure_doc(kind: FigureKind) -> CircuitDoc {
+    let mut doc = kind.doc();
+    doc.place_at([2.0, 0.5]);
+    doc
+}
+
+/// Pulls item `idx` back inside the grid when an edit (a bigger angle) pushed it past the
+/// top or left edge.
+fn keep_on_grid(doc: &mut CircuitDoc, idx: usize) {
+    let Some(item) = doc.items.get_mut(idx) else {
+        return;
+    };
+    let (lo, _) = Circuit {
+        prims: item.prims(),
+    }
+    .bounds();
+    let d = [(-lo[0]).max(0.0), (-lo[1]).max(0.0)];
+    if d != [0.0, 0.0] {
+        item.translate(snap([d[0] + 0.25, d[1] + 0.25]));
     }
 }
 
@@ -501,7 +547,16 @@ impl Render for CircuitEditor {
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(design.text2)
-                            .child(m.dialogs.circuit_hint.as_str()),
+                            .child(
+                                if matches!(
+                                    self.selected.and_then(|i| self.doc.items.get(i)),
+                                    Some(Item::Figure { .. })
+                                ) {
+                                    m.dialogs.fig_labels_tip.as_str()
+                                } else {
+                                    m.dialogs.circuit_hint.as_str()
+                                },
+                            ),
                     )
                     .child(
                         small_button(
@@ -524,6 +579,22 @@ impl Render for CircuitEditor {
 impl CircuitEditor {
     fn render_templates(&self, design: &Design, cx: &mut Context<Self>) -> AnyElement {
         let m = tr(cx);
+        let mut tabs = h_flex().gap(px(2.0)).items_center();
+        for (idx, subject) in Subject::ALL.into_iter().enumerate() {
+            tabs = tabs.child(
+                tab_button(
+                    ("diagram-subject", idx),
+                    subject.title(m),
+                    self.subject == subject,
+                    design,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.subject = subject;
+                    this.tool = Tool::Select;
+                    cx.notify();
+                })),
+            );
+        }
         let mut row = h_flex()
             .gap(px(4.0))
             .items_center()
@@ -546,16 +617,40 @@ impl CircuitEditor {
                     this.replace_doc(CircuitDoc::default(), window, cx);
                 })),
             );
-        for (idx, template) in CircuitTemplate::ALL.into_iter().enumerate() {
+        if self.subject == Subject::Circuit {
+            for (idx, template) in CircuitTemplate::ALL.into_iter().enumerate() {
+                row = row.child(
+                    small_button(("circuit-template", idx), None, template.title(m), design)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.replace_doc(template_doc(idx), window, cx);
+                        })),
+                );
+            }
+        }
+        for (idx, kind) in FigureKind::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(_, k)| k.subject() == self.subject)
+        {
             row = row.child(
-                small_button(("circuit-template", idx), None, template.title(m), design).on_click(
+                small_button(("figure-template", idx), None, kind.title(m), design).on_click(
                     cx.listener(move |this, _, window, cx| {
-                        this.replace_doc(template_doc(idx), window, cx);
+                        this.replace_doc(figure_doc(kind), window, cx);
                     }),
                 ),
             );
         }
-        row.into_any_element()
+        v_flex()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .pb(px(6.0))
+                    .border_b_1()
+                    .border_color(design.stroke)
+                    .child(tabs),
+            )
+            .child(row)
+            .into_any_element()
     }
 
     /// Tools and parts, in one strip under the grid.
@@ -591,12 +686,18 @@ impl CircuitEditor {
                     this.select(None, window, cx);
                 })),
             );
+        let subject = self.subject;
         let chips: Vec<AnyElement> = Part::ALL
             .into_iter()
+            .filter(|part| part.subjects().contains(&subject))
             .map(|part| (NewItem::Part(part), part.name(m)))
+            .chain(
+                (subject == Subject::Circuit)
+                    .then_some((NewItem::Dot, m.dialogs.circuit_dot.as_str())),
+            )
             .chain(std::iter::once((
-                NewItem::Dot,
-                m.dialogs.circuit_dot.as_str(),
+                NewItem::Text,
+                m.dialogs.part_text.as_str(),
             )))
             .enumerate()
             .map(|(idx, (kind, name))| {
@@ -723,6 +824,11 @@ impl CircuitEditor {
         let selected = self.selected.and_then(|i| self.doc.items.get(i));
         let is_part = matches!(selected, Some(Item::Part { .. }));
         let is_line = matches!(selected, Some(Item::Part { .. } | Item::Wire { .. }));
+        let is_text = matches!(selected, Some(Item::Text { .. }));
+        let figure = match selected {
+            Some(Item::Figure { fig }) => Some(fig.clone()),
+            _ => None,
+        };
         let mut bar = h_flex()
             .w(px(CANVAS_W))
             .h(px(30.0))
@@ -737,19 +843,85 @@ impl CircuitEditor {
                     .child(m.dialogs.circuit_no_selection.as_str()),
             );
         }
-        if is_part {
+        if is_part || is_text {
+            let caption = if is_text {
+                m.dialogs.text_label.as_str()
+            } else {
+                m.dialogs.circuit_label.as_str()
+            };
             bar = bar
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_color(design.text2)
-                        .child(m.dialogs.circuit_label.as_str()),
+                        .child(caption),
                 )
                 .child(
                     div()
-                        .w(px(96.0))
+                        .w(px(if is_text { 140.0 } else { 96.0 }))
                         .child(Input::new(&self.label_input).small()),
                 );
+        }
+        if let Some(fig) = &figure {
+            bar = bar
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(design.text2)
+                        .child(m.dialogs.fig_labels.as_str()),
+                )
+                .child(
+                    div()
+                        .w(px(230.0))
+                        .child(Input::new(&self.label_input).small()),
+                );
+            if fig.kind.angle_range().is_some() {
+                bar = bar
+                    .child(
+                        small_button("figure-angle-down", Some(IconName::Minus), "", design)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.edit_selected(window, cx, |doc, idx| {
+                                    if let Some(Item::Figure { fig }) = doc.items.get_mut(idx) {
+                                        fig.step_angle(-5.0);
+                                    }
+                                    keep_on_grid(doc, idx);
+                                });
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(design.text)
+                            .child(format!("{} {:.0}°", m.dialogs.fig_angle, fig.angle)),
+                    )
+                    .child(
+                        small_button("figure-angle-up", Some(IconName::Plus), "", design).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.edit_selected(window, cx, |doc, idx| {
+                                    if let Some(Item::Figure { fig }) = doc.items.get_mut(idx) {
+                                        fig.step_angle(5.0);
+                                    }
+                                    keep_on_grid(doc, idx);
+                                });
+                            }),
+                        ),
+                    );
+            }
+            bar = bar.child(
+                small_button(
+                    "figure-mirror",
+                    Some(IconName::FlipHorizontal2),
+                    m.dialogs.fig_mirror.as_str(),
+                    design,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.edit_selected(window, cx, |doc, idx| {
+                        if let Some(Item::Figure { fig }) = doc.items.get_mut(idx) {
+                            fig.mirrored = !fig.mirrored;
+                        }
+                    });
+                })),
+            );
         }
         if is_line {
             bar = bar
@@ -917,6 +1089,35 @@ fn section_title(text: &'static str, design: &Design) -> AnyElement {
         .into_any_element()
 }
 
+/// Subject tab: text with an accent underline when active.
+fn tab_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    active: bool,
+    design: &Design,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let hover = design.hover;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .h(px(28.0))
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .rounded(px(5.0))
+        .text_size(px(13.0))
+        .when(active, |d| {
+            d.bg(design.accent_soft)
+                .text_color(design.accent_text)
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!active, |d| d.text_color(design.text2))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label)
+}
+
 fn mode_button(
     id: &'static str,
     icon: IconName,
@@ -1028,6 +1229,55 @@ mod tests {
                 "template {idx} overflows the canvas"
             );
         }
+    }
+
+    #[test]
+    fn mechanics_figures_fit_the_grid_and_move_as_one_block() {
+        for template in FigureKind::ALL {
+            let mut doc = figure_doc(template);
+            let (lo, hi) = doc.to_circuit().bounds();
+            assert!(lo[0] >= 0.0 && lo[1] >= 0.0, "{template:?} starts off grid");
+            assert!(
+                hi[0] * UNIT <= CANVAS_W && hi[1] * UNIT <= CANVAS_H,
+                "{template:?} overflows the canvas: {hi:?}"
+            );
+            let mid = doc.items[0].mid();
+            assert_eq!(doc.hit(mid), Some(0));
+            doc.items[0].translate([1.0, 0.5]);
+            let (lo2, _) = doc.to_circuit().bounds();
+            assert!((lo2[0] - lo[0] - 1.0).abs() < 1e-4 && (lo2[1] - lo[1] - 0.5).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn every_part_and_free_text_draws_and_exports() {
+        let mut doc = CircuitDoc::default();
+        for (k, part) in Part::ALL.into_iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let y = 1.0 + k as f32 * 0.5;
+            let idx = doc.add_part_at(part, [5.0, y]);
+            assert!(doc.items[idx].prims().len() > 1, "{part:?} draws nothing");
+            assert!(!part.subjects().is_empty());
+        }
+        doc.items.push(Item::Text {
+            at: [12.0, 2.0],
+            text: "M_1".to_owned(),
+        });
+        let last = doc.items.len() - 1;
+        assert_eq!(doc.hit([12.1, 2.1]), Some(last));
+        let svg = doc.to_circuit().to_svg(28.0);
+        assert!(svg.contains("M<tspan") && svg.contains("font-style=\"normal\">1</tspan>"));
+    }
+
+    #[test]
+    fn figure_angle_change_stays_on_the_grid() {
+        let mut doc = figure_doc(FigureKind::Incline);
+        if let Item::Figure { fig } = &mut doc.items[0] {
+            fig.step_angle(30.0);
+        }
+        keep_on_grid(&mut doc, 0);
+        let (lo, _) = doc.to_circuit().bounds();
+        assert!(lo[0] >= 0.0 && lo[1] >= 0.0);
     }
 
     #[test]

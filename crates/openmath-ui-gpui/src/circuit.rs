@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use crate::design::MATH_FONT;
+use crate::figures::{Figure, Subject};
 
 /// One drawing primitive, in grid units (y grows downward).
 #[derive(Debug, Clone, PartialEq)]
@@ -45,11 +46,30 @@ pub(crate) enum Part {
     Switch,
     Capacitor,
     Inductor,
+    Diode,
+    Led,
+    Fuse,
+    Motor,
+    Galvanometer,
+    /// Wire crossing another wire without connecting: a small hop.
+    WireHop,
+    /// Spring between two points (mechanics).
+    Spring,
+    /// Force vector from `a` to `b`, labelled with an arrow over its name.
+    Force,
+    /// Light ray from `a` to `b` with a direction mark halfway.
+    Ray,
+    /// Thin converging lens spanning `a`→`b`.
+    Lens,
+    /// Thin diverging lens spanning `a`→`b`.
+    DivergingLens,
+    /// Plane mirror along `a`→`b`, hatched on its back.
+    Mirror,
 }
 
 impl Part {
     /// Palette order.
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Resistor,
         Self::Rheostat,
         Self::Lamp,
@@ -60,7 +80,30 @@ impl Part {
         Self::Voltmeter,
         Self::Capacitor,
         Self::Inductor,
+        Self::Diode,
+        Self::Led,
+        Self::Fuse,
+        Self::Motor,
+        Self::Galvanometer,
+        Self::WireHop,
+        Self::Spring,
+        Self::Force,
+        Self::Ray,
+        Self::Lens,
+        Self::DivergingLens,
+        Self::Mirror,
     ];
+
+    /// The dialog tabs whose palette offers this part.
+    #[must_use]
+    pub(crate) const fn subjects(self) -> &'static [Subject] {
+        match self {
+            Self::Spring => &[Subject::Mechanics],
+            Self::Force => &[Subject::Mechanics, Subject::Waves, Subject::Fields],
+            Self::Ray | Self::Lens | Self::DivergingLens | Self::Mirror => &[Subject::Optics],
+            _ => &[Subject::Circuit],
+        }
+    }
 
     /// Label a freshly dropped part starts with, as Vietnamese textbooks name it.
     #[must_use]
@@ -73,8 +116,19 @@ impl Part {
             Self::AcSource => "u",
             Self::Switch => "K",
             Self::Capacitor => "C",
-            Self::Inductor => "L",
-            Self::Ammeter | Self::Voltmeter => "",
+            Self::Inductor | Self::Lens | Self::DivergingLens => "L",
+            Self::Diode => "D",
+            Self::Spring => "k",
+            Self::Force => "F",
+            Self::Ammeter
+            | Self::Voltmeter
+            | Self::Led
+            | Self::Fuse
+            | Self::Motor
+            | Self::Galvanometer
+            | Self::WireHop
+            | Self::Ray
+            | Self::Mirror => "",
         }
     }
 
@@ -91,6 +145,18 @@ impl Part {
             Self::Voltmeter => d.circuit_part_voltmeter.as_str(),
             Self::Capacitor => d.circuit_part_capacitor.as_str(),
             Self::Inductor => d.circuit_part_inductor.as_str(),
+            Self::Diode => d.circuit_part_diode.as_str(),
+            Self::Led => d.circuit_part_led.as_str(),
+            Self::Fuse => d.circuit_part_fuse.as_str(),
+            Self::Motor => d.circuit_part_motor.as_str(),
+            Self::Galvanometer => d.circuit_part_galvanometer.as_str(),
+            Self::WireHop => d.circuit_part_hop.as_str(),
+            Self::Spring => d.part_spring.as_str(),
+            Self::Force => d.part_force.as_str(),
+            Self::Ray => d.part_ray.as_str(),
+            Self::Lens => d.part_lens.as_str(),
+            Self::DivergingLens => d.part_diverging_lens.as_str(),
+            Self::Mirror => d.part_mirror.as_str(),
         }
     }
 }
@@ -115,6 +181,25 @@ pub(crate) enum Item {
     Dot {
         at: [f32; 2],
     },
+    /// A ready-made figure (pendulum, lens, wave): moved and deleted as one block, with
+    /// editable labels and angle.
+    Figure {
+        fig: Figure,
+    },
+    /// Free text: a point name (A, B, M, N) or any label, italic like textbook figures.
+    Text {
+        at: [f32; 2],
+        text: String,
+    },
+}
+
+/// Bounding box of `prims` without padding.
+fn prims_box(prims: &[Prim]) -> ([f32; 2], [f32; 2]) {
+    let (lo, hi) = Circuit {
+        prims: prims.to_vec(),
+    }
+    .bounds();
+    ([lo[0] + 0.3, lo[1] + 0.3], [hi[0] - 0.3, hi[1] - 0.3])
 }
 
 impl Item {
@@ -131,6 +216,13 @@ impl Item {
             } => b.part(*part, *a, *end, label, *side),
             Self::Wire { a, b: end } => b.wire(*a, *end),
             Self::Dot { at } => b.dot(*at),
+            Self::Figure { fig } => b.prims.extend(fig.prims()),
+            Self::Text { at, text } => b.prims.push(Prim::Text {
+                at: *at,
+                text: text.clone(),
+                size: LABEL_SIZE,
+                italic: true,
+            }),
         }
         b.prims
     }
@@ -142,7 +234,11 @@ impl Item {
             Self::Part { a, b, .. } | Self::Wire { a, b } => {
                 [f32::midpoint(a[0], b[0]), f32::midpoint(a[1], b[1])]
             }
-            Self::Dot { at } => *at,
+            Self::Dot { at } | Self::Text { at, .. } => *at,
+            Self::Figure { fig } => {
+                let (lo, hi) = prims_box(&fig.prims());
+                [f32::midpoint(lo[0], hi[0]), f32::midpoint(lo[1], hi[1])]
+            }
         }
     }
 
@@ -156,7 +252,8 @@ impl Item {
                 shift(a);
                 shift(b);
             }
-            Self::Dot { at } => shift(at),
+            Self::Dot { at } | Self::Text { at, .. } => shift(at),
+            Self::Figure { fig } => shift(&mut fig.offset),
         }
     }
 
@@ -166,6 +263,7 @@ impl Item {
         match self {
             Self::Part { a, b, .. } | Self::Wire { a, b } => vec![*a, *b],
             Self::Dot { at } => vec![*at],
+            Self::Figure { .. } | Self::Text { .. } => Vec::new(),
         }
     }
 
@@ -173,7 +271,16 @@ impl Item {
     fn distance(&self, p: [f32; 2]) -> f32 {
         match self {
             Self::Part { a, b, .. } | Self::Wire { a, b } => segment_distance(p, *a, *b),
-            Self::Dot { at } => ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)).sqrt(),
+            Self::Dot { at } | Self::Text { at, .. } => {
+                ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)).sqrt()
+            }
+            // Anywhere inside the figure's box picks it.
+            Self::Figure { fig } => {
+                let (lo, hi) = prims_box(&fig.prims());
+                let dx = (lo[0] - p[0]).max(p[0] - hi[0]).max(0.0);
+                let dy = (lo[1] - p[1]).max(p[1] - hi[1]).max(0.0);
+                (dx * dx + dy * dy).sqrt()
+            }
         }
     }
 }
@@ -253,12 +360,21 @@ impl CircuitDoc {
                     Item::Part { .. } => 0.7,
                     Item::Wire { .. } => 0.35,
                     Item::Dot { .. } => 0.4,
+                    Item::Figure { .. } => 0.2,
+                    Item::Text { .. } => 0.6,
                 };
-                let bias = if matches!(item, Item::Wire { .. }) {
-                    0.2
+                // Parts and wires drawn over a figure stay pickable.
+                let bias = if matches!(item, Item::Figure { .. }) {
+                    0.5
                 } else {
                     0.0
                 };
+                let bias = bias
+                    + if matches!(item, Item::Wire { .. }) {
+                        0.2
+                    } else {
+                        0.0
+                    };
                 (idx, item.distance(p), reach, bias)
             })
             .filter(|(_, dist, reach, _)| dist <= reach)
@@ -278,7 +394,7 @@ impl CircuitDoc {
                 *a = turn(*a);
                 *b = turn(*b);
             }
-            Item::Dot { .. } => {}
+            Item::Dot { .. } | Item::Figure { .. } | Item::Text { .. } => {}
         }
     }
 
@@ -350,7 +466,7 @@ impl CircuitDoc {
         for item in &self.items {
             match item {
                 Item::Dot { at } if dist(*at, p) < 0.01 => return,
-                Item::Dot { .. } => {}
+                Item::Dot { .. } | Item::Figure { .. } | Item::Text { .. } => {}
                 Item::Part { a, b, .. } | Item::Wire { a, b } => {
                     if dist(*a, p) < 0.01 || dist(*b, p) < 0.01 {
                         branches += 1;
@@ -431,12 +547,27 @@ impl Builder {
             ]
         };
 
+        if matches!(
+            part,
+            Part::Force | Part::Ray | Part::Lens | Part::DivergingLens | Part::Mirror
+        ) {
+            self.free_part(part, a, b, label, label_side);
+            return;
+        }
         let half = match part {
             Part::Resistor | Part::Rheostat => 0.9,
-            Part::Lamp | Part::Ammeter | Part::Voltmeter | Part::AcSource => 0.45,
+            Part::Lamp
+            | Part::Ammeter
+            | Part::Voltmeter
+            | Part::AcSource
+            | Part::Motor
+            | Part::Galvanometer => 0.45,
             Part::Battery | Part::Capacitor => 0.13,
-            Part::Switch => 0.6,
+            Part::Switch | Part::Fuse => 0.6,
             Part::Inductor => 0.8,
+            Part::Diode | Part::Led | Part::WireHop => 0.35,
+            Part::Spring => (len * 0.5 - 0.35).max(0.5),
+            Part::Force | Part::Ray | Part::Lens | Part::DivergingLens | Part::Mirror => 0.0,
         };
         self.wire(a, at(-half, 0.0));
         self.wire(at(half, 0.0), b);
@@ -466,11 +597,17 @@ impl Builder {
                 self.wire(at(-d, d), at(d, -d));
                 label_n = 0.8;
             }
-            Part::Ammeter | Part::Voltmeter => {
+            Part::Ammeter | Part::Voltmeter | Part::Motor | Part::Galvanometer => {
                 self.prims.push(Prim::Circle(mid, 0.45));
                 self.prims.push(Prim::Text {
                     at: mid,
-                    text: if part == Part::Ammeter { "A" } else { "V" }.to_owned(),
+                    text: match part {
+                        Part::Ammeter => "A",
+                        Part::Voltmeter => "V",
+                        Part::Motor => "M",
+                        _ => "G",
+                    }
+                    .to_owned(),
                     size: 0.55,
                     italic: false,
                 });
@@ -529,6 +666,65 @@ impl Builder {
                 self.prims.push(Prim::Poly(coil));
                 label_n = 0.65;
             }
+            Part::Diode | Part::Led => {
+                // Triangle pointing along the current, bar at its tip.
+                self.prims.push(Prim::Poly(vec![
+                    at(-0.35, -0.35),
+                    at(0.35, 0.0),
+                    at(-0.35, 0.35),
+                    at(-0.35, -0.35),
+                ]));
+                self.wire(at(0.35, -0.35), at(0.35, 0.35));
+                if part == Part::Led {
+                    for t in [-0.1, 0.25] {
+                        let tail = at(t, 0.5);
+                        let tip = at(t + 0.35, 0.95);
+                        self.prims.push(Prim::Line(tail, tip));
+                        self.arrow_head(tail, tip);
+                    }
+                    label_n = 1.2;
+                } else {
+                    label_n = 0.75;
+                }
+            }
+            Part::Fuse => {
+                let c1 = at(-0.6, -0.2);
+                let c2 = at(0.6, 0.2);
+                self.prims.push(Prim::Rect(
+                    [c1[0].min(c2[0]), c1[1].min(c2[1])],
+                    [c1[0].max(c2[0]), c1[1].max(c2[1])],
+                ));
+                self.wire(at(-0.6, 0.0), at(0.6, 0.0));
+                label_n = 0.6;
+            }
+            Part::Spring => {
+                let zigs = 10;
+                let mut pts = Vec::new();
+                for i in 0..=zigs {
+                    let t = -half + 2.0 * half * (i as f32) / (zigs as f32);
+                    let n = if i == 0 || i == zigs {
+                        0.0
+                    } else if i % 2 == 0 {
+                        -0.3
+                    } else {
+                        0.3
+                    };
+                    pts.push(at(t, n));
+                }
+                self.prims.push(Prim::Poly(pts));
+                label_n = 0.75;
+            }
+            Part::WireHop => {
+                let hop = (0..=12)
+                    .map(|i| {
+                        let t = std::f32::consts::PI * (i as f32) / 12.0;
+                        at(-0.35 * t.cos(), 0.35 * t.sin())
+                    })
+                    .collect();
+                self.prims.push(Prim::Poly(hop));
+                label_n = 0.0;
+            }
+            Part::Force | Part::Ray | Part::Lens | Part::DivergingLens | Part::Mirror => {}
         }
         if !label.is_empty() {
             let n = if label_n == 0.0 { 0.85 } else { label_n };
@@ -539,6 +735,95 @@ impl Builder {
                 italic: true,
             });
         }
+    }
+
+    /// Parts drawn on the segment itself, with no wire leads: vectors, rays and optics.
+    fn free_part(&mut self, part: Part, a: [f32; 2], b: [f32; 2], label: &str, side: f32) {
+        let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2))
+            .sqrt()
+            .max(1e-3);
+        let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let perp = [dir[1], -dir[0]];
+        let off = |p: [f32; 2], t: f32, n: f32| {
+            [
+                p[0] + dir[0] * t + perp[0] * n,
+                p[1] + dir[1] * t + perp[1] * n,
+            ]
+        };
+        let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        self.prims.push(Prim::Line(a, b));
+        let label_at = match part {
+            Part::Force => {
+                self.arrow_head_sized(a, b, 0.38);
+                off(b, -0.5, 0.65 * side)
+            }
+            Part::Ray => {
+                let tip = off(mid, 0.2, 0.0);
+                self.arrow_head_sized(a, tip, 0.34);
+                off(mid, 0.0, 0.6 * side)
+            }
+            Part::Lens | Part::DivergingLens => {
+                // Converging: heads point out of the lens; diverging: into it.
+                let out = if part == Part::Lens { 1.0 } else { -1.0 };
+                for (end, sign) in [(a, -1.0_f32), (b, 1.0)] {
+                    let back = off(end, -0.38 * sign * out, 0.0);
+                    self.prims.push(Prim::Poly(vec![
+                        off(back, 0.0, 0.32),
+                        end,
+                        off(back, 0.0, -0.32),
+                    ]));
+                }
+                off(b, 0.55, 0.0)
+            }
+            _ => {
+                // Mirror: hatch on the side away from the label.
+                let mut t = 0.25;
+                while t < len {
+                    let p = off(a, t, 0.0);
+                    self.prims.push(Prim::Line(p, off(p, -0.28, -0.4 * side)));
+                    t += 0.45;
+                }
+                off(mid, 0.0, 0.6 * side)
+            }
+        };
+        if label.is_empty() {
+            return;
+        }
+        self.prims.push(Prim::Text {
+            at: label_at,
+            text: label.to_owned(),
+            size: LABEL_SIZE,
+            italic: true,
+        });
+        if part == Part::Force {
+            // Arrow over the name, as vectors are written.
+            #[allow(clippy::cast_precision_loss)]
+            let base_len = label.split('_').next().map_or(1, |s| s.chars().count()) as f32;
+            let half = (base_len * LABEL_SIZE * 0.32).max(0.22);
+            let y = label_at[1] - LABEL_SIZE * 0.62;
+            let x = label_at[0]
+                - if label.contains('_') {
+                    LABEL_SIZE * 0.25
+                } else {
+                    0.0
+                };
+            self.prims.push(Prim::Line([x - half, y], [x + half, y]));
+            self.arrow_head_sized([x - half, y], [x + half, y], 0.16);
+        }
+    }
+
+    fn arrow_head_sized(&mut self, tail: [f32; 2], tip: [f32; 2], size: f32) {
+        let len = ((tip[0] - tail[0]).powi(2) + (tip[1] - tail[1]).powi(2))
+            .sqrt()
+            .max(1e-3);
+        let d = [(tip[0] - tail[0]) / len, (tip[1] - tail[1]) / len];
+        let p = [-d[1], d[0]];
+        let back = [tip[0] - d[0] * size, tip[1] - d[1] * size];
+        self.prims.push(Prim::Poly(vec![
+            [back[0] + p[0] * size * 0.45, back[1] + p[1] * size * 0.45],
+            tip,
+            [back[0] - p[0] * size * 0.45, back[1] - p[1] * size * 0.45],
+        ]));
     }
 
     fn arrow_head(&mut self, tail: [f32; 2], tip: [f32; 2]) {
@@ -777,7 +1062,14 @@ fn svg_text(text: &str) -> String {
         .replace('>', "&gt;");
     match escaped.split_once('_') {
         Some((base, sub)) => {
-            format!("{base}<tspan baseline-shift=\"sub\" font-size=\"70%\">{sub}</tspan>")
+            // `dy` instead of `baseline-shift`: the PNG rasterizer ignores the latter.
+            // Numeric subscripts (m₁, α₂) are upright, as in textbooks.
+            let upright = if sub.chars().all(|c| c.is_ascii_digit()) {
+                " font-style=\"normal\""
+            } else {
+                ""
+            };
+            format!("{base}<tspan dy=\"0.3em\" font-size=\"70%\"{upright}>{sub}</tspan>")
         }
         None => escaped,
     }
@@ -913,11 +1205,15 @@ fn paint_label(
     if italic {
         font.style = FontStyle::Italic;
     }
-    let shape = |s: &str, size: f32, window: &mut Window| {
+    let shape = |s: &str, size: f32, upright: bool, window: &mut Window| {
         let label: SharedString = s.to_owned().into();
+        let mut font = font.clone();
+        if upright {
+            font.style = FontStyle::Normal;
+        }
         let run = TextRun {
             len: label.len(),
-            font: font.clone(),
+            font,
             color: ink,
             background_color: None,
             underline: None,
@@ -927,8 +1223,12 @@ fn paint_label(
             .text_system()
             .shape_line(label, px(size), &[run], None)
     };
-    let main = shape(base, font_px, window);
-    let sub_line = sub.map(|s| shape(s, font_px * 0.7, window));
+    let main = shape(base, font_px, false, window);
+    // Numeric subscripts (m₁, α₂) are upright, as in textbooks.
+    let sub_line = sub.map(|s| {
+        let digits = s.chars().all(|c| c.is_ascii_digit());
+        shape(s, font_px * 0.7, digits, window)
+    });
     let main_w = f32::from(main.width);
     let sub_w = sub_line.as_ref().map_or(0.0, |l| f32::from(l.width));
     let total = main_w + sub_w;
